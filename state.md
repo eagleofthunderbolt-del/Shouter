@@ -3,30 +3,31 @@
 **As of:** 2026-12-15  
 **Repository:** `eagleofthunderbolt-del/HEI`  
 **Working branch:** `mvp/initial-memory-gate`  
-**Status:** Initial MVP code committed; not yet operationally accepted.
+**Pull request:** #1 — open, not merged  
+**Status:** Initial Memory Gate and structured evidence contracts implemented and CI-verified; full MVP remains incomplete.
 
 ## Implemented on the working branch
-- `decisions.md`: shared decision ledger for the MVP.
+- `decisions.md`: shared decision ledger.
 - `state.md`: current state and open implementation items.
 - `failed.md`: failure history and recovery records.
 - `memory-header.json`: sample quote-and-snapshot evidence manifest.
-- `validate_memory_gate.py`: standard-library validator for role, task ID, timezone-aware timestamp, required sources, SHA-256 snapshots, exact quotations, and repository-contained paths.
+- `validate_memory_gate.py`: validator for role, task ID, timezone-aware timestamp, required sources, SHA-256 snapshots, exact quotations, and repository-contained paths.
 - `hei_contracts.py`: structural validators for Implementer-to-Reviewer handoff packets and PASS/FAIL/BLOCKED verdict records.
-- `tests/test_memory_gate.py`: six Memory Gate unit tests.
-- `tests/test_contracts.py`: eight handoff/verdict contract tests.
-- `.github/workflows/hei-mvp.yml`: CI workflow for the gate and unit tests.
-- `MVP.md` and `STATUS.md`: scope and status documentation.
+- `tests/test_memory_gate.py` and `tests/test_contracts.py`: 14 unit tests.
+- `.github/workflows/hei-mvp.yml`: CI workflow.
+- `MVP.md`, `STATUS.md`, and `README.md`: implementation contract and status.
 
 ## Verification evidence
-- Local Memory Gate validation passed against the local source snapshot.
+- Local Memory Gate validation passed.
 - Local unit test suite passed: 14 tests.
-- First GitHub Actions run failed because the sample manifest contained an incorrect SHA-256 for `state.md`. The manifest was corrected on the working branch.
-- A successful CI rerun has not yet been observed.
+- GitHub Actions run `49518863143` passed on commit `a7c734a2b762882ce87e1467c7a755b9975f0699`.
+- CI output confirmed `MEMORY_GATE: VALID`, verified all three source snapshots, and reported `Ran 14 tests` / `OK`.
+- The first CI attempt failed on a stale state hash; the failure and recovery are preserved in `failed.md`.
 - No end-to-end Implementer → Reviewer → independent executor cycle has been demonstrated in the target two-AI environment.
 
 ## Open items
-- Rerun CI against the corrected branch head and inspect its logs.
-- Integrate both AI applications with the same authoritative HEI repository and shared coordination records.
+- Integrate the Memory Gate into both AI applications' actual response/action entry points with retrieval provenance and enforcement.
+- Connect both AI applications to the same authoritative HEI repository and shared coordination records.
 - Establish an atomic or serialized task-claim mechanism.
 - Connect artifact handoff to a real transport and verify receiver-side retrieval.
 - Integrate handoff and verdict validators into the real transport and execution path.
