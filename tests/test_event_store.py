@@ -1,3 +1,4 @@
+import sqlite3
 import threading
 import pytest
 from hei_core.event_store import EventStore, StateConflict, InvalidTransition
@@ -67,3 +68,39 @@ def test_same_agent_cannot_hold_both_roles_for_one_task(tmp_path):
     store.claim_task(task_id="t1", agent_id="A", role="Implementer")
     with pytest.raises(StateConflict):
         store.claim_task(task_id="t1", agent_id="A", role="Reviewer")
+
+
+def test_claim_rejects_unknown_task(tmp_path):
+    store = EventStore(tmp_path / "hei.db")
+    with pytest.raises(KeyError):
+        store.claim_task(task_id="missing", agent_id="A", role="Implementer")
+
+
+def test_event_idempotency_key_cannot_hide_a_different_event(tmp_path):
+    store = EventStore(tmp_path / "hei.db")
+    store.append_event(event_type="Note", entity_id="e", actor_id="A",
+                       actor_role="Implementer", payload={"x": 1},
+                       idempotency_key="same")
+    with pytest.raises(StateConflict, match="different event"):
+        store.append_event(event_type="Note", entity_id="e", actor_id="A",
+                           actor_role="Implementer", payload={"x": 2},
+                           idempotency_key="same")
+
+
+def test_events_cannot_be_updated_or_deleted_through_sql(tmp_path):
+    store = EventStore(tmp_path / "hei.db")
+    store.append_event(event_type="Note", entity_id="e", actor_id="A",
+                       actor_role="Implementer", payload={"x": 1})
+    with store._connect() as db:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute("UPDATE events SET event_type='Changed'")
+        with pytest.raises(Exception, match="append-only"):
+            db.execute("DELETE FROM events")
+
+
+def test_task_requires_nonempty_distinct_agent_identities(tmp_path):
+    store = EventStore(tmp_path / "hei.db")
+    with pytest.raises(ValueError):
+        store.create_task(task_id="t1", title="x", objective="y",
+                          agent_agreements=["A", " "], eligibility_passed=True,
+                          actor_id="owner")

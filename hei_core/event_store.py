@@ -84,8 +84,17 @@ class EventStore:
               agent_id TEXT NOT NULL,
               role TEXT NOT NULL,
               claimed_at TEXT NOT NULL,
-              PRIMARY KEY(task_id, role)
+              PRIMARY KEY(task_id, role),
+              FOREIGN KEY(task_id) REFERENCES tasks(task_id) ON DELETE CASCADE
             );
+            CREATE TRIGGER IF NOT EXISTS events_prevent_update
+            BEFORE UPDATE ON events BEGIN
+              SELECT RAISE(ABORT, 'events are append-only');
+            END;
+            CREATE TRIGGER IF NOT EXISTS events_prevent_delete
+            BEFORE DELETE ON events BEGIN
+              SELECT RAISE(ABORT, 'events are append-only');
+            END;
             """)
 
     def _connect(self):
@@ -101,7 +110,10 @@ class EventStore:
                      correlation_id: str | None = None,
                      causation_id: str | None = None,
                      idempotency_key: str | None = None) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise ValueError("event payload must be an object")
         event_id = str(uuid.uuid4())
+        payload_json = json.dumps(payload, sort_keys=True)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             if idempotency_key:
@@ -109,6 +121,18 @@ class EventStore:
                     "SELECT * FROM events WHERE idempotency_key=?", (idempotency_key,)
                 ).fetchone()
                 if existing:
+                    same_event = (
+                        existing["event_type"] == event_type
+                        and existing["entity_id"] == entity_id
+                        and existing["task_id"] == task_id
+                        and existing["actor_id"] == actor_id
+                        and existing["actor_role"] == actor_role
+                        and existing["payload_json"] == payload_json
+                        and existing["causation_id"] == causation_id
+                    )
+                    if not same_event:
+                        db.execute("ROLLBACK")
+                        raise StateConflict("idempotency key was already used for a different event")
                     db.execute("COMMIT")
                     return dict(existing)
             db.execute("""
@@ -118,7 +142,7 @@ class EventStore:
               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
             """, (event_id,event_type,entity_id,task_id,actor_id,actor_role,
                   occurred_at or now_iso(),now_iso(),correlation_id or str(uuid.uuid4()),
-                  causation_id,json.dumps(payload,sort_keys=True),idempotency_key))
+                  causation_id,payload_json,idempotency_key))
             row = db.execute("SELECT * FROM events WHERE event_id=?", (event_id,)).fetchone()
             db.execute("COMMIT")
             return dict(row)
@@ -126,8 +150,13 @@ class EventStore:
     def create_task(self, *, task_id: str, title: str, objective: str,
                     agent_agreements: list[str], eligibility_passed: bool,
                     actor_id: str) -> dict[str, Any]:
-        if len(set(agent_agreements)) < 2:
-            raise ValueError("Qualification requires explicit agreement from two distinct agents")
+        if (not isinstance(agent_agreements, list)
+                or any(not isinstance(agent, str) or not agent.strip() for agent in agent_agreements)
+                or len(set(agent_agreements)) < 2):
+            raise ValueError("Qualification requires two distinct, non-empty agent identities")
+        if not all(isinstance(value, str) and value.strip()
+                   for value in (task_id, title, objective, actor_id)):
+            raise ValueError("task_id, title, objective and actor_id must be non-empty strings")
         if not eligibility_passed:
             raise ValueError("Authorization, safety and dependency gates must pass first")
         payload = {"objective": objective, "agent_agreements": sorted(set(agent_agreements))}
@@ -170,8 +199,13 @@ class EventStore:
     def claim_task(self, *, task_id: str, agent_id: str, role: str) -> dict[str, str]:
         if role not in {"Implementer","Reviewer"}:
             raise ValueError("role must be Implementer or Reviewer")
+        if not isinstance(task_id, str) or not task_id.strip() or not isinstance(agent_id, str) or not agent_id.strip():
+            raise ValueError("task_id and agent_id must be non-empty strings")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM tasks WHERE task_id=?", (task_id,)).fetchone() is None:
+                db.execute("ROLLBACK")
+                raise KeyError(task_id)
             conflicting_role = db.execute(
                 "SELECT role FROM active_claims WHERE task_id=? AND agent_id=? AND role<>?",
                 (task_id,agent_id,role),
@@ -195,12 +229,17 @@ class EventStore:
     def release_claim(self, task_id: str, agent_id: str) -> None:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            cur = db.execute("DELETE FROM active_claims WHERE task_id=? AND agent_id=?",
-                             (task_id,agent_id))
-            if cur.rowcount != 1:
+            claim = db.execute(
+                "SELECT role FROM active_claims WHERE task_id=? AND agent_id=?",
+                (task_id, agent_id),
+            ).fetchone()
+            if claim is None:
                 db.execute("ROLLBACK")
                 raise StateConflict("No matching active claim")
-            self._insert_event(db,"TaskClaimReleased",task_id,task_id,agent_id,"System",{},None)
+            db.execute("DELETE FROM active_claims WHERE task_id=? AND agent_id=?",
+                       (task_id, agent_id))
+            self._insert_event(db,"TaskClaimReleased",task_id,task_id,agent_id,claim["role"],
+                               {"agent_id": agent_id, "role": claim["role"]},None)
             db.execute("COMMIT")
 
     def get_task(self, task_id: str) -> dict[str, Any]:
