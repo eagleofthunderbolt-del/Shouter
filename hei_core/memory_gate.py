@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import stat
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -135,10 +136,16 @@ def validate_snapshot(snapshot_dir: str | Path, *, expected_commit: str,
     reasons: list[str] = []
     commit = manifest.get("commit_sha")
     tree = manifest.get("tree_sha")
-    if not isinstance(expected_commit, str) or not expected_commit or commit != expected_commit:
+    if (not isinstance(expected_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", expected_commit)
+            or not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit)
+            or commit != expected_commit):
         reasons.append("commit SHA does not match the independently supplied authoritative commit")
-    if not isinstance(expected_tree_sha, str) or not expected_tree_sha or tree != expected_tree_sha:
+    if (not isinstance(expected_tree_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", expected_tree_sha)
+            or not isinstance(tree, str) or not re.fullmatch(r"[0-9a-f]{40}", tree)
+            or tree != expected_tree_sha):
         reasons.append("tree SHA does not match the independently supplied authoritative tree")
+    if manifest.get("manifest_version") != "2.0":
+        reasons.append("unsupported memory manifest version")
 
     files = manifest.get("files")
     if not isinstance(files, list):
