@@ -8,6 +8,7 @@ HEI defines an evidence-driven collaboration and verification workflow for engin
 - [Current state and open items](state.md)
 - [Failed attempts and recovery history](failed.md)
 - [Memory Gate validator](validate_memory_gate.py)
+- [Handoff and verdict validators](hei_contracts.py)
 
 Shouter is a separate project created from zero. HEI does not depend on former Hooker architecture.
 
