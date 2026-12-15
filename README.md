@@ -2,6 +2,7 @@
 
 HEI defines an evidence-driven collaboration and verification workflow for engineering work performed by two AI applications.
 
+- [Agent operating instructions](AGENTS.md)
 - [MVP contract](MVP.md)
 - [Current implementation status](STATUS.md)
 - [Authoritative decisions](decisions.md)
