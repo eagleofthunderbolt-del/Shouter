@@ -36,7 +36,12 @@ def build_packet(source_dir: str | Path, output_dir: str | Path, *,
     for path in sorted(source.rglob("*")):
         if any(part in EXCLUDED_DIRS for part in path.relative_to(source).parts):
             continue
-        if path.name in EXCLUDED_FILES or not path.is_file():
+        if path.name in EXCLUDED_FILES:
+            continue
+        if path.is_symlink():
+            shutil.rmtree(output)
+            raise ValueError(f"symbolic links are not allowed in review packets: {path.relative_to(source)}")
+        if not path.is_file():
             continue
         rel=path.relative_to(source)
         data=path.read_bytes()
@@ -82,7 +87,34 @@ def stage2_release_allowed(packet_dir: str | Path) -> bool:
     if not seal.is_file() or not manifest.is_file():
         return False
     try:
+        manifest_bytes=manifest.read_bytes()
         payload=json.loads(seal.read_text(encoding="utf-8"))
-        return payload["packet_manifest_sha256"] == hashlib.sha256(manifest.read_bytes()).hexdigest()
+        if payload["packet_manifest_sha256"] != hashlib.sha256(manifest_bytes).hexdigest():
+            return False
+        packet=json.loads(manifest_bytes)
+        files=packet["file_manifest"]
+        if not isinstance(files,list):
+            return False
+        expected_digest=hashlib.sha256(
+            json.dumps(files,sort_keys=True).encode()
+        ).hexdigest()
+        if packet.get("artifact_digest") != expected_digest:
+            return False
+        artifact=(root/"artifact").resolve()
+        for entry in files:
+            if not isinstance(entry,dict):
+                return False
+            rel=entry.get("path")
+            if not isinstance(rel,str) or not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
+                return False
+            target=(artifact/rel).resolve()
+            if artifact not in target.parents or target.is_symlink() or not target.is_file():
+                return False
+            data=target.read_bytes()
+            if len(data) != entry.get("size"):
+                return False
+            if hashlib.sha256(data).hexdigest() != entry.get("sha256"):
+                return False
+        return True
     except (OSError,ValueError,KeyError,TypeError):
         return False
