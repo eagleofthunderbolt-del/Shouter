@@ -33,9 +33,11 @@ def validate_manifest(manifest_path: Path, repo_root: Path) -> list[str]:
     if not isinstance(retrieved_at, str):
         raise GateError("retrieved_at must be an ISO-8601 timestamp")
     try:
-        datetime.fromisoformat(retrieved_at.replace("Z", "+00:00"))
+        parsed_time = datetime.fromisoformat(retrieved_at.replace("Z", "+00:00"))
     except ValueError as exc:
         raise GateError("retrieved_at must be a valid ISO-8601 timestamp") from exc
+    if parsed_time.tzinfo is None or parsed_time.utcoffset() is None:
+        raise GateError("retrieved_at must include an explicit UTC offset")
 
     sources = manifest.get("sources")
     if not isinstance(sources, dict):
