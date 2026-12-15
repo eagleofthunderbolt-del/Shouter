@@ -48,3 +48,12 @@ def test_idempotent_event_append(tmp_path):
         actor_role="Implementer",payload={"x":1},idempotency_key="same")
     assert first["event_id"]==second["event_id"]
     assert len(store.list_events())==1
+
+def test_implementer_and_reviewer_can_both_be_assigned(tmp_path):
+    store=EventStore(tmp_path/"hei.db")
+    store.create_task(task_id="t1",title="x",objective="y",
+                      agent_agreements=["A","B"],eligibility_passed=True,actor_id="owner")
+    store.claim_task(task_id="t1",agent_id="A",role="Implementer")
+    store.claim_task(task_id="t1",agent_id="B",role="Reviewer")
+    with pytest.raises(StateConflict):
+        store.claim_task(task_id="t1",agent_id="C",role="Reviewer")
