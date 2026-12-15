@@ -83,8 +83,8 @@ class EventStore:
               task_id TEXT NOT NULL,
               agent_id TEXT NOT NULL,
               role TEXT NOT NULL,
-              PRIMARY KEY(task_id, role),
-              claimed_at TEXT NOT NULL
+              claimed_at TEXT NOT NULL,
+              PRIMARY KEY(task_id, role)
             );
             """)
 
