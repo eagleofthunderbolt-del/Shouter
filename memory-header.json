@@ -10,13 +10,13 @@
     },
     "state": {
       "path": "state.md",
-      "sha256": "1d152b44cf148da67d26b5a1b3a5ba0323a5695d31d525a80b204faa5d572c73",
-      "quote": "- No end-to-end Implementer → Reviewer → independent executor cycle has yet been demonstrated in the target two-AI environment."
+      "sha256": "81dfc75b96a55178c03c2a23697b8d996be7f2159d02a1ce787b98f39ae4f3c3",
+      "quote": "- Local Memory Gate validation passed against the local source snapshot."
     },
     "failed": {
       "path": "failed.md",
-      "sha256": "4d1ab729604dbae8e39a6d53e9ecdf646805c531e2a9a1744dcbdd7126f5d4cf",
-      "quote": "No failed HEI MVP implementation attempts are recorded as of 2026-12-15."
+      "sha256": "c6ef902154a0506c74b2612b0c3c019d72ef235cb5a83e1ad81e845483d4ec33",
+      "quote": "- **Observed:** `MEMORY_GATE: BLOCKED: state: source snapshot hash mismatch; memory is stale`."
     }
   }
 }
