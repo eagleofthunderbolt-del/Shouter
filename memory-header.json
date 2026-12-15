@@ -10,12 +10,12 @@
     },
     "state": {
       "path": "state.md",
-      "sha256": "81dfc75b96a55178c03c2a23697b8d996be7f2159d02a1ce787b98f39ae4f3c3",
+      "sha256": "245bcc18e33d4ccf080c470bfa14f819c1986238555efae74f8f0e780b8d91e0",
       "quote": "- Local Memory Gate validation passed against the local source snapshot."
     },
     "failed": {
       "path": "failed.md",
-      "sha256": "c6ef902154a0506c74b2612b0c3c019d72ef235cb5a83e1ad81e845483d4ec33",
+      "sha256": "4c18b84124674f4250b06bd47db2ab2ad2ae006df5933cf091ee76930bc1b63c",
       "quote": "- **Observed:** `MEMORY_GATE: BLOCKED: state: source snapshot hash mismatch; memory is stale`."
     }
   }
