@@ -80,9 +80,10 @@ class EventStore:
               payload_json TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS active_claims (
-              task_id TEXT PRIMARY KEY,
+              task_id TEXT NOT NULL,
               agent_id TEXT NOT NULL,
               role TEXT NOT NULL,
+              PRIMARY KEY(task_id, role),
               claimed_at TEXT NOT NULL
             );
             """)
