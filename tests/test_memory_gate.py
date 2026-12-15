@@ -93,3 +93,20 @@ def test_create_manifest_rejects_duplicate_and_unsafe_paths(tmp_path):
     with pytest.raises(ValueError):
         create_manifest(tmp_path, commit_sha="a" * 40,
                         paths=["../outside"], snapshot_id="unsafe")
+
+def test_manifest_creation_rejects_unlisted_snapshot_files(tmp_path):
+    for name in ("decisions.md", "state.md", "failed.md"):
+        (tmp_path / name).write_text(name)
+    (tmp_path / "extra.md").write_text("extra")
+    with pytest.raises(ValueError, match="exactly match"):
+        create_manifest(tmp_path, commit_sha="a" * 40,
+                        paths=["decisions.md", "state.md", "failed.md"],
+                        snapshot_id="s1")
+
+
+def test_manifest_creation_does_not_overwrite_existing_manifest(tmp_path):
+    prepare(tmp_path)
+    with pytest.raises(FileExistsError):
+        create_manifest(tmp_path, commit_sha="a" * 40,
+                        paths=["decisions.md", "state.md", "failed.md"],
+                        snapshot_id="s2")

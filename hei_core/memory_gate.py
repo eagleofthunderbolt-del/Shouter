@@ -234,7 +234,17 @@ def validate_snapshot(snapshot_dir: str | Path, *, expected_commit: str,
 
 def create_manifest(snapshot_dir: str | Path, *, commit_sha: str,
                     paths: list[str], snapshot_id: str) -> dict:
-    root = Path(snapshot_dir).resolve()
+    supplied_root = Path(snapshot_dir).expanduser()
+    if supplied_root.is_symlink():
+        raise ValueError("snapshot root must not be a symbolic link")
+    root = supplied_root.resolve()
+    if not root.is_dir():
+        raise ValueError("snapshot root must be a directory")
+    manifest_path = root / "manifest.json"
+    if manifest_path.exists() or manifest_path.is_symlink():
+        raise FileExistsError("snapshot manifest already exists and must not be overwritten")
+    if not isinstance(commit_sha, str) or not commit_sha:
+        raise ValueError("commit_sha must be a non-empty trusted identifier")
     entries = []
     seen = set()
     for rel in sorted(paths):
@@ -255,6 +265,11 @@ def create_manifest(snapshot_dir: str | Path, *, commit_sha: str,
         entries.append({"path": rel, "sha256": hashlib.sha256(data).hexdigest(),
                         "git_blob_sha": _git_object_sha(b"blob", data).hex(),
                         "size": len(data), "mode": mode})
+    if not REQUIRED_FILES.issubset(seen):
+        raise ValueError("snapshot must include decisions.md, state.md and failed.md")
+    actual_files, inventory_errors = _snapshot_inventory(root)
+    if inventory_errors or actual_files != seen:
+        raise ValueError("manifest paths must exactly match all regular snapshot files")
     tree_sha = _git_tree_sha(entries)
     manifest = {"manifest_version": "2.0", "snapshot_id": snapshot_id,
                 "commit_sha": commit_sha, "tree_sha": tree_sha,
