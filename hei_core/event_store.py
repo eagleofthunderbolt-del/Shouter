@@ -172,6 +172,15 @@ class EventStore:
             raise ValueError("role must be Implementer or Reviewer")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            conflicting_role = db.execute(
+                "SELECT role FROM active_claims WHERE task_id=? AND agent_id=? AND role<>?",
+                (task_id,agent_id,role),
+            ).fetchone()
+            if conflicting_role:
+                db.execute("ROLLBACK")
+                raise StateConflict(
+                    "The same agent cannot hold both Implementer and Reviewer roles for one task"
+                )
             try:
                 db.execute("INSERT INTO active_claims VALUES(?,?,?,?)",
                            (task_id,agent_id,role,now_iso()))
