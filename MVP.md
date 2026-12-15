@@ -15,9 +15,13 @@
 
 ## Memory Gate contract
 
-`memory-header.json` is a verifiable evidence manifest, not merely a model-authored assertion. Each required source entry contains a repository-relative path, SHA-256 snapshot hash, and exact quotation. `validate_memory_gate.py` verifies the role, task ID, timestamp, source availability, source hash, and exact quote. Missing, stale, fabricated, malformed, or path-traversing evidence blocks the gate.
+`memory-header.json` is a verifiable evidence manifest, not merely a model-authored assertion. Each required source entry contains a repository-relative path, SHA-256 snapshot hash, and exact quotation. `validate_memory_gate.py` verifies the role, task ID, timezone-aware timestamp, source availability, source hash, and exact quote. Missing, stale, fabricated, malformed, or path-traversing evidence blocks the gate.
 
 The validator verifies the committed source snapshot. It does not, by itself, prove an AI read the files before composing the manifest; that requires runtime retrieval provenance and integration. This distinction must remain explicit.
+
+## Handoff and verdict contracts
+
+`hei_contracts.py` provides structural validators for the minimum Implementer-to-Reviewer handoff packet and PASS/FAIL/BLOCKED verdict records. These validators check packet shape and consistency; they do not prove repository access, test execution, or reviewer independence.
 
 ## Scope boundary
 
@@ -25,4 +29,4 @@ HEI is separate from Shouter. No Hooker architecture is reused. The transport is
 
 ## Completion condition
 
-The MVP is not complete until one real two-AI cycle passes all acceptance checks in the target environment. Unit tests for the Memory Gate are necessary but insufficient.
+The MVP is not complete until one real two-AI cycle passes all acceptance checks in the target environment. Unit tests for the Memory Gate and record contracts are necessary but insufficient.
