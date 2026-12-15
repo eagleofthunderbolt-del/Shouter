@@ -5,7 +5,7 @@ This branch contains a Python reference implementation for selected HEI engineer
 ## Components
 
 - `hei_core.event_store`: SQLite event history, compare-and-swap task transitions, idempotent event append, and one active Implementer plus one active Reviewer claim per task.
-- `hei_core.memory_gate`: fail-closed validation of a manifest and exact file hashes for an immutable memory snapshot.
+- `hei_core.memory_gate`: fail-closed validation of a complete immutable memory snapshot, including SHA-256 hashes, Git blob hashes, reconstructed Git tree SHA, file inventory and provenance pointers.
 - `hei_core.review_packet`: frozen packet construction without Git/IDE metadata, configurable identity-marker scan, Stage 1 report sealing and Stage 2 release precondition.
 - `hei_core.diagnostics`: separate benchmark metrics for known-outcome diagnostic cases.
 - `.github/workflows/hei-foundation.yml`: automated Python test suite.
@@ -21,10 +21,10 @@ pytest -q
 Memory snapshot validation:
 
 ```bash
-hei validate-memory ./memory-snapshot --expected-commit FULL_COMMIT_SHA --max-age-seconds 3600
+hei validate-memory ./memory-snapshot --expected-commit FULL_COMMIT_SHA --expected-tree FULL_TREE_SHA --max-age-seconds 3600
 ```
 
-A snapshot directory contains `manifest.json` and the required `decisions.md`, `state.md`, and `failed.md` files. The manifest hashes exact file bytes. The expected commit must come from an independently trusted authoritative pointer, not from the same untrusted snapshot.
+A snapshot directory contains `manifest.json` and the required `decisions.md`, `state.md`, and `failed.md` files. Manifest version 2.0 records SHA-256 and Git blob hashes for every file and a reconstructed Git tree SHA. The snapshot inventory must exactly match the manifest and include decisions.md, state.md and failed.md. Both expected commit and expected tree SHAs must come from independently trusted authoritative pointers, not from the untrusted snapshot.
 
 ## Important limits
 
