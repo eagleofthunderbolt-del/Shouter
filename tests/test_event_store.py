@@ -1,0 +1,50 @@
+import threading
+import pytest
+from hei_core.event_store import EventStore, StateConflict, InvalidTransition
+
+def test_task_requires_two_explicit_agents(tmp_path):
+    store=EventStore(tmp_path/"hei.db")
+    with pytest.raises(ValueError):
+        store.create_task(task_id="t1",title="x",objective="y",
+                          agent_agreements=["A"],eligibility_passed=True,actor_id="owner")
+
+def test_compare_and_swap_rejects_stale_version(tmp_path):
+    store=EventStore(tmp_path/"hei.db")
+    store.create_task(task_id="t1",title="x",objective="y",
+                      agent_agreements=["A","B"],eligibility_passed=True,actor_id="owner")
+    store.transition(task_id="t1",expected_version=1,to_state="PRIORITIZATION_PENDING",
+                     actor_id="A",actor_role="Implementer",reason="qualified")
+    with pytest.raises(StateConflict):
+        store.transition(task_id="t1",expected_version=1,to_state="PRIORITIZED",
+                         actor_id="B",actor_role="Reviewer",reason="stale")
+
+def test_invalid_transition_rejected(tmp_path):
+    store=EventStore(tmp_path/"hei.db")
+    store.create_task(task_id="t1",title="x",objective="y",
+                      agent_agreements=["A","B"],eligibility_passed=True,actor_id="owner")
+    with pytest.raises(InvalidTransition):
+        store.transition(task_id="t1",expected_version=1,to_state="COMPLETED",
+                         actor_id="A",actor_role="Implementer",reason="skip")
+
+def test_only_one_concurrent_claim_wins(tmp_path):
+    store=EventStore(tmp_path/"hei.db")
+    store.create_task(task_id="t1",title="x",objective="y",
+                      agent_agreements=["A","B"],eligibility_passed=True,actor_id="owner")
+    outcomes=[]
+    def claim(agent):
+        try: outcomes.append(("ok",store.claim_task(task_id="t1",agent_id=agent,role="Implementer")))
+        except StateConflict: outcomes.append(("conflict",agent))
+    threads=[threading.Thread(target=claim,args=(a,)) for a in ("A","B")]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sum(x[0]=="ok" for x in outcomes)==1
+    assert sum(x[0]=="conflict" for x in outcomes)==1
+
+def test_idempotent_event_append(tmp_path):
+    store=EventStore(tmp_path/"hei.db")
+    first=store.append_event(event_type="Note",entity_id="e",actor_id="A",
+        actor_role="Implementer",payload={"x":1},idempotency_key="same")
+    second=store.append_event(event_type="Note",entity_id="e",actor_id="A",
+        actor_role="Implementer",payload={"x":1},idempotency_key="same")
+    assert first["event_id"]==second["event_id"]
+    assert len(store.list_events())==1
