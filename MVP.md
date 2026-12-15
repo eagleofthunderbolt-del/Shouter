@@ -1,0 +1,28 @@
+# HEI Minimum Viable Product
+
+**Implementation contract:** this MVP demonstrates one reproducible engineering cycle. It deliberately excludes advanced features until the cycle passes end-to-end.
+
+## First operational loop
+
+1. Memory Gate retrieves `decisions.md`, `state.md`, and `failed.md` from one immutable repository snapshot.
+2. Every engineering event declares `task_id` and `role` (`IMPLEMENTER` or `REVIEWER`).
+3. Implementer commits the artifact and sends a handoff containing full commit SHA, changed files, exact test command, expected output, actual output, environment, requirements reference, and limitations.
+4. Receiver fetches and verifies the exact commit before review.
+5. Reviewer independently inspects the exact artifact and records findings.
+6. Independent executor runs the agreed test command against that exact commit and preserves raw output.
+7. Reviewer returns `PASS`, `FAIL`, or `BLOCKED`, tied to the exact commit.
+8. ChatGPT independently investigates diagnostics from accessible records; no engineering role controls diagnostic initiation or suppression.
+
+## Memory Gate contract
+
+`memory-header.json` is a verifiable evidence manifest, not merely a model-authored assertion. Each required source entry contains a repository-relative path, SHA-256 snapshot hash, and exact quotation. `validate_memory_gate.py` verifies the role, task ID, timestamp, source availability, source hash, and exact quote. Missing, stale, fabricated, malformed, or path-traversing evidence blocks the gate.
+
+The validator verifies the committed source snapshot. It does not, by itself, prove an AI read the files before composing the manifest; that requires runtime retrieval provenance and integration. This distinction must remain explicit.
+
+## Scope boundary
+
+HEI is separate from Shouter. No Hooker architecture is reused. The transport is an external dependency with a defined interface, not an HEI subsystem.
+
+## Completion condition
+
+The MVP is not complete until one real two-AI cycle passes all acceptance checks in the target environment. Unit tests for the Memory Gate are necessary but insufficient.
