@@ -86,13 +86,16 @@ def test_symlinked_snapshot_file_is_rejected(tmp_path):
 
 
 def test_create_manifest_rejects_duplicate_and_unsafe_paths(tmp_path):
-    prepare(tmp_path)
-    with pytest.raises(ValueError):
+    for name in ("decisions.md", "state.md", "failed.md"):
+        (tmp_path / name).write_text(name)
+    with pytest.raises(ValueError, match="duplicate"):
         create_manifest(tmp_path, commit_sha="a" * 40,
-                        paths=["state.md", "state.md"], snapshot_id="dup")
-    with pytest.raises(ValueError):
+                        paths=["decisions.md", "state.md", "state.md", "failed.md"],
+                        snapshot_id="dup")
+    with pytest.raises(ValueError, match="invalid or duplicate"):
         create_manifest(tmp_path, commit_sha="a" * 40,
-                        paths=["../outside"], snapshot_id="unsafe")
+                        paths=["decisions.md", "state.md", "failed.md", "../outside"],
+                        snapshot_id="unsafe")
 
 def test_manifest_creation_rejects_unlisted_snapshot_files(tmp_path):
     for name in ("decisions.md", "state.md", "failed.md"):
