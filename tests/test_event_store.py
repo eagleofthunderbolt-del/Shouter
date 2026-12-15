@@ -57,3 +57,13 @@ def test_implementer_and_reviewer_can_both_be_assigned(tmp_path):
     store.claim_task(task_id="t1",agent_id="B",role="Reviewer")
     with pytest.raises(StateConflict):
         store.claim_task(task_id="t1",agent_id="C",role="Reviewer")
+
+
+def test_same_agent_cannot_hold_both_roles_for_one_task(tmp_path):
+    store = EventStore(tmp_path / "hei.db")
+    store.create_task(task_id="t1", title="x", objective="y",
+                      agent_agreements=["A", "B"], eligibility_passed=True,
+                      actor_id="owner")
+    store.claim_task(task_id="t1", agent_id="A", role="Implementer")
+    with pytest.raises(StateConflict):
+        store.claim_task(task_id="t1", agent_id="A", role="Reviewer")
