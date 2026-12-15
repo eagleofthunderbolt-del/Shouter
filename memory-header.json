@@ -1,0 +1,22 @@
+{
+  "role": "IMPLEMENTER",
+  "task_id": "HEI-MVP-BOOTSTRAP",
+  "retrieved_at": "2026-12-15T10:00:00Z",
+  "sources": {
+    "decisions": {
+      "path": "decisions.md",
+      "sha256": "5acce46a789a6ef105e9aa0d71f7634af1621220ed67566079809c3790c2db98",
+      "quote": "**Decision:** Relevant persistent memory and prior decisions must be checked before responding or acting on HEI engineering work. The check must produce verifiable evidence, not merely an assertion that memory was checked. Missing or conflicting authoritative context must be reported and must block dependent actions."
+    },
+    "state": {
+      "path": "state.md",
+      "sha256": "3844d884829fbee77e1ffd7e670ee7839cdc779a4dcdfe9643bd15cf17b04dd8",
+      "quote": "- No end-to-end Implementer → Reviewer → independent executor cycle has yet been demonstrated in the target two-AI environment."
+    },
+    "failed": {
+      "path": "failed.md",
+      "sha256": "4d1ab729604dbae8e39a6d53e9ecdf646805c531e2a9a1744dcbdd7126f5d4cf",
+      "quote": "No failed HEI MVP implementation attempts are recorded as of 2026-12-15."
+    }
+  }
+}
