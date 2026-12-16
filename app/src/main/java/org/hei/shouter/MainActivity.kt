@@ -117,7 +117,7 @@ class MainActivity : Activity() {
 
     private fun describeDelivery(result: OwnerNotificationDeliveryResult): String =
         when (result) {
-            OwnerNotificationDeliveryResult.Delivered -> "Android reports notification delivered."
+            OwnerNotificationDeliveryResult.SubmittedToSystem -> "Notification submitted to Android. Display and receipt depend on system settings."
             OwnerNotificationDeliveryResult.PermissionNotGranted ->
                 "Not delivered: Android notification permission is not granted. Enable it in system settings."
             OwnerNotificationDeliveryResult.NotificationsDisabled ->
