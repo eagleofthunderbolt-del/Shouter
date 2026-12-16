@@ -82,6 +82,14 @@ class ShouterCommandProcessorTest {
             processor.process("Shouter-ImDeactivating")
         )
         assertFalse(processor.isPausedForOwner)
+        assertFalse("Owner clearance must be consumed once", gate.cleared)
+
+        processor.process("Shouter-NotifyOwner")
+        assertTrue(processor.isPausedForOwner)
+        assertTrue(
+            processor.process("Shouter-ImDeactivating") is
+                ShouterExecutionResult.CommandSuppressedWhilePaused
+        )
     }
 
     @Test fun ordinaryTextAndNonTerminalCommandMentionsDoNothing() {
