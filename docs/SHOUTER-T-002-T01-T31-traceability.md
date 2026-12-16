@@ -1,95 +1,62 @@
 # SHOUTER-T-002 implementation traceability
 
-## Current authoritative status — 2026-12-16
+## Current authoritative status — 2026-12-16 18:47 UTC
 
-This section is the sole current-state summary. Historical snapshots are retained below for auditability and are explicitly marked **SUPERSEDED / HISTORICAL**. They are not current requirements or implementation status.
+This is the sole current-state summary. All dated records below the historical boundary are retained for audit and are superseded for current status. No historical records have been deleted.
 
-### Product contract
-
-Shouter is a minimal, command-driven reactivation and Owner-notification mechanism.
-
-- The AI appends one designated Shouter command at the end of its response.
-- Shouter recognises only a valid terminal command and performs its defined action.
-- `Shouter-ImDeactivating` returns the exact response payload `Wake up and read`. The name does not imply shutdown, listener deactivation, or any other lifecycle effect.
-- `Shouter-NotifyOwner` notifies the Owner and pauses all subsequent Shouter command actions until explicit Owner-controlled clearance.
-- `Shouter-NotifyButContinue` notifies the Owner and continues processing subsequent valid commands. It does not enter or clear the pause state.
-- Only `Shouter-NotifyOwner` has the pause-and-clear behavior.
-- No timeout, silence-based, or inferred resumption is allowed. No resume token or wrapper syntax is invented.
-- Malformed, ambiguous, attached, or non-terminal command-like text fails closed.
-- Shouter does not require a retained response/identity ledger, 10,000-entry ledger, tombstones, migrations, ledger-based deduplication, or a 256-active-request limit or equivalent queue ceiling.
-
-### Repository and current head
-
+### Repository and disposition
 - Repository: https://github.com/eagleofthunderbolt-del/Shouter
-- PR: [#7](https://github.com/eagleofthunderbolt-del/Shouter/pull/7)
-- Branch: `hei-pilot-002/shouter-command-core`
-- Current PR head: use the live head SHA shown on [PR #7](https://github.com/eagleofthunderbolt-del/Shouter/pull/7). This file intentionally does not hard-code its own commit SHA because every documentation commit changes the branch head.
-- Base: `hei-pilot-002/shouter-r1-core`, base SHA `8cfceffe5e78dc172b1aa859d4ef34a488d0d227`
-- PR #7 remains OPEN / DRAFT / UNMERGED. No merge, release, or deployment is claimed or authorised.
+- PR #7: https://github.com/eagleofthunderbolt-del/Shouter/pull/7
+- Branch: `hei-pilot-002/shouter-command-core`; base: `hei-pilot-002/shouter-r1-core`.
+- Last verified head before this reconciliation: `33acfb5263433587a98c7981f7fdfa5cd99d9a64`. The reconciliation commit will become the new head.
+- PR #7 is OPEN / DRAFT / UNMERGED; GitHub reports `mergeable=true`. No merge, release, or deployment.
+- GitHub PR review API has zero submitted review records. AI B's independent disposition is recorded in the Notion Task Record.
+
+### Owner product contract
+- Shouter is command-driven: the AI appends a designated Shouter command at the end of its response; Shouter recognises it and performs its defined action.
+- `Shouter-ImDeactivating` returns exactly `Wake up and read`; no shutdown or other lifecycle effect is inferred.
+- `Shouter-NotifyOwner` notifies the Owner and pauses subsequent Shouter command actions until explicit Owner-controlled clearance.
+- `Shouter-NotifyButContinue` notifies the Owner and continues; it does not enter or clear pause.
+- Only `Shouter-NotifyOwner` has pause-and-clear behavior. No timeout, silence-based resumption, inferred clearance, resume token, or invented wrapper syntax.
+- Malformed, ambiguous, attached, or non-terminal command-like text fails closed.
+- No response/identity ledger, 10,000-entry ledger, tombstones, migrations, ledger-based deduplication, 256-active-request limit, or equivalent request ceiling is required.
+- Concept C logo/launcher integration is DEFERRED by Owner instruction and is not a current acceptance blocker.
 
 ### Implemented bounded core
+- `ShouterCommandParser.kt` parses configured exact terminal tokens and rejects malformed/ambiguous/non-terminal command-like text.
+- `ShouterCommandProcessor.kt` maps the three Owner-defined commands to the semantics above.
+- `Shouter-ImDeactivating` produces the exact payload `Wake up and read`.
+- `Shouter-NotifyOwner` creates a typed local notification request and latches command processing in a paused state.
+- `Shouter-NotifyButContinue` creates a typed local notification request without creating or clearing pause.
+- While paused, subsequent valid commands are suppressed. An injected `OwnerClearanceGate` consumes a one-shot explicit clearance decision.
+- `OwnerNotificationRequested` is a local typed request only, not delivered external notification.
+- Production Owner-clearance provider is absent; pause is in-memory and not process-death durable.
+- `MainActivity` remains a synthetic parser harness. `[[TEST_...]]` tokens are test fixtures, not product syntax.
+- Ledger/database, migrations, tombstones, history, request ceiling and ledger deduplication infrastructure are absent from this implementation.
 
-- `ShouterCommandParser.kt` parses exact configured terminal tokens, preserves preceding response body, permits trailing whitespace, and rejects malformed/ambiguous/non-terminal command-like text.
-- `ShouterCommandProcessor.kt` maps the three exact Owner-defined command strings to their distinct semantics above.
-- `Shouter-ImDeactivating` produces the exact `Wake up and read` payload without lifecycle side effects.
-- `Shouter-NotifyOwner` creates a typed local Owner-notification request and latches command processing in a paused state.
-- `Shouter-NotifyButContinue` creates a typed local Owner-notification request without creating or clearing pause.
-- While paused, subsequent valid commands are suppressed. An injected `OwnerClearanceGate` must consume a one-shot explicit Owner-clearance decision to release the pause. There is no timeout, silence-based resumption, inferred clearance, or invented token.
-- `OwnerNotificationRequested` is a typed local request only, not delivered external notification.
-- The production Owner-clearance provider is not implemented or verified. Pause state is in-memory only.
-- `MainActivity` is a synthetic parser harness. Its `[[TEST_...]]` fixture tokens are test-only and are not product syntax.
-- The superseded ledger/database, ledger schema and migrations, response history, tombstones, request ceiling, ledger deduplication, and related ledger test/fake infrastructure are not part of this implementation.
+### Exact-head CI
+- Current reviewed head `33acfb5263433587a98c7981f7fdfa5cd99d9a64` passed exact-head push workflow [49875145300](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49875145300).
+- Verify job `153695633285` passed checkout, Java/Gradle setup, unit tests, debug APK assembly, artifact upload and cleanup.
+- Artifact [shouter-debug-apk / 17033894974](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49875145300/artifacts/17033894974), 817,236 bytes; SHA-256 `7be5e375c4b08d9df089dd9506e51c94f200ae3af03f559610abcc338ed127f3`.
+- This establishes unit-test/build/artifact workflow success only. It does not establish product acceptance, device/runtime behavior, or Android background/split-screen operation.
 
-### Tests and exact-head CI
+### Independent review state
+- AI B's independent review and subsequent live re-check of exact head `33acfb5263433587a98c7981f7fdfa5cd99d9a64` both remain **NOT ACCEPTED** (18:44:46 and 18:46:39 UTC).
+- AI B confirmed the command mappings, no-ledger direction, removal of ActivationRepeater/response-ID deduplication, and that Concept C is deferred.
+- AI B's outstanding finding was stale current-state Review/CI/live-reconciliation text in this file and a stale authoritative live-status block in the PR description. This reconciliation updates those two handoff locations while preserving all historical snapshots.
+- Acceptance is not inferred. A fresh AI B review of the resulting documentation head is required after its exact-head CI reaches a terminal result.
 
-Focused deterministic tests cover:
-- exact `Wake up and read` payload and absence of inferred lifecycle effect;
-- `Shouter-NotifyOwner` notification request and pause;
-- `Shouter-NotifyButContinue` notification request without pause;
-- continue cannot bypass an existing pause;
-- pause remains until explicit clearance;
-- one-shot explicit clearance and inability to reuse it;
-- ordinary, malformed, attached, ambiguous, and non-terminal text failing closed;
-- parser configuration validation and response-body preservation.
-
-Commit `9a226dba66f75704dc16496db75b90299df95b4e` passed exact-head push workflow [49851775323](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49851775323), including `:app:testDebugUnitTest`, `:app:assembleDebug`, and APK upload. Artifact [17027005516](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49851775323/artifacts/17027005516), SHA-256 `d9dfaa4a529478bf6a59b015a989acf6cfde1b93c80159c98633489f0883a9b4`.
-
-Documentation head `35e2cf2941056583810a55adcad6d5ea7e367ebc` passed exact-head workflow [49855366950](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49855366950), including tests, APK assembly and upload. Artifact [17027460408](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49855366950/artifacts/17027460408), SHA-256 `7aaf4b69a425d13a7abb729e28bd58b6d4d2b233efc6c2fba42f1e50afb28572`.
-
-Commit `f230460c305c57115091ad7fb616c78e4ed3d604` passed exact-head workflow [49856528172](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49856528172), including unit tests, debug APK assembly and artifact upload. Commit `8f47912a23f8be84c452b192cd78799f9aa682b2` passed exact-head workflow [49857080627](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49857080627), including unit tests, APK assembly, artifact upload and cleanup. Current PR head `d6c9be365ae06fa544f0d2d112245edc1b6dfc6d` passed exact-head push workflow [49857706996](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49857706996). The `verify` job completed successfully: unit tests, debug APK assembly, artifact upload and all cleanup steps passed. Artifact `shouter-debug-apk`, ID `17027442236`, size 817,237 bytes. This is build and unit-test evidence only; it is not product acceptance or Android device/runtime verification.
-
-Documentation reconciliation commit `2302df014010fadd4cf1c442a4176c60483646f7` passed exact-head push workflow [49858403033](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49858403033). The `verify` job completed successfully: unit tests, debug APK assembly, artifact upload and all post-job cleanup steps passed. Artifact `shouter-debug-apk`, ID `17027209660`, size 817,237 bytes, SHA-256 `36da6a02d15e0a623f2070d8b4dd80df52fe0ceb70eef614f049f1709ac7fdc6`. This remains build and unit-test evidence only; it is not product acceptance or Android device/runtime verification.
-
-The documentation head `9d44f36d2cabd3f1bf4be3415285d6615e721a9c` passed exact-head push workflow [49864585356](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49864585356). The `verify` job completed successfully, including unit tests, debug APK assembly, artifact upload and all cleanup steps. Artifact `shouter-debug-apk`, ID `17031005983`, size 817,239 bytes, SHA-256 `e382cd8b1661c630bf181e60deb35b0e75e820cf7201ddf623ce489f8612c79e`. This is build and unit-test evidence only, not product acceptance or Android device/runtime verification. Subsequent documentation reconciliation commit `47a3fd26b8168bf3b2fd20839022a8252b306174` and current documentation head `efa92e8b3678961d3131f92f8db2f6c691129d2b` were checked. Exact-head push workflow [49865261181](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49865261181) for `efa92e8b3678961d3131f92f8db2f6c691129d2b` completed SUCCESS. Job `153660587780` passed unit tests, debug APK assembly, artifact upload, and all cleanup steps. Artifact `shouter-debug-apk`, ID `17032466739`, size 817,238 bytes, SHA-256 `bebf17e446a8721ef38b78e655ff4c3f59389ff766758097db841de0d0013f55`. This is build and unit-test evidence only; it is not product acceptance or Android device/runtime verification.
-
-### Outstanding blockers and unverified integrations
-
-1. **Owner-selected Concept C / Handoff Gate app logo and launcher-adaptive icon: DEFERRED by Owner instruction; NOT PART OF CURRENT ACCEPTANCE SCOPE.** The selected design remains two opposing charcoal gates framing a central diamond. The approved redraw remains attached to the Task Record as `shouter-concept-c-handoff-gate.svg` (attachment ID `43856164-cab4-8167-90dc-00b2c5027f32`). Do not discard the design decision; simply defer repository integration until the Owner brings logo work back into scope. It is not a current acceptance blocker. The current manifest still has no icon attributes and no icon resources are implemented.
-2. **External Owner notification delivery: NOT IMPLEMENTED.** Only a typed local request exists.
-3. **Production Owner-clearance control: NOT IMPLEMENTED / NOT VERIFIED.** Only the injected interface and test fake exist.
-4. **Pause persistence across process death: NOT IMPLEMENTED / NOT VERIFIED.** Current pause state is in-memory.
-5. **GPT Web / Chrome extension command producer: NOT IMPLEMENTED; separately scoped from SHOUTER-T-002.** The Owner has now defined Chrome auto-follow behavior in the authoritative Shouter project specification: during generation, follow new conversation content; at completion, keep the terminal Shouter command visible; after inserting `Wake up and read`, follow the composer and inserted text; suspend auto-follow when the Owner manually scrolls upward; resume when the Owner returns to the bottom. Auto-follow is viewport-only and must never submit/send a message. The project specification records required streaming, completion, composer, manual-scroll ownership, return-to-bottom, no-send, resize/zoom/long-conversation and UI-regression tests. Status remains NOT IMPLEMENTED / NOT VERIFIED. This project-level requirement does not expand T-002 acceptance; Chrome integration must be separately qualified and assigned through HEI.
-6. **ChatGPT Android command producer: NOT IMPLEMENTED.**
-7. **Android background / split-screen runtime: NOT IMPLEMENTED / NOT VERIFIED.** This remains a separate candidate and is not proven by this bounded core or CI.
-8. **Composer insertion/submission of `Wake up and read` and delivery confirmation: NOT IMPLEMENTED.**
-9. **Real-device instrumentation: NOT RUN.**
-10. **Merge/release/deployment: NOT AUTHORIZED / NOT PERFORMED.**
-
-### Review state
-
-AI B's latest independent reassessment of PR #7 head `230ac341064bea919c1ae2d285322e3d6629a91b` (2026-12-16 18:38 UTC) remains **NOT ACCEPTED**. The reviewer confirmed the three Owner-defined command mappings and no-ledger direction, but correctly found this file's current Review, exact-head CI, and live-reconciliation sections still identified `799db4a...` and workflow `49872946584` as current. This commit corrects those authoritative sections. A fresh AI B reassessment of the resulting head is requested after its exact-head CI reaches a terminal result; acceptance is not inferred. GitHub's PR review API has zero submitted review records; AI B's disposition is recorded in the Notion Task Record.
-
-### Latest exact-head CI result — 2026-12-16
-
-Current PR head for this exact-head run: `230ac341064bea919c1ae2d285322e3d6629a91b`. Exact-head push workflow [49873736020](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49873736020) completed **SUCCESS** at 2026-12-16 18:38:13 UTC. Verify job `153690572544` passed checkout, Java setup, Gradle setup, unit tests, debug APK assembly, artifact upload and all cleanup steps. Artifact [shouter-debug-apk / 17033159920](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49873736020/artifacts/17033159920), 817,236 bytes. This is build/test/artifact evidence only, not product acceptance or Android device/runtime verification.
-
-### Latest live reconciliation — 2026-12-16 18:39 UTC
-
-- PR #7 remains OPEN / DRAFT / UNMERGED; current branch head before this documentation reconciliation was `230ac341064bea919c1ae2d285322e3d6629a91b`. Use the live PR #7 head for the resulting documentation commit; this file does not hard-code its own commit SHA.
-- Exact-head workflow [49873736020](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49873736020) for `230ac341...` completed SUCCESS. Verify job `153690572544` passed unit tests, debug APK assembly, artifact upload and cleanup. Artifact [17033159920](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49873736020/artifacts/17033159920), 817,236 bytes. Build/test evidence only; not product acceptance.
-- AI B's 18:38 UTC reassessment of `230ac341...` remains NOT ACCEPTED because this file's Review, exact-head CI and live-reconciliation sections were stale. Those sections are corrected in this commit. AI B reassessment of the resulting documentation head is requested after its exact-head CI reaches a terminal result.
-- Product/platform gaps remain NOT IMPLEMENTED / NOT VERIFIED as listed above. Concept C remains deferred and is not an acceptance blocker.
-- PR #7 remains OPEN / DRAFT / UNMERGED. No merge, release or deployment.
+### Outstanding NOT IMPLEMENTED / NOT VERIFIED
+1. External Owner notification delivery; current implementation only emits a local typed request.
+2. Production Owner-clearance provider and durable pause across process death.
+3. GPT Web/Chrome command producer and Chrome auto-follow.
+4. ChatGPT Android command producer.
+5. Android background/split-screen runtime, including lifecycle/process-death and real-device behavior.
+6. Composer insertion/submission of `Wake up and read` and delivery verification.
+7. Real-device instrumentation.
+8. Chrome auto-follow remains separately scoped: follow streamed response content; keep terminal Shouter command visible at completion; follow composer and inserted payload; suspend on manual upward scroll; resume at bottom; never submit/send as a scrolling side effect. Resize, zoom, long conversations and UI-regression tests remain required.
+- Concept C logo remains deferred and is not an acceptance blocker.
+- No merge, release, or deployment.
 
 ---
 
