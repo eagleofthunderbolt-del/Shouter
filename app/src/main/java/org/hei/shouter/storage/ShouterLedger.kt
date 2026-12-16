@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
 import org.hei.shouter.core.*
 import java.util.UUID
@@ -33,7 +34,11 @@ class ShouterLedger(
         }
         val requestId = UUID.randomUUID().toString()
         val db = writableDatabase
-        db.beginTransaction()
+        try {
+            db.beginTransaction()
+        } catch (failure: SQLiteException) {
+            return ProcessingResult.StorageFailure(failure.message ?: "SQLite transaction could not start")
+        }
         try {
             val reservation = when (event.type) {
                 EventType.RESPONSE_FINISHED -> reserveResponse(db, event, requestId)
@@ -83,6 +88,8 @@ class ShouterLedger(
             return ProcessingResult.Created(
                 LocalRequest(requestId, event.participantId, requestType, content, RequestState.PENDING, nowEpochMs, event.detail)
             )
+        } catch (failure: SQLiteException) {
+            return ProcessingResult.StorageFailure(failure.message ?: "SQLite processing failed")
         } finally {
             db.endTransaction()
         }
@@ -169,7 +176,11 @@ class ShouterLedger(
     ): ReconciliationResult {
         evidence.validate()
         val db = writableDatabase
-        db.beginTransaction()
+        try {
+            db.beginTransaction()
+        } catch (_: SQLiteException) {
+            return ReconciliationResult.STORAGE_FAILURE
+        }
         try {
             val case = readCase(db, requestId) ?: return ReconciliationResult.NOT_FOUND
             if (case.state != ReconciliationCaseState.UNCERTAIN) return ReconciliationResult.NOT_FOUND
@@ -225,6 +236,8 @@ class ShouterLedger(
             })
             db.setTransactionSuccessful()
             return result
+        } catch (_: SQLiteException) {
+            return ReconciliationResult.STORAGE_FAILURE
         } finally {
             db.endTransaction()
         }
