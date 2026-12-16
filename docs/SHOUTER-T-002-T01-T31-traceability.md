@@ -1,6 +1,8 @@
 # SHOUTER-T-002 implementation traceability
 
-## Current authoritative status — 2026-12-16 19:07 UTC
+## Current authoritative status — 2026-12-16
+
+Live branch-tip, CI, and review timestamps are maintained in the PR #7 authoritative live-status block. This file intentionally uses a date-only heading so its status label cannot become stale relative to the commit timestamp.
 
 This is the sole current-state summary. Historical snapshots below are retained for audit and superseded for current status.
 
