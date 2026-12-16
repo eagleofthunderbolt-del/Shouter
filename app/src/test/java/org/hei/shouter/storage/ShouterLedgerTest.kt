@@ -134,6 +134,12 @@ class ShouterLedgerTest {
         assertTrue(ledger.process(response("bad\nidentity")) is ProcessingResult.Invalid)
         assertTrue(ledger.process(response("valid", event = "e".repeat(257))) is ProcessingResult.Invalid)
         assertTrue(ledger.process(response("valid", event = "bad\u0001event")) is ProcessingResult.Invalid)
+        assertTrue(ledger.process(response("producer", event = "producer-event").copy(producerId = " ")) is ProcessingResult.Invalid)
+        assertTrue(ledger.process(response("long-producer").copy(producerId = "p".repeat(NormalizedEvent.MAX_PRODUCER_ID + 1))) is ProcessingResult.Invalid)
+        assertTrue(ledger.process(response("provenance", event = "provenance-event").copy(provenanceRef = "bad\u0001ref")) is ProcessingResult.Invalid)
+        assertTrue(ledger.process(response("long-provenance").copy(provenanceRef = "x".repeat(NormalizedEvent.MAX_PROVENANCE_REF + 1))) is ProcessingResult.Invalid)
+        val badDetail = command(CommandType.OWNER_ATTENTION, "detail-too-long").copy(detail = "x".repeat(NormalizedEvent.MAX_DETAIL + 1))
+        assertTrue(ledger.process(badDetail) is ProcessingResult.Invalid)
         assertEquals(0, ledger.requestCount())
     }
 
