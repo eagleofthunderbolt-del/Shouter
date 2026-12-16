@@ -19,6 +19,13 @@ data class FakeAdapterEvidence(
     val assertionPassed: Boolean
 ) {
     enum class Outcome { ACCEPTED, REJECTED, AMBIGUOUS }
+    enum class TestDisposition { TEST_ACCEPTED, TEST_FAILED, TEST_UNCERTAIN }
+
+    fun testDisposition(): TestDisposition = when (outcome) {
+        Outcome.ACCEPTED -> TestDisposition.TEST_ACCEPTED
+        Outcome.REJECTED -> TestDisposition.TEST_FAILED
+        Outcome.AMBIGUOUS -> TestDisposition.TEST_UNCERTAIN
+    }
 
     fun validateAgainst(expectedRequestId: String, expectedParticipantId: String, expectedIdentity: String) {
         require(evidenceKind == "TEST_FAKE_ADAPTER") { "evidence must be explicitly test-scoped" }
