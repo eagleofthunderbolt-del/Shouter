@@ -3,9 +3,9 @@
 Task baseline: `8cfceffe5e78dc172b1aa859d4ef34a488d0d227`.  
 Recovery branch: `hei-pilot-002/shouter-t-002-recovery`.  
 Verified code/test head: `3d04e7e2cc60babe9e28564a5bb35cea26dff7ad`.  
-Exact-head CI: [run 49832522366](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49832522366).
+Current documentation head before this evidence correction: `a38647f4f9486059ad93f7c60d4c925739c43694`.
 
-**Verification result:** all 40 Robolectric/JUnit test methods in `ShouterLedgerTest` passed under `gradle testDebugUnitTest assembleDebug` on the exact head above. The debug APK build and artifact upload also succeeded. These are unit-test/build results, not Android device instrumentation or live platform integration.
+**Verification boundary:** the 40 Robolectric/JUnit test methods in `ShouterLedgerTest` were executed successfully on the exact code/test head `3d04e7e...`. A later documentation-only head `a38647f...` also passed the same CI workflow. The two runs and their APK artifacts are listed separately below. Neither result is Android device instrumentation or live platform integration.
 
 | Vector | Acceptance subject | Concrete test/evidence | Exact-head result |
 |---|---|---|---|
@@ -59,15 +59,30 @@ The source acceptance contract requires 10,000 retained identity-ledger entries 
 
 Supplemental test for the separate backpressure ceiling: `activeWorkBackpressureOverflowDoesNotReserveAndAllowsRetryAfterNoActionResolution` verifies that the 257th active request does not reserve its identity, that an explicitly reconciled no-request/no-action case frees active capacity, and that retry succeeds while the original identity tombstone continues to deduplicate. This test is supplemental to T14's 10,000 retained-key acceptance contract.
 
-## Exact-head CI evidence
+## Exact-head CI and artifact evidence
 
-- Run: [49830988248](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49830988248)
-- Head: `3d04e7e2cc60babe9e28564a5bb35cea26dff7ad`
-- Job `verify` / ID `153538609304`: SUCCESS.
-- Raw log: ` :app:testDebugUnitTest`, `:app:assembleDebug`, `BUILD SUCCESSFUL in 2m 39s`, 41 actionable tasks.
-- CI environment: GitHub-hosted runner, Temurin Java 17.0.21, Gradle 8.9.
+### Code/test head (40 test methods)
+
+- Commit: `3d04e7e2cc60babe9e28564a5bb35cea26dff7ad`.
+- Run: [49832522366](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49832522366) — SUCCESS.
+- Job `verify` / ID `153544055411`: SUCCESS.
+- Raw log confirms `:app:testDebugUnitTest`, `:app:assembleDebug`, and `BUILD SUCCESSFUL in 2m 19s`.
+- Test source contains 40 Robolectric/JUnit test methods.
+- Debug APK artifact: [shouter-debug-apk, artifact 17015114079](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49832522366/artifacts/17015114079).
+- Uploaded artifact ZIP SHA-256: `fd86a9516a4da61bcda33c9197da70d8083a23b8a567cd12270cf7ee1304eb01`.
+
+### Documentation-only head (traceability update and supplemental mapping)
+
+- Commit: `a38647f4f9486059ad93f7c60d4c925739c43694`; this commit changed only this traceability document relative to the preceding implementation state.
+- Run: [49833605538](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49833605538) — COMPLETED / SUCCESS.
+- Job `verify` / ID `153547928090`: SUCCESS.
+- Raw log confirms checkout of exact commit `a38647f...`, `:app:testDebugUnitTest`, `:app:assembleDebug`, `BUILD SUCCESSFUL in 1m 57s`, and successful artifact upload.
+- Debug APK artifact: [shouter-debug-apk, artifact 17015739120](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49833605538/artifacts/17015739120).
+- Uploaded artifact ZIP SHA-256: `86ae3f511cd4d53654c109274e4ecfff5b50c000781596b07d8b39d9ec7bbf30`.
+- This documentation-head run is not described as a new change to the code/test implementation. The 40-test code/test result remains attributed to the exact code/test head above.
+
+- CI environment observed in the documentation-head log: GitHub-hosted Ubuntu 26.04 runner, Temurin Java 17.0.21+2, Gradle 8.9.
 - Declared project configuration: Android Gradle Plugin 8.7.3; Kotlin Android plugin 2.0.21; compile/target SDK 35; min SDK 26; Java/Kotlin JVM target 17; JUnit 4.13.2; Robolectric 4.14.1.
-- Debug APK artifact: [shouter-debug-apk, artifact 17015114079](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49830988248/artifacts/17017015065); uploaded ZIP SHA-256 `fd86a9516a4da61bcda33c9197da70d8083a23b8a567cd12270cf7ee1304eb01`.
 - Exact installed Android SDK build-tools revision and emulator/device identity: NOT VERIFIED.
 - Android instrumentation: NOT RUN.
 
@@ -76,5 +91,5 @@ Supplemental test for the separate backpressure ceiling: `activeWorkBackpressure
 - GPT Web Chrome extension and ChatGPT Android producers remain NOT IMPLEMENTED in this task.
 - Live composer insertion, message submission, external notification delivery and Owner-notification transport remain excluded.
 - The Owner-selected Concept C Handoff Gate launcher/adaptive icon is a separate explicit Shouter project deliverable. It is NOT included in this PR. The Notion comment attachment is reported only as `image-attached-count=1`; the connected Notion retrieval result exposes no downloadable URL or stable file-block reference for the approved SVG. No substitute geometry has been invented. The exact source SVG must be available as a Notion file block or chat upload before it can be faithfully integrated.
-- PR #6 remains OPEN, DRAFT and UNMERGED; independent Reviewer acceptance is pending. PR #5 is superseded and remains open/draft/unmerged as historical provenance.
+- PR #6 remains OPEN, DRAFT and UNMERGED; independent Reviewer acceptance is NOT GRANTED. PR #5 is superseded and remains open/draft/unmerged as historical provenance.
 - No merge or release occurred.
