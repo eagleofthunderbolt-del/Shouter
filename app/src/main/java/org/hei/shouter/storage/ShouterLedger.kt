@@ -33,7 +33,11 @@ class ShouterLedger(
             EventValidation.Valid -> Unit
         }
         val requestId = UUID.randomUUID().toString()
-        val db = writableDatabase
+        val db = try {
+            writableDatabase
+        } catch (failure: SQLiteException) {
+            return ProcessingResult.StorageFailure(failure.message ?: "SQLite database could not be opened")
+        }
         try {
             db.beginTransaction()
         } catch (failure: SQLiteException) {
@@ -175,7 +179,11 @@ class ShouterLedger(
         evidence: ReconciliationEvidence
     ): ReconciliationResult {
         evidence.validate()
-        val db = writableDatabase
+        val db = try {
+            writableDatabase
+        } catch (_: SQLiteException) {
+            return ReconciliationResult.STORAGE_FAILURE
+        }
         try {
             db.beginTransaction()
         } catch (_: SQLiteException) {
