@@ -17,6 +17,8 @@ data class NormalizedEvent(
     val participantId: String,
     val type: EventType,
     val occurredAtEpochMs: Long,
+    val producerId: String,
+    val provenanceRef: String,
     val responseId: String? = null,
     val commandType: CommandType? = null,
     val commandId: String? = null,
@@ -26,6 +28,8 @@ data class NormalizedEvent(
     fun canonicalized(): NormalizedEvent = copy(
         eventId = eventId.trim(),
         participantId = participantId.trim(),
+        producerId = producerId.trim(),
+        provenanceRef = provenanceRef.trim(),
         responseId = responseId?.trim(),
         commandId = commandId?.trim(),
         detail = detail?.trim()?.ifEmpty { null }
@@ -36,6 +40,8 @@ data class NormalizedEvent(
         if (e.schemaVersion !in SUPPORTED_SCHEMA_VERSIONS) return EventValidation.Invalid("Unsupported schema version")
         if (e.eventId.isEmpty() || !e.eventId.isSafeIdentifier(MAX_EVENT_ID)) return EventValidation.Invalid("eventId is invalid")
         if (e.participantId !in ParticipantIds.ALL) return EventValidation.Invalid("participantId is not an allowed platform")
+        if (!e.producerId.isSafeIdentifier(MAX_PRODUCER_ID)) return EventValidation.Invalid("producerId is invalid")
+        if (!e.provenanceRef.isSafeProvenance(MAX_PROVENANCE_REF)) return EventValidation.Invalid("provenanceRef is invalid")
         if (e.occurredAtEpochMs <= 0L) return EventValidation.Invalid("occurredAtEpochMs must be positive")
         if (e.responseId != null && !e.responseId.isSafeIdentifier(MAX_ID)) return EventValidation.Invalid("responseId is invalid")
         if (e.commandId != null && !e.commandId.isSafeIdentifier(MAX_ID)) return EventValidation.Invalid("commandId is invalid")
@@ -59,14 +65,19 @@ data class NormalizedEvent(
     }
 
     private fun String.isSafeIdentifier(maxCodePoints: Int): Boolean =
-        codePointCount(0, length) <= maxCodePoints &&
+        isNotEmpty() && codePointCount(0, length) <= maxCodePoints &&
             matches(Regex("[A-Za-z0-9][A-Za-z0-9._:-]*")) &&
             none { it.isISOControl() }
+
+    private fun String.isSafeProvenance(maxCodePoints: Int): Boolean =
+        isNotBlank() && codePointCount(0, length) <= maxCodePoints && none { it.isISOControl() }
 
     companion object {
         const val MAX_EVENT_ID = 256
         const val MAX_ID = 256
         const val MAX_DETAIL = 2048
+        const val MAX_PRODUCER_ID = 128
+        const val MAX_PROVENANCE_REF = 512
         val SUPPORTED_SCHEMA_VERSIONS = setOf(1, 2)
     }
 }
