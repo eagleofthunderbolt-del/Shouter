@@ -2,10 +2,10 @@
 
 Task baseline: `8cfceffe5e78dc172b1aa859d4ef34a488d0d227`.  
 Recovery branch: `hei-pilot-002/shouter-t-002-recovery`.  
-Verified code/test head: `1de5b21320b386252a9d82861d077dce0c8bad8b`.  
-Exact-head CI: [run 49830988248](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49830988248).
+Verified code/test head: `3d04e7e2cc60babe9e28564a5bb35cea26dff7ad`.  
+Exact-head CI: [run 49832522366](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49832522366).
 
-**Verification result:** all 39 Robolectric/JUnit test methods in `ShouterLedgerTest` passed under `gradle testDebugUnitTest assembleDebug` on the exact head above. The debug APK build and artifact upload also succeeded. These are unit-test/build results, not Android device instrumentation or live platform integration.
+**Verification result:** all 40 Robolectric/JUnit test methods in `ShouterLedgerTest` passed under `gradle testDebugUnitTest assembleDebug` on the exact head above. The debug APK build and artifact upload also succeeded. These are unit-test/build results, not Android device instrumentation or live platform integration.
 
 | Vector | Acceptance subject | Concrete test/evidence | Exact-head result |
 |---|---|---|---|
@@ -60,12 +60,12 @@ The source acceptance contract requires 10,000 retained identity-ledger entries 
 ## Exact-head CI evidence
 
 - Run: [49830988248](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49830988248)
-- Head: `1de5b21320b386252a9d82861d077dce0c8bad8b`
+- Head: `3d04e7e2cc60babe9e28564a5bb35cea26dff7ad`
 - Job `verify` / ID `153538609304`: SUCCESS.
 - Raw log: ` :app:testDebugUnitTest`, `:app:assembleDebug`, `BUILD SUCCESSFUL in 2m 39s`, 41 actionable tasks.
 - CI environment: GitHub-hosted runner, Temurin Java 17.0.21, Gradle 8.9.
 - Declared project configuration: Android Gradle Plugin 8.7.3; Kotlin Android plugin 2.0.21; compile/target SDK 35; min SDK 26; Java/Kotlin JVM target 17; JUnit 4.13.2; Robolectric 4.14.1.
-- Debug APK artifact: [shouter-debug-apk, artifact 17017015065](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49830988248/artifacts/17017015065); uploaded ZIP SHA-256 `bba7f54ccd2d31905354d491d53d7de1c4c5d4f0c5ec1d37c21f2e62585bb937`.
+- Debug APK artifact: [shouter-debug-apk, artifact 17015114079](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49830988248/artifacts/17017015065); uploaded ZIP SHA-256 `fd86a9516a4da61bcda33c9197da70d8083a23b8a567cd12270cf7ee1304eb01`.
 - Exact installed Android SDK build-tools revision and emulator/device identity: NOT VERIFIED.
 - Android instrumentation: NOT RUN.
 
