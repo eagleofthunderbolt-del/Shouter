@@ -9,8 +9,9 @@ This is the current-state summary for the original T-002 implementation and the 
 - The processor execution class is now file-private in `ShouterCommandIngress.kt`; the public `ShouterCommandProcessor` type and direct `process(String)` API have been removed. The public ingress constructs and owns the private processor, and command execution can only be reached through `accept(TerminalCommandObservation)`.
 - Processor behavior tests have been moved behind ingress observations. V01–V13 remain covered; an additional regression exercises repeated paused commands.
 - The unexplained `versionName` bump from `0.1.0` to `0.2.0` has been reverted; `versionCode` remains 1.
-- These commits are on a separate corrective branch. CI is running; no pass is claimed until the exact branch-head workflow completes. The correction has not been independently reviewed or accepted.
-- Original PR #7 remains OPEN / DRAFT / UNMERGED and its implementation remains NOT ACCEPTED pending review of the correction.
+- These commits are on a separate corrective branch. Exact-head push workflow #140 / run `49909517799` completed SUCCESS on `2637b9e840d827f4e96f020881b383ac98cba81e`; its verify job passed JVM unit tests, debug APK assembly and artifact upload. Artifact `17049658133` is 820,598 bytes, SHA-256 `1d5f20469e7af391088c5f10d73e947687592d333c53f408b649a3769be48016`, expires 2027-03-16. This is not Android instrumentation or device evidence.
+- Corrective PR #8 is OPEN / DRAFT / UNMERGED, six changed files, mergeable=true. No AI B review has been submitted on PR #8; independent review remains pending. The correction is not accepted yet.
+- Original PR #7 remains OPEN / DRAFT / UNMERGED and its implementation remains NOT ACCEPTED pending independent review of the correction.
 
 ### Original PR #7 review state
 - GitHub PR review API has one submitted AI B review, state `COMMENTED`, with explicit disposition **NOT ACCEPTED; changes required**. There are zero inline review threads. The platform rejected `REQUEST_CHANGES` because the connected reviewer identity is also the PR author; the substantive disposition remains a comment, not acceptance.
