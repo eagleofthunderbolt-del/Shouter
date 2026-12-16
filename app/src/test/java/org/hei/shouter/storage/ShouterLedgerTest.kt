@@ -84,12 +84,12 @@ class ShouterLedgerTest {
         assertTrue(ledger.markUncertain(created.requestId, "ambiguous local state"))
         assertTrue(ledger.reconcileUncertain(created.requestId,
             ReconciliationEvidence("evidence-1", "local-ledger-inspection", 1_800_000_000_100,
-                ReconciliationEvidence.Outcome.CONFIRMED_NOT_CREATED)))
+                ReconciliationEvidence.Outcome.CONFIRMED_NOT_CREATED, "test-operator", "Inspected local request ledger")))
         assertEquals(RequestState.RECONCILED_NOT_CONFIRMED, ledger.getRequest(created.requestId)?.state)
         assertEquals(1, ledger.requestCount())
         assertFalse(ledger.reconcileUncertain(created.requestId,
             ReconciliationEvidence("evidence-2", "second-check", 1_800_000_000_200,
-                ReconciliationEvidence.Outcome.CONFIRMED_CREATED)))
+                ReconciliationEvidence.Outcome.CONFIRMED_CREATED, "test-operator", "Replay must not change prior decision")))
     }
 
     @Test fun invalidEventsFailClosedWithoutWritingRequests() {
@@ -108,7 +108,7 @@ class ShouterLedgerTest {
         assertTrue(ledger.markUncertain(firstDuplicate.existingRequestId, "test transition"))
         assertTrue(ledger.reconcileUncertain(firstDuplicate.existingRequestId,
             ReconciliationEvidence("capacity-evidence", "test", 1_800_000_000_200,
-                ReconciliationEvidence.Outcome.CONFIRMED_NOT_CREATED)))
+                ReconciliationEvidence.Outcome.CONFIRMED_NOT_CREATED, "test-operator", "Free active capacity in fixture")))
 
         // Rejected event reservation rolled back with the transaction, so retry can proceed.
         assertTrue(ledger.process(response("overflow", "retry-event")).isCreated())
@@ -141,6 +141,70 @@ class ShouterLedgerTest {
         assertTrue(ledger.process(command(CommandType.OWNER_ATTENTION, "shared", participant = ParticipantIds.GPT_WEB)).isCreated())
         assertTrue(ledger.process(command(CommandType.OWNER_ATTENTION, "shared", participant = ParticipantIds.CHATGPT_ANDROID)).isCreated())
         assertEquals(2, ledger.requestCount())
+    }
+
+
+    @Test fun validationRejectsUnknownParticipantsOversizedAndControlCharacters() {
+        assertTrue(ledger.process(response("valid", participant = "other-platform")) is ProcessingResult.Invalid)
+        assertTrue(ledger.process(response("x".repeat(NormalizedEvent.MAX_ID + 1))) is ProcessingResult.Invalid)
+        assertTrue(ledger.process(response("bad\\nidentity")) is ProcessingResult.Invalid)
+        assertTrue(ledger.process(response("valid", event = "e".repeat(NormalizedEvent.MAX_EVENT_ID + 1))) is ProcessingResult.Invalid)
+        val badDetail = command(CommandType.OWNER_ATTENTION, "detail-1").copy(detail = "x".repeat(NormalizedEvent.MAX_DETAIL + 1))
+        assertTrue(ledger.process(badDetail) is ProcessingResult.Invalid)
+        assertEquals(0, ledger.requestCount())
+    }
+
+    @Test fun canonicalIdentityIsUsedForReservationAndAudit() {
+        assertTrue(ledger.process(response("  canonical-id  ")).isCreated())
+        assertTrue(ledger.process(response("canonical-id", "second-event")) is ProcessingResult.Duplicate)
+    }
+
+    @Test fun reconciliationWritesImmutableAuditAndRequiresActorAndReason() {
+        val request = (ledger.process(response("audit-reconcile")) as ProcessingResult.Created).request
+        assertTrue(ledger.markUncertain(request.requestId, "ambiguous"))
+        try {
+            ledger.reconcileUncertain(request.requestId, ReconciliationEvidence(
+                "evidence-a", "local-inspection", 1_800_000_000_100,
+                ReconciliationEvidence.Outcome.CONFIRMED_NOT_CREATED, "", "reason"))
+            fail("Missing actor must be rejected")
+        } catch (_: IllegalArgumentException) { }
+        assertEquals(0, ledger.reconciliationAuditCount())
+        assertTrue(ledger.reconcileUncertain(request.requestId, ReconciliationEvidence(
+            "evidence-b", "local-inspection", 1_800_000_000_100,
+            ReconciliationEvidence.Outcome.CONFIRMED_NOT_CREATED, "operator", "Compared local durable records")))
+        assertEquals(1, ledger.reconciliationAuditCount())
+        assertFalse(ledger.reconcileUncertain(request.requestId, ReconciliationEvidence(
+            "evidence-c", "second-inspection", 1_800_000_000_200,
+            ReconciliationEvidence.Outcome.CONFIRMED_CREATED, "operator", "Replay")))
+        assertEquals(1, ledger.reconciliationAuditCount())
+    }
+
+    @Test fun concurrentDuplicateDeliveryCreatesExactlyOneRequest() {
+        val results = java.util.Collections.synchronizedList(mutableListOf<ProcessingResult>())
+        val threads = (1..8).map { index ->
+            Thread { results += ledger.process(response("concurrent-same", "event-$index")) }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        assertEquals(1, results.count { it is ProcessingResult.Created })
+        assertEquals(7, results.count { it is ProcessingResult.Duplicate })
+        assertEquals(1, ledger.requestCount())
+    }
+
+    @Test fun auditInsertFailureRollsBackReservationAndRequest() {
+        val db = ledger.writableDatabase
+        db.execSQL("DROP TABLE event_audit")
+        try {
+            ledger.process(response("rollback-on-audit"))
+            fail("Missing audit table should fail the transaction")
+        } catch (_: Exception) { }
+        assertEquals(0, ledger.requestCount())
+        db.execSQL("""CREATE TABLE event_audit (
+            audit_id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL,
+            schema_version INTEGER NOT NULL, participant_id TEXT NOT NULL, event_type TEXT NOT NULL,
+            response_id TEXT, command_type TEXT, command_id TEXT, disposition TEXT NOT NULL,
+            request_id TEXT, occurred_at_ms INTEGER NOT NULL, recorded_at_ms INTEGER NOT NULL, detail TEXT)""")
+        assertTrue(ledger.process(response("rollback-on-audit", "retry")).isCreated())
     }
 
     private fun ProcessingResult.isCreated() = this is ProcessingResult.Created
