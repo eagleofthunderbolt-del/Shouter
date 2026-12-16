@@ -309,6 +309,8 @@ class ShouterLedger(
             put("schema_version", event.schemaVersion)
             put("participant_id", event.participantId)
             put("event_type", event.type.name)
+            put("producer_id", event.producerId)
+            put("provenance_ref", event.provenanceRef)
             put("response_id", event.responseId)
             put("command_type", event.commandType?.name)
             put("command_id", event.commandId)
@@ -328,7 +330,8 @@ class ShouterLedger(
                 val responseId = c.getString(1)
                 val audit = readAuditPayload(db, requestId)
                 val verified = audit != null && audit.participantId == participant &&
-                    audit.eventType == EventType.RESPONSE_FINISHED.name && audit.identityValue == responseId
+                    audit.eventType == EventType.RESPONSE_FINISHED.name && audit.identityValue == responseId &&
+                    audit.producerId != "legacy-unknown" && audit.provenanceRef != "legacy-unknown"
                 return ReservationSnapshot(requestId, participant, "RESPONSE", responseId,
                     LocalRequestType.ACTIVATE, ShouterContent.ACTIVATION, audit?.detail, verified)
             }
@@ -346,7 +349,8 @@ class ShouterLedger(
                     ShouterContent.OWNER_ATTENTION else ShouterContent.BROKEN_LOOP
                 val audit = readAuditPayload(db, requestId)
                 val verified = audit != null && audit.participantId == participant &&
-                    audit.eventType == expectedEvent && audit.identityValue == "$commandType:$commandId"
+                    audit.eventType == expectedEvent && audit.identityValue == "$commandType:$commandId" &&
+                    audit.producerId != "legacy-unknown" && audit.provenanceRef != "legacy-unknown"
                 return ReservationSnapshot(requestId, participant, "COMMAND", "$commandType:$commandId",
                     requestType, expectedContent, audit?.detail, verified)
             }
@@ -354,19 +358,26 @@ class ShouterLedger(
         return null
     }
 
-    private data class AuditPayload(val participantId: String, val eventType: String, val identityValue: String, val detail: String?)
+    private data class AuditPayload(
+        val participantId: String,
+        val eventType: String,
+        val identityValue: String,
+        val producerId: String,
+        val provenanceRef: String,
+        val detail: String?
+    )
 
     private fun readAuditPayload(db: SQLiteDatabase, requestId: String): AuditPayload? {
         db.rawQuery(
             """SELECT participant_id, event_type,
                 CASE WHEN response_id IS NOT NULL THEN response_id
                      WHEN command_id IS NOT NULL THEN command_type || ':' || command_id
-                     ELSE '' END, detail
+                     ELSE '' END, producer_id, provenance_ref, detail
                FROM event_audit WHERE request_id = ? ORDER BY audit_id ASC LIMIT 1""",
             arrayOf(requestId)
         ).use { c ->
             if (!c.moveToFirst()) return null
-            return AuditPayload(c.getString(0), c.getString(1), c.getString(2), c.getString(3))
+            return AuditPayload(c.getString(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5))
         }
     }
 
@@ -480,6 +491,7 @@ class ShouterLedger(
         db.execSQL("""CREATE TABLE IF NOT EXISTS event_audit (
             audit_id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL,
             schema_version INTEGER NOT NULL, participant_id TEXT NOT NULL, event_type TEXT NOT NULL,
+            producer_id TEXT NOT NULL, provenance_ref TEXT NOT NULL,
             response_id TEXT, command_type TEXT, command_id TEXT, disposition TEXT NOT NULL,
             request_id TEXT, occurred_at_ms INTEGER NOT NULL, recorded_at_ms INTEGER NOT NULL, detail TEXT)""".trimIndent())
         db.execSQL("""CREATE TABLE IF NOT EXISTS reconciliation_audit (
@@ -519,6 +531,8 @@ class ShouterLedger(
             "command_type" to "TEXT",
             "command_id" to "TEXT",
             "request_id" to "TEXT",
+            "producer_id" to "TEXT NOT NULL DEFAULT 'legacy-unknown'",
+            "provenance_ref" to "TEXT NOT NULL DEFAULT 'legacy-unknown'",
             "detail" to "TEXT"
         ).forEach { (column, type) -> ensureColumn(db, "event_audit", column, type) }
 
@@ -530,8 +544,9 @@ class ShouterLedger(
         requireColumns(db, "response_reservations", setOf("participant_id", "response_id", "request_id"))
         requireColumns(db, "command_reservations", setOf("participant_id", "command_type", "command_id", "request_id"))
         requireColumns(db, "event_audit", setOf(
-            "audit_id", "event_id", "schema_version", "participant_id", "event_type", "response_id",
-            "command_type", "command_id", "disposition", "request_id", "occurred_at_ms", "recorded_at_ms", "detail"
+            "audit_id", "event_id", "schema_version", "participant_id", "event_type", "producer_id",
+            "provenance_ref", "response_id", "command_type", "command_id", "disposition", "request_id",
+            "occurred_at_ms", "recorded_at_ms", "detail"
         ))
         requireColumns(db, "reconciliation_audit", setOf(
             "reconciliation_id", "request_id", "actor", "decision_reason", "evidence_id",
