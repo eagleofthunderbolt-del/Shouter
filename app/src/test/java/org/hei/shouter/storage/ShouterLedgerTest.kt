@@ -3,6 +3,7 @@ package org.hei.shouter.storage
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import org.hei.shouter.core.*
 import org.junit.After
 import org.junit.Assert.*
@@ -197,11 +198,9 @@ class ShouterLedgerTest {
             val name = "fault-$index.db"
             context.deleteDatabase(name)
             val isolated = ShouterLedger(context, name)
-            isolated.faultInjector = { reached -> if (reached == point) error("injected $point") }
-            try {
-                isolated.process(response("fault-response-$index"))
-                fail("fault at $point should abort the transaction")
-            } catch (_: IllegalStateException) { }
+            isolated.faultInjector = { reached -> if (reached == point) throw SQLiteException("injected $point") }
+            val failed = isolated.process(response("fault-response-$index"))
+            assertTrue("fault at $point must be reported", failed is ProcessingResult.StorageFailure)
             assertEquals(0, isolated.requestCount())
             assertEquals(0, isolated.reservationCount())
             assertEquals(0, isolated.eventAuditCount())
@@ -479,11 +478,8 @@ class ShouterLedgerTest {
     }
 
     @Test fun t26FailureBeforeCommitLeavesNoReservationAndRetryCreatesOne() {
-        ledger.faultInjector = { if (it == LedgerFaultPoint.AFTER_RESERVATION) error("simulated pre-commit crash") }
-        try {
-            ledger.process(response("crash-before-commit"))
-            fail("injected crash must abort")
-        } catch (_: IllegalStateException) { }
+        ledger.faultInjector = { if (it == LedgerFaultPoint.AFTER_RESERVATION) throw SQLiteException("simulated pre-commit crash") }
+        assertTrue(ledger.process(response("crash-before-commit")) is ProcessingResult.StorageFailure)
         assertEquals(0, ledger.reservationCount())
         assertEquals(0, ledger.requestCount())
         ledger.faultInjector = null
@@ -628,12 +624,9 @@ class ShouterLedgerTest {
         val request = (ledger.process(response("audit-rollback")) as ProcessingResult.Created).request
         assertTrue(ledger.markUncertain(request.requestId, "audit failure test"))
         ledger.writableDatabase.execSQL("DROP TABLE reconciliation_audit")
-        try {
-            ledger.reconcileUncertain(
-                request.requestId, ReconciliationDecision.CONFIRM_REQUEST_EXISTS, evidence("audit-failure")
-            )
-            fail("audit insertion failure must abort the transition")
-        } catch (_: Exception) { }
+        assertEquals(ReconciliationResult.STORAGE_FAILURE, ledger.reconcileUncertain(
+            request.requestId, ReconciliationDecision.CONFIRM_REQUEST_EXISTS, evidence("audit-failure")
+        ))
         assertEquals(ReconciliationCaseState.UNCERTAIN, ledger.getReconciliationCase(request.requestId)?.state)
         assertEquals(RequestState.UNCERTAIN, ledger.getRequest(request.requestId)?.state)
     }
