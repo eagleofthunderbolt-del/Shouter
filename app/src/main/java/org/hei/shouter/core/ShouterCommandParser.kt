@@ -9,8 +9,8 @@ package org.hei.shouter.core
  */
 enum class ShouterAction {
     REACTIVATE,
-    NOTIFY_OWNER_ATTENTION,
-    NOTIFY_OWNER_BROKEN_LOOP
+    NOTIFY_OWNER_PAUSE,
+    NOTIFY_OWNER_CONTINUE
 }
 
 data class CommandDefinition(val token: String, val action: ShouterAction)
