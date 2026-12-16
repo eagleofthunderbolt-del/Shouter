@@ -1,10 +1,20 @@
 # SHOUTER-T-002 implementation traceability
 
-## Current authoritative status — 2026-12-16
+## Current authoritative status — 2026-12-17
 
-Live branch-tip, CI, and review timestamps are maintained in the PR #7 authoritative live-status block. This file intentionally uses a date-only heading so its status label cannot become stale relative to the commit timestamp.
+This is the current-state summary for the original T-002 implementation and the separate corrective review branch. Historical snapshots below are retained for audit and superseded for current status.
 
-This is the sole current-state summary. Historical snapshots below are retained for audit and superseded for current status.
+### Latest corrective work
+- Corrective branch: `hei-pilot-002/shouter-ingress-boundary-fix`, based on reviewed PR #7 head `1f0f435c7c15fe314fb89e76cfa4a2843523bc79`.
+- The processor execution class is now file-private in `ShouterCommandIngress.kt`; the public `ShouterCommandProcessor` type and direct `process(String)` API have been removed. The public ingress constructs and owns the private processor, and command execution can only be reached through `accept(TerminalCommandObservation)`.
+- Processor behavior tests have been moved behind ingress observations. V01–V13 remain covered; an additional regression exercises repeated paused commands.
+- The unexplained `versionName` bump from `0.1.0` to `0.2.0` has been reverted; `versionCode` remains 1.
+- These commits are on a separate corrective branch. CI is running; no pass is claimed until the exact branch-head workflow completes. The correction has not been independently reviewed or accepted.
+- Original PR #7 remains OPEN / DRAFT / UNMERGED and its implementation remains NOT ACCEPTED pending review of the correction.
+
+### Original PR #7 review state
+- GitHub PR review API has one submitted AI B review, state `COMMENTED`, with explicit disposition **NOT ACCEPTED; changes required**. There are zero inline review threads. The platform rejected `REQUEST_CHANGES` because the connected reviewer identity is also the PR author; the substantive disposition remains a comment, not acceptance.
+- Original PR #7 exact-head workflow #133 passed JVM unit tests and debug APK assembly only. It does not establish Android instrumentation or product integration evidence.
 
 ### Repository and disposition
 - Repository: https://github.com/eagleofthunderbolt-del/Shouter
@@ -13,7 +23,7 @@ This is the sole current-state summary. Historical snapshots below are retained 
 - Shared-ingress implementation commit: `41bdd9dcc6b800c0b9d12e90a8722ba416ca9e04`; executable ingress-test commit: `d93e808b4e012daf210ec49475c7ebf63f3730db`.
 - Shared contract v1.0 and the corrected vector classification are committed in the current branch history. The exact branch tip and its CI evidence are maintained in the PR #7 authoritative live-status block; this file does not embed the SHA of its own containing commit.
 - PR #7 remains OPEN / DRAFT / UNMERGED; GitHub reports `mergeable=true`. No merge, release, or deployment.
-- GitHub PR review API has zero submitted review records; AI B's independent dispositions are recorded in the Notion Task Record.
+- GitHub PR review API has one submitted AI B review (COMMENTED), explicitly NOT ACCEPTED; zero inline review threads. See the current review-state section above.
 
 ### Owner product contract
 - Shouter is command-driven: the AI appends a designated Shouter command at the end of its response; Shouter recognises it and performs its defined action.
@@ -27,7 +37,7 @@ This is the sole current-state summary. Historical snapshots below are retained 
 
 ### Implemented bounded core
 - `ShouterCommandParser.kt` parses configured exact terminal tokens and rejects malformed/ambiguous/non-terminal command-like text.
-- `ShouterCommandProcessor.kt` maps the three Owner-defined commands to the semantics above.
+- Command execution is implemented as a file-private processor in `ShouterCommandIngress.kt`; the separate `ShouterCommandProcessor.kt` contains only result types and the Owner-clearance gate contract. No public processor constructor or direct execution method is exposed.
 - `ShouterCommandIngress.kt` is the shared platform-neutral producer gate. It invokes the processor only when response completion and terminal finality are both explicitly `CONFIRMED`; `NOT_CONFIRMED` and `AMBIGUOUS` return without command action.
 - `docs/SHOUTER-CONTRACT-v1.0.md` freezes the semantic contract and vectors V01-V16. V01-V13 have executable JVM counterparts; V14-V16 are future platform acceptance vectors only.
 - `Shouter-ImDeactivating` produces the exact payload `Wake up and read`.
