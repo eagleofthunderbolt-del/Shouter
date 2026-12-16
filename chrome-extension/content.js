@@ -47,10 +47,12 @@
     const nextContainer = findScrollContainer();
     if (nextContainer !== scrollContainer) {
       if (scrollContainer) scrollContainer.removeEventListener("scroll", onViewportScroll);
+      const hadContainer = scrollContainer !== null;
       const wasFollowing = following;
       scrollContainer = nextContainer;
-      following = wasFollowing && isAtBottom(scrollContainer);
-      if (!wasFollowing) following = isAtBottom(scrollContainer);
+      following = hadContainer
+        ? wasFollowing && isAtBottom(scrollContainer)
+        : isAtBottom(scrollContainer);
       scrollContainer.addEventListener("scroll", onViewportScroll, { passive: true });
     }
   }
