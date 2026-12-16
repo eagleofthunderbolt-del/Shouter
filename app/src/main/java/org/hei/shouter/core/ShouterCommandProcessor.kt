@@ -8,10 +8,9 @@ sealed class ShouterExecutionResult {
     data class OwnerNotificationRequested(val pauseSubsequentCommands: Boolean) : ShouterExecutionResult()
 }
 
-/**
- * Production integration must implement this gate using an explicit,
- * Owner-controlled clearance decision. No timeout or inferred clearance exists.
- */
-fun interface OwnerClearanceGate {
+/** Durable Owner-controlled pause contract. */
+interface OwnerPauseStore {
+    fun isPausedForOwner(): Boolean
+    fun setPausedForOwner(paused: Boolean)
     fun consumeExplicitOwnerClearance(): Boolean
 }
