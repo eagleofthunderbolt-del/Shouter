@@ -206,4 +206,47 @@ class ShouterCommandIngressTest {
         }
         assertTrue(ingress.isPausedForOwner)
     }
+
+    @Test fun productionSourcesUseTheSameFailClosedConfirmationGate() {
+        listOf(
+            ShouterObservationSource.GPT_WEB,
+            ShouterObservationSource.CHATGPT_ANDROID
+        ).forEach { source ->
+            val ingress = ingress()
+            val incomplete = TerminalCommandObservation(
+                source = source,
+                responseText = "Shouter-NotifyOwner",
+                responseCompletion = ShouterObservationDisposition.NOT_CONFIRMED,
+                terminalFinality = ShouterObservationDisposition.CONFIRMED
+            )
+            assertEquals(
+                ShouterIngressResult.NotConfirmed(source),
+                ingress.accept(incomplete)
+            )
+            assertFalse(ingress.isPausedForOwner)
+
+            val ambiguous = incomplete.copy(
+                responseCompletion = ShouterObservationDisposition.CONFIRMED,
+                terminalFinality = ShouterObservationDisposition.AMBIGUOUS
+            )
+            assertEquals(
+                ShouterIngressResult.Ambiguous(source),
+                ingress.accept(ambiguous)
+            )
+            assertFalse(ingress.isPausedForOwner)
+
+            val confirmed = ambiguous.copy(
+                terminalFinality = ShouterObservationDisposition.CONFIRMED
+            )
+            assertEquals(
+                ShouterIngressResult.Processed(
+                    source,
+                    ShouterExecutionResult.OwnerNotificationRequested(true)
+                ),
+                ingress.accept(confirmed)
+            )
+            assertTrue(ingress.isPausedForOwner)
+        }
+    }
+
 }
