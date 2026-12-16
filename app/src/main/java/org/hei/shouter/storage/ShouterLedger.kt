@@ -331,7 +331,8 @@ class ShouterLedger(
                 val audit = readAuditPayload(db, requestId)
                 val verified = audit != null && audit.participantId == participant &&
                     audit.eventType == EventType.RESPONSE_FINISHED.name && audit.identityValue == responseId &&
-                    audit.producerId != "legacy-unknown" && audit.provenanceRef != "legacy-unknown"
+                    audit.producerId != "legacy-unknown" && audit.provenanceRef != "legacy-unknown" &&
+                    auditIdentityMappingIsUnique(db, participant, EventType.RESPONSE_FINISHED.name, "RESPONSE", responseId)
                 return ReservationSnapshot(requestId, participant, "RESPONSE", responseId,
                     LocalRequestType.ACTIVATE, ShouterContent.ACTIVATION, audit?.detail, verified)
             }
@@ -350,7 +351,8 @@ class ShouterLedger(
                 val audit = readAuditPayload(db, requestId)
                 val verified = audit != null && audit.participantId == participant &&
                     audit.eventType == expectedEvent && audit.identityValue == "$commandType:$commandId" &&
-                    audit.producerId != "legacy-unknown" && audit.provenanceRef != "legacy-unknown"
+                    audit.producerId != "legacy-unknown" && audit.provenanceRef != "legacy-unknown" &&
+                    auditIdentityMappingIsUnique(db, participant, expectedEvent, "COMMAND", "$commandType:$commandId")
                 return ReservationSnapshot(requestId, participant, "COMMAND", "$commandType:$commandId",
                     requestType, expectedContent, audit?.detail, verified)
             }
@@ -366,6 +368,23 @@ class ShouterLedger(
         val provenanceRef: String,
         val detail: String?
     )
+
+    private fun auditIdentityMappingIsUnique(
+        db: SQLiteDatabase,
+        participantId: String,
+        eventType: String,
+        identityType: String,
+        identityValue: String
+    ): Boolean {
+        val sql = if (identityType == "RESPONSE") {
+            "SELECT COUNT(DISTINCT request_id), SUM(CASE WHEN request_id IS NULL THEN 1 ELSE 0 END) FROM event_audit WHERE participant_id = ? AND event_type = ? AND response_id = ?"
+        } else {
+            "SELECT COUNT(DISTINCT request_id), SUM(CASE WHEN request_id IS NULL THEN 1 ELSE 0 END) FROM event_audit WHERE participant_id = ? AND event_type = ? AND command_type || ':' || command_id = ?"
+        }
+        return db.rawQuery(sql, arrayOf(participantId, eventType, identityValue)).use { c ->
+            c.moveToFirst() && c.getInt(0) == 1 && c.getInt(1) == 0
+        }
+    }
 
     private fun readAuditPayload(db: SQLiteDatabase, requestId: String): AuditPayload? {
         db.rawQuery(
