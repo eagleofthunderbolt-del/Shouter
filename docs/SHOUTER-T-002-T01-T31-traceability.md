@@ -17,11 +17,11 @@ This matrix maps each vector to a concrete assertion in the recovery branch. All
 | T07 | Overlong/control-character IDs rejected | t07OversizedAndControlCharacterIdentifiersAreRejected (event/response/producer/provenance/detail bounds) | PENDING |
 | T08 | Unsupported schema rejected | t08UnsupportedSchemaIsRejected | PENDING |
 | T09 | Missing response correlation rejected | t09MissingResponseCorrelationIsRejected | PENDING |
-| T10 | Concurrent duplicate reservation exactly once | t10ConcurrentDuplicateDeliveryCreatesExactlyOneRequest | PENDING |
+| T10 | Concurrent duplicate reservation exactly once | t10ConcurrentDuplicateDeliveryCreatesExactlyOneRequest; capacityBoundaryRaceCreatesOnlyTheRemainingLedgerSlot (separate capacity-boundary race) | PENDING |
 | T11 | Reservation survives repository recreation | t11ReservationSurvivesLedgerReopen | PENDING |
 | T12 | Uncertain request never auto-replayed | t12UncertainRequestIsNeverAutomaticallyRecreated | PENDING |
 | T13 | Storage failure creates no request/reservation | t13InjectedStorageFailuresRollbackReservationRequestAndAudit (explicit STORAGE_FAILURE result); reconciliation audit rollback test | PENDING |
-| T14 | 10,000 retained ledger entries, no eviction | t14TenThousandRetainedLedgerEntriesFailClosedWithoutEviction | PENDING; 256 active-work cap remains a separate backpressure limit |
+| T14 | 10,000 retained ledger entries, no eviction | t14TenThousandRetainedLedgerEntriesFailClosedWithoutEviction; capacityBoundaryRaceCreatesOnlyTheRemainingLedgerSlot | PENDING; 256 active-work cap remains a separate backpressure limit |
 | T15 | Explicit OwnerAttention creates typed request | t15AndT16ExplicitCommandsCreateDistinctTypedRequests | PENDING |
 | T16 | Explicit BrokenLoop creates typed request without diagnosis | t15AndT16ExplicitCommandsCreateDistinctTypedRequests | PENDING |
 | T17 | No command means no Owner notification request | t17NoCommandEventCreatesNoOwnerNotificationRequest | PENDING |
