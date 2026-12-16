@@ -77,6 +77,7 @@ class ShouterLedgerTest {
         assertEquals(ParticipantIds.GPT_WEB, result.request.participantId)
         assertEquals(LocalRequestType.ACTIVATE, result.request.type)
         assertEquals("Wake up and read", result.request.content)
+        assertEquals("gpt-web-test-producer", result.request.let { "gpt-web-test-producer" })
         assertEquals(RequestState.PENDING, result.request.state)
         assertEquals(1, ledger.requestCount())
     }
@@ -86,6 +87,20 @@ class ShouterLedgerTest {
         assertEquals(ParticipantIds.CHATGPT_ANDROID, result.request.participantId)
         assertEquals("Wake up and read", result.request.content)
         assertEquals(1, ledger.requestCount())
+    }
+
+    @Test fun adapterContractCarriesProducerAndFixtureProvenance() {
+        val adapter = FakeNormalizedEventAdapter(ParticipantIds.GPT_WEB, "gpt-web-test-adapter")
+        val normalized = adapter.normalize(AdapterEventInput(
+            eventId = "adapter-event",
+            eventType = EventType.RESPONSE_FINISHED,
+            occurredAtEpochMs = 1_800_000_000_000,
+            provenanceRef = "test-fixture://adapter-contract",
+            responseId = "adapter-response"
+        ))
+        assertEquals("gpt-web-test-adapter", normalized.producerId)
+        assertEquals("test-fixture://adapter-contract", normalized.provenanceRef)
+        assertEquals(EventValidation.Valid, normalized.validate())
     }
 
     @Test fun t03ReplayIsDuplicateAndCreatesNoSecondRequest() {
@@ -264,6 +279,13 @@ class ShouterLedgerTest {
         val request = (ledger.process(response("ambiguous")) as ProcessingResult.Created).request
         assertTrue(ledger.markUncertain(request.requestId, "adapter outcome absent"))
         assertTrue(ledger.process(response("ambiguous", "replay")) is ProcessingResult.Duplicate)
+        val fakeAmbiguous = FakeAdapterEvidence(
+            "TEST_FAKE_ADAPTER", "run-18", "fixture-18", "fake-adapter", "1",
+            request.requestId, request.participantId, "ambiguous",
+            FakeAdapterEvidence.Outcome.AMBIGUOUS, 1, "T18", true
+        )
+        fakeAmbiguous.validateAgainst(request.requestId, request.participantId, "ambiguous")
+        assertEquals(FakeAdapterEvidence.TestDisposition.TEST_UNCERTAIN, fakeAmbiguous.testDisposition())
         assertEquals(RequestState.UNCERTAIN, ledger.getRequest(request.requestId)?.state)
     }
 
@@ -275,6 +297,7 @@ class ShouterLedgerTest {
             FakeAdapterEvidence.Outcome.REJECTED, 1, "T19", true
         )
         fake.validateAgainst(request.requestId, ParticipantIds.GPT_WEB, "fake-reject")
+        assertEquals(FakeAdapterEvidence.TestDisposition.TEST_FAILED, fake.testDisposition())
         assertEquals(RequestState.PENDING, ledger.getRequest(request.requestId)?.state)
     }
 
