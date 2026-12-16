@@ -12,7 +12,9 @@ This current-state section supersedes all earlier status statements in the retai
 - Workflow #141 / run `49910162246` completed SUCCESS on implementation commit `a2328be9c07e3e356a7beef6b09a58dab2ed832d`. Verify job `153820876950` passed setup, checkout, Java/Gradle setup, JVM unit tests, debug APK assembly and artifact upload. A subsequent documentation-only status correction was committed; its own workflow is separate and must not be conflated with #141.
 - Exact-head artifact `17049394895`, `shouter-debug-apk`, 820,597 bytes, SHA-256 `f655d3bb6e1dc8492585c9b26d7cf3bf6f7301bc31c14fbacbcb0dc0256f231e`, expires 2027-03-16. [Workflow #141](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49910162246) · [Artifact](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49910162246/artifacts/17049394895).
 - Earlier workflow #140 / run `49909517799` passed on code/test commit `2637b9e840d827f4e96f020881b383ac98cba81e`; its artifact is historical and is not substituted for exact-head workflow #141.
-- No merge, release or deployment occurred.
+- Exact latest-branch-head CI is now complete: workflow #143 / run `49911261728` passed on documentation-only head `c7f89fe081c02bc85e653fbd98441ed1cc8883f8`. Verify job `153824805139` passed JVM unit tests, debug APK assembly and artifact upload. Artifact `17051627263` (`shouter-debug-apk`), 820,598 bytes, SHA-256 `31fe09a6f5ea58e18794a8a4dcd8137b7a11fc95560fd872ab64f6147a5472a7`, expires 2027-03-16. [Workflow #143](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49911261728) · [Artifact](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49911261728/artifacts/17051627263).
+
+No merge, release or deployment occurred.
 
 ### T-002 acceptance boundary and evidence
 - **T-002 implementation is accepted by AI B at implementation commit `a2328be9c07e3e356a7beef6b09a58dab2ed832d`.** The subsequent change is documentation-only. The original PR #7 head remains not accepted as a standalone implementation.
@@ -32,9 +34,9 @@ This current-state section supersedes all earlier status statements in the retai
 ---
 
 
-## Current authoritative status — 2026-12-17
+## HISTORICAL SNAPSHOT — SUPERSEDED (retained for audit)
 
-This is the current-state summary for the original T-002 implementation and the separate corrective review branch. Historical snapshots below are retained for audit and superseded for current status.
+This section records an earlier checkpoint before AI B's corrective PR #8 review and before the latest branch-head CI. Its statements that PR #8 review was pending and that the correction was not accepted are historical only. The authoritative status is the current summary at the top of this file.
 
 ### Latest corrective work
 - Corrective branch: `hei-pilot-002/shouter-ingress-boundary-fix`, based on reviewed PR #7 head `1f0f435c7c15fe314fb89e76cfa4a2843523bc79`.
