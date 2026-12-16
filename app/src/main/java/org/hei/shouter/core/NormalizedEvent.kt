@@ -93,7 +93,7 @@ sealed class ProcessingResult {
     data class Created(val request: LocalRequest) : ProcessingResult()
     data class Duplicate(val existingRequestId: String) : ProcessingResult()
     data class Invalid(val reason: String) : ProcessingResult()
-    data class CapacityExceeded(val maximumLedgerEntries: Int) : ProcessingResult()
+    data class CapacityExceeded(val limit: Int, val scope: String) : ProcessingResult()
 }
 
 enum class ReconciliationDecision { CONFIRM_REQUEST_EXISTS, CONFIRM_NO_REQUEST_NO_ACTION }
