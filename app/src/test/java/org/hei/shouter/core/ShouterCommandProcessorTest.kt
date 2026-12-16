@@ -51,7 +51,7 @@ class ShouterCommandProcessorTest {
         assertTrue(processor.isPausedForOwner)
 
         assertEquals(
-            ShouterExecutionResult.CommandSuppressedWhilePaused(ShouterAction.NOTIFY_OWNER_BROKEN_LOOP),
+            ShouterExecutionResult.CommandSuppressedWhilePaused(ShouterAction.NOTIFY_OWNER_CONTINUE),
             processor.process("Shouter-NotifyButContinue")
         )
         assertTrue(processor.isPausedForOwner)
