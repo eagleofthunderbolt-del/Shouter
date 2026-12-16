@@ -10,7 +10,7 @@ Shouter is a lightweight command-driven reactivation and notification mechanism.
 - Explicit AI commands can request Owner attention or report a broken/repetitive loop; Shouter relays the command and does not diagnose a loop.
 - Shouter does not require a retained response/identity ledger, ledger tombstones, ledger migrations, ledger-based deduplication, or a request-queue ceiling.
 
-The exact finish-command token syntax is not present in the authoritative accessible source record. The UI Finish Command and Odin Integration record explicitly lists the exact token/syntax as a detail still to capture. Accordingly, the implementation accepts exact command tokens through configuration and does not invent or hardcode a production token.
+The authoritative Shouter project discussion now defines these command semantics: `Shouter-ImDeactivating` produces the exact response payload `Wake up and read` and carries no inferred lifecycle effect; `Shouter-NotifyOwner` notifies the Owner and pauses subsequent Shouter command actions until explicit Owner-controlled clearance; `Shouter-NotifyButContinue` notifies the Owner and continues processing subsequent valid commands. No timeout or silence-based resumption is allowed. The exact Owner-controlled clearance mechanism is not yet defined. The current parser commit predates these clarifications and does not implement them.
 
 ## Implementation branch and baseline
 
@@ -29,7 +29,7 @@ The exact finish-command token syntax is not present in the authoritative access
 - Trailing whitespace after a terminal command is ignored.
 - Parser has no database, response history, retained identity set, request queue, network, notification, accessibility, composer, submission or delivery behavior.
 - `MainActivity` is a synthetic parser harness. Its `[[TEST_...]]` fixture tokens are explicitly test-only and are not production command syntax.
-- The exact fixed reactivation text remains a product requirement; actual insertion/submission is not implemented here.
+- The exact fixed reactivation text remains a product requirement; actual insertion/submission is not implemented here. The exact Owner command behavior described above is not implemented in this commit.
 
 ## Removed superseded implementation
 
@@ -62,12 +62,12 @@ The new `ShouterCommandParserTest` uses synthetic fixture tokens only. These tes
 | Empty/whitespace response | NoCommand |
 | Empty command configuration | Constructor rejects |
 
-Exact test execution and CI evidence must be appended after the corrective branch workflow completes. Until then, these tests are authored but NOT YET VERIFIED.
+Exact test execution and CI evidence must be appended after the corrective branch workflow completes. These tests were executed by exact-head CI run `49843191814`; they verify parser mechanics only, not the Owner-defined command behavior.
 
 ## Unresolved dependencies and boundaries
 
-1. **Production marker syntax:** UNRESOLVED. Retrieve the exact token from the actual Odin producer/source or an authoritative Owner specification. Do not invent it or use the synthetic fixture tokens in production.
-2. **Command emission:** NOT IMPLEMENTED. No AI-side prompt/emitter is changed by this branch.
+1. **Owner command behavior:** NOT IMPLEMENTED in this commit. Add the three Owner-defined commands and deterministic tests. `Shouter-ImDeactivating` must return `Wake up and read`; `Shouter-NotifyOwner` must notify then pause; `Shouter-NotifyButContinue` must notify then continue. Do not infer extra lifecycle effects.
+2. **Owner-controlled clearance:** UNRESOLVED. The project requires explicit Owner-controlled clearance after `Shouter-NotifyOwner`; no timeout, silence-based resumption or invented resume token. The precise control mechanism needs an Owner-defined interface.
 3. **GPT Web Chrome extension:** NOT IMPLEMENTED.
 4. **ChatGPT Android UI/Accessibility producer:** NOT IMPLEMENTED.
 5. **Background/split-screen Android runtime:** NOT IMPLEMENTED / NOT VERIFIED; separately qualified candidate, not part of this task.
@@ -79,4 +79,4 @@ Exact test execution and CI evidence must be appended after the corrective branc
 
 ## Verification boundary
 
-The prior CI success on PR #6 verified the previous ledger-heavy implementation and is not evidence for this corrective branch. The corrective branch requires its own exact-head workflow run, raw logs, test result and artifact evidence before any test/build pass is claimed.
+The prior CI success on PR #6 verified the previous ledger-heavy implementation and is not evidence for this corrective branch. Exact-head workflow run `49843191814` completed successfully for commit `04e0c4ff243f898912c7831ce2261c0c0db70050`; this does not establish product acceptance or device/runtime behavior.
