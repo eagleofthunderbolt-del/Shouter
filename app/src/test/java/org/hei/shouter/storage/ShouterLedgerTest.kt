@@ -512,6 +512,39 @@ class ShouterLedgerTest {
         assertEquals(1, ledger.reservationCount())
     }
 
+    @Test fun t28DuplicateInternalRequestMappingsRemainUncertain() {
+        val original = (ledger.process(response("duplicate-internal")) as ProcessingResult.Created).request
+        ledger.writableDatabase.insertOrThrow("local_requests", null, ContentValues().apply {
+            put("request_id", "second-internal-request")
+            put("participant_id", ParticipantIds.GPT_WEB)
+            put("request_type", LocalRequestType.ACTIVATE.name)
+            put("content", ShouterContent.ACTIVATION)
+            put("detail", null as String?)
+            put("state", RequestState.PENDING.name)
+            put("created_at_ms", 1_800_000_000_010)
+        })
+        ledger.writableDatabase.insertOrThrow("event_audit", null, ContentValues().apply {
+            put("event_id", "duplicate-event")
+            put("schema_version", 1)
+            put("participant_id", ParticipantIds.GPT_WEB)
+            put("event_type", EventType.RESPONSE_FINISHED.name)
+            put("producer_id", "gpt-web-test-producer")
+            put("provenance_ref", "test-fixture://duplicate-internal")
+            put("response_id", "duplicate-internal")
+            put("disposition", "REQUEST_CREATED")
+            put("request_id", "second-internal-request")
+            put("occurred_at_ms", 1_800_000_000_000)
+            put("recorded_at_ms", 1_800_000_000_011)
+        })
+        assertEquals(1, ledger.recoverInconsistentRecords().size)
+        assertEquals(ReconciliationCaseState.UNCERTAIN, ledger.getReconciliationCase(original.requestId)?.state)
+        assertEquals(ReconciliationResult.REJECTED_UNCERTAIN, ledger.reconcileUncertain(
+            original.requestId, ReconciliationDecision.CONFIRM_REQUEST_EXISTS, evidence("duplicate-map-evidence")
+        ))
+        assertTrue(ledger.process(response("duplicate-internal", "duplicate-replay")) is ProcessingResult.Duplicate)
+        assertEquals(2, ledger.requestCount())
+    }
+
     @Test fun t29ConfirmRequestExistsRequiresOneMatchingRequestAndNeverCreatesAnother() {
         val request = (ledger.process(response("confirm-exists")) as ProcessingResult.Created).request
         assertTrue(ledger.markUncertain(request.requestId, "recovery inspection requested"))
