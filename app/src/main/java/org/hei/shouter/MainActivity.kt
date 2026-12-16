@@ -1,9 +1,13 @@
 package org.hei.shouter
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -13,11 +17,12 @@ import org.hei.shouter.core.ShouterIngressResult
 import org.hei.shouter.core.ShouterObservationDisposition
 import org.hei.shouter.core.ShouterObservationSource
 import org.hei.shouter.core.TerminalCommandObservation
+import org.hei.shouter.platform.ChatGptAccessibilityService
 import org.hei.shouter.platform.OwnerNotificationDelivery
 import org.hei.shouter.platform.OwnerNotificationDeliveryResult
 import org.hei.shouter.platform.SharedPreferencesOwnerPauseStore
 
-/** Local integration exerciser. Platform response observers are not connected. */
+/** Local integration exerciser and opt-in Android observer status surface. */
 class MainActivity : Activity() {
     private lateinit var pauseStore: SharedPreferencesOwnerPauseStore
     private lateinit var ingress: ShouterCommandIngress
@@ -41,11 +46,11 @@ class MainActivity : Activity() {
             )
         }
         root.addView(TextView(this).apply {
-            text = "Shouter · local integration exerciser"
+            text = "Shouter · Android integration"
             textSize = 23f
         })
         root.addView(TextView(this).apply {
-            text = "Platform response observers are not connected. Notification delivery is active when Android permission allows it."
+            text = "ChatGPT observation is opt-in. Accessibility events cannot prove response completion or terminal finality, so observed text is never executed as a command."
             textSize = 14f
             setPadding(0, 8, 0, 16)
         })
@@ -59,6 +64,12 @@ class MainActivity : Activity() {
         }
         root.addView(status)
         root.addView(output)
+        root.addView(Button(this).apply {
+            text = "Configure ChatGPT observer"
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        })
         root.addView(commandButton("Exercise Shouter-ImDeactivating", "Shouter-ImDeactivating"))
         root.addView(commandButton("Exercise Shouter-NotifyOwner", "Shouter-NotifyOwner"))
         root.addView(commandButton("Exercise Shouter-NotifyButContinue", "Shouter-NotifyButContinue"))
@@ -80,6 +91,33 @@ class MainActivity : Activity() {
         })
         setContentView(root)
         refreshState()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        ChatGptAccessibilityService.observer = { _, nodeCount, truncated ->
+            // Captured response text is transient and never rendered or persisted.
+            runOnUiThread {
+                val scanStatus = if (truncated) ", scan bounded" else ""
+                output.text = "ChatGPT activity observed ($nodeCount nodes$scanStatus). " +
+                    "Completion and terminal finality remain ambiguous; no command executed."
+            }
+        }
+        refreshState()
+    }
+
+    override fun onPause() {
+        ChatGptAccessibilityService.observer = null
+        super.onPause()
+    }
+
+    private fun isChatGptObserverEnabled(): Boolean {
+        val manager = getSystemService(ACCESSIBILITY_SERVICE) as AccessibilityManager
+        return manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+            .any { info ->
+                info.resolveInfo.serviceInfo.packageName == packageName &&
+                    info.resolveInfo.serviceInfo.name == ChatGptAccessibilityService::class.java.name
+            }
     }
 
     private fun commandButton(label: String, command: String): Button =
@@ -117,7 +155,8 @@ class MainActivity : Activity() {
 
     private fun describeDelivery(result: OwnerNotificationDeliveryResult): String =
         when (result) {
-            OwnerNotificationDeliveryResult.SubmittedToSystem -> "Notification submitted to Android. Display and receipt depend on system settings."
+            OwnerNotificationDeliveryResult.SubmittedToSystem ->
+                "Notification submitted to Android. Display and receipt depend on system settings."
             OwnerNotificationDeliveryResult.PermissionNotGranted ->
                 "Not delivered: Android notification permission is not granted. Enable it in system settings."
             OwnerNotificationDeliveryResult.NotificationsDisabled ->
@@ -127,10 +166,10 @@ class MainActivity : Activity() {
         }
 
     private fun refreshState() {
-        status.text = if (ingress.isPausedForOwner) {
-            "OWNER PAUSE ACTIVE · persisted"
-        } else {
-            "OWNER PAUSE INACTIVE"
+        status.text = buildString {
+            append(if (ingress.isPausedForOwner) "OWNER PAUSE ACTIVE · persisted" else "OWNER PAUSE INACTIVE")
+            append("\nChatGPT observer: ")
+            append(if (isChatGptObserverEnabled()) "enabled" else "not enabled")
         }
     }
 }
