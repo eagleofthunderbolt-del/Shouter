@@ -20,7 +20,7 @@ This matrix maps each vector to a concrete assertion in the recovery branch. All
 | T10 | Concurrent duplicate reservation exactly once | t10ConcurrentDuplicateDeliveryCreatesExactlyOneRequest | PENDING |
 | T11 | Reservation survives repository recreation | t11ReservationSurvivesLedgerReopen | PENDING |
 | T12 | Uncertain request never auto-replayed | t12UncertainRequestIsNeverAutomaticallyRecreated | PENDING |
-| T13 | Storage failure creates no request/reservation | t13InjectedStorageFailuresRollbackReservationRequestAndAudit; reconciliation audit rollback test | PENDING |
+| T13 | Storage failure creates no request/reservation | t13InjectedStorageFailuresRollbackReservationRequestAndAudit (explicit STORAGE_FAILURE result); reconciliation audit rollback test | PENDING |
 | T14 | 10,000 retained ledger entries, no eviction | t14TenThousandRetainedLedgerEntriesFailClosedWithoutEviction | PENDING; 256 active-work cap remains a separate backpressure limit |
 | T15 | Explicit OwnerAttention creates typed request | t15AndT16ExplicitCommandsCreateDistinctTypedRequests | PENDING |
 | T16 | Explicit BrokenLoop creates typed request without diagnosis | t15AndT16ExplicitCommandsCreateDistinctTypedRequests | PENDING |
@@ -33,7 +33,7 @@ This matrix maps each vector to a concrete assertion in the recovery branch. All
 | T23 | Same response ID across participants remains independent | t23SameResponseAcrossParticipantsRemainsIndependentAfterMigration | PENDING |
 | T24 | Same command identity with different event IDs dedupes | t24SameCommandIdentityWithDifferentEventIdsDeduplicates | PENDING |
 | T25 | Same command ID with different command types is independent | t25SameCommandIdWithDifferentCommandTypesIsIndependent | PENDING |
-| T26 | Failure before transaction commit leaves no reservation/request | t26FailureBeforeCommitLeavesNoReservationAndRetryCreatesOne; fault points after reservation/request/audit | PENDING |
+| T26 | Failure before transaction commit leaves no reservation/request | t26FailureBeforeCommitLeavesNoReservationAndRetryCreatesOne (explicit STORAGE_FAILURE); fault points after reservation/request/audit | PENDING |
 | T27 | Post-commit recovery finds existing request, creates no duplicate | t27PostCommitRecoveryFindsExistingRequestAndDoesNotRecreate | PENDING |
 | T28 | Reservation/request mismatch is surfaced UNCERTAIN | t28MissingRequestForRetainedReservationIsSurfacedAsUncertain; t28DuplicateInternalRequestMappingsRemainUncertain | PENDING |
 | T29 | CONFIRM_REQUEST_EXISTS requires exact matching request | t29ConfirmRequestExistsRequiresOneMatchingRequestAndNeverCreatesAnother (incomplete evidence rejected first) | PENDING |
