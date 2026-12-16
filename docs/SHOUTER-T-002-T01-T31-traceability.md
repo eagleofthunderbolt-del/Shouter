@@ -29,7 +29,7 @@ This matrix maps each vector to a concrete assertion in the recovery branch. All
 | T19 | Fake adapter rejection is test-scoped only | t19FakeAdapterRejectionIsOnlyTestEvidenceNotProductDelivery | PENDING; does not create a product FAILED/delivery claim |
 | T20 | Fake evidence is typed, complete and correctly correlated | t20FakeEvidenceRequiresCompleteCorrelationAndIsTestScoped | PENDING; no DELIVERY_VERIFIED state is emitted |
 | T21 | Same response ID with different event IDs dedupes | t21SameResponseIdentityIgnoresEventIdAndSchemaVersion | PENDING |
-| T22 | Response identity and event-audit history survive migration | t22MigrationPreservesResponseReservationRequestAndAuditHistory; partial-v2 migration test | PENDING |
+| T22 | Response identity and event-audit history survive migration | t22MigrationPreservesResponseReservationRequestAndAuditHistory; upgradeFromV3PreservesIdentityAndAuditRows; partial-v2 migration test | PENDING |
 | T23 | Same response ID across participants remains independent | t23SameResponseAcrossParticipantsRemainsIndependentAfterMigration | PENDING |
 | T24 | Same command identity with different event IDs dedupes | t24SameCommandIdentityWithDifferentEventIdsDeduplicates | PENDING |
 | T25 | Same command ID with different command types is independent | t25SameCommandIdWithDifferentCommandTypesIsIndependent | PENDING |
