@@ -16,8 +16,8 @@ import org.hei.shouter.core.ShouterCommandParser
 class MainActivity : Activity() {
     private val parser = ShouterCommandParser(listOf(
         CommandDefinition("[[TEST_REACTIVATE]]", ShouterAction.REACTIVATE),
-        CommandDefinition("[[TEST_OWNER_ATTENTION]]", ShouterAction.NOTIFY_OWNER_ATTENTION),
-        CommandDefinition("[[TEST_BROKEN_LOOP]]", ShouterAction.NOTIFY_OWNER_BROKEN_LOOP)
+        CommandDefinition("[[TEST_OWNER_ATTENTION]]", ShouterAction.NOTIFY_OWNER_PAUSE),
+        CommandDefinition("[[TEST_BROKEN_LOOP]]", ShouterAction.NOTIFY_OWNER_CONTINUE)
     ))
     private lateinit var status: TextView
     private lateinit var output: TextView
