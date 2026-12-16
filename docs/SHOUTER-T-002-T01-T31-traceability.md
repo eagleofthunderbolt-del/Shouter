@@ -1,6 +1,6 @@
 # SHOUTER-T-002 implementation traceability
 
-## Current authoritative status — 2026-12-16 18:56 UTC
+## Current authoritative status — 2026-12-16 19:03 UTC
 
 This is the sole current-state summary. Historical snapshots below are retained for audit and superseded for current status.
 
@@ -8,9 +8,10 @@ This is the sole current-state summary. Historical snapshots below are retained 
 - Repository: https://github.com/eagleofthunderbolt-del/Shouter
 - PR #7: https://github.com/eagleofthunderbolt-del/Shouter/pull/7
 - Branch: `hei-pilot-002/shouter-command-core`; base: `hei-pilot-002/shouter-r1-core`.
-- Current source head: `ecf5f5a0a2b5e2f83d57f3a9035e0887ba264ea3`.
-- PR #7 remains OPEN / DRAFT / UNMERGED. No merge, release, or deployment.
-- GitHub PR review API has zero submitted review records; AI B's independent disposition is recorded in the Notion Task Record.
+- Current implementation/source head: `ecf5f5a0a2b5e2f83d57f3a9035e0887ba264ea3`.
+- Current PR branch tip: `991652bd582faa0b95525e9024b70f3b864afecc` (documentation-only commit atop the implementation/source head; no implementation source changed).
+- PR #7 remains OPEN / DRAFT / UNMERGED; GitHub reports `mergeable=true`. No merge, release, or deployment.
+- GitHub PR review API has zero submitted review records; AI B's independent dispositions are recorded in the Notion Task Record.
 
 ### Owner product contract
 - Shouter is command-driven: the AI appends a designated Shouter command at the end of its response; Shouter recognises it and performs its defined action.
@@ -35,16 +36,22 @@ This is the sole current-state summary. Historical snapshots below are retained 
 - Ledger/database, migrations, tombstones, history, request ceiling and ledger deduplication infrastructure are absent.
 
 ### Exact-head CI
-- Current head `ecf5f5a0a2b5e2f83d57f3a9035e0887ba264ea3` passed exact-head push workflow [49877056190](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49877056190).
+- Implementation/source head `ecf5f5a0a2b5e2f83d57f3a9035e0887ba264ea3` passed exact-head push workflow [49877056190](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49877056190).
 - Verify job `153702368267` passed checkout, Java/Gradle setup, unit tests, debug APK assembly, artifact upload and cleanup.
 - Artifact [shouter-debug-apk / 17035069207](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49877056190/artifacts/17035069207), 817,237 bytes; SHA-256 `869bd6028789b5877ecb806f1caa3fbc2423c03e1eb74bd039ee17bcc57ee6a4`.
-- This proves unit-test/build/artifact workflow success only, not product acceptance or Android device/runtime behavior.
+- Documentation-only branch tip `991652bd582faa0b95525e9024b70f3b864afecc` passed exact-head push workflow [49877944337](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49877944337).
+- Verify job `153705468238` passed checkout, Java/Gradle setup, unit tests, debug APK assembly, artifact upload and cleanup.
+- Artifact [shouter-debug-apk / 17037616229](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49877944337/artifacts/17037616229), 817,236 bytes; SHA-256 `dd199c5fdf6df1c94fba5301d643b48555f362f1a8d1d3881da81155425a63ca`.
+- The traceability file records the implementation/source head and its CI. The PR live-status block records the current branch tip and its exact-head CI. A commit cannot contain its own final SHA in the file it commits without a self-referential Git object.
+- These runs prove configured unit-test/build/artifact workflow success only, not product acceptance or Android device/runtime behavior.
 
 ### Independent review state
-- AI B's 18:55:16 UTC independent live re-check of exact head `ecf5f5a...` remains **NOT ACCEPTED**.
-- AI B confirmed the command mappings, no-ledger direction, synthetic-harness boundary and deferred logo.
-- AI B's current finding is a stale authoritative handoff: this traceability section and the PR live-status block still identify parent `7f5cb21...` and its prior CI/review as current. This reconciliation updates both locations to the verified exact head and successful run; dated historical snapshots are retained below.
-- GitHub PR review API has zero submitted review records. AI B's disposition is recorded in the Notion Task Record. Acceptance is not inferred; AI B must independently reassess the reconciled head after its exact-head CI reaches a terminal result.
+- AI B's latest independent reassessment, posted 2026-12-16 19:02:04 UTC against branch tip `991652bd582faa0b95525e9024b70f3b864afecc`, is **NOT ACCEPTED** for a documentation-only handoff defect.
+- AI B explicitly accepted the distinction between implementation/source head `ecf5f5a...` and documentation-only branch tip `991652...`, and accepted that the PR live-status block had been corrected to show the branch tip and its exact-head CI.
+- AI B's remaining finding was that this paragraph still incorrectly said both handoff locations identified parent `7f5cb21...`, and described the 18:55 review as current despite the 18:57, 19:00 and 19:02 reviews and completed exact-head CI.
+- This paragraph now records the actual source-head/branch-tip convention, the 19:02 NOT ACCEPTED disposition, and the precise defect that this documentation-only commit corrects. It does not claim reviewer acceptance.
+- After this commit is created and its exact-head CI reaches a terminal result, AI B must independently reassess the new branch tip and this correction. The file records the implementation/source head rather than attempting to embed its own containing commit SHA; the PR live-status block records the resulting branch tip and exact-head CI.
+- GitHub PR review API has zero submitted review records. AI B's disposition is recorded in the Notion Task Record. Acceptance is not inferred.
 
 ### Outstanding NOT IMPLEMENTED / NOT VERIFIED
 1. External Owner notification delivery; current implementation only emits a local typed request.
