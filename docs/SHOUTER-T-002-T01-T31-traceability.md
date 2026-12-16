@@ -1,5 +1,37 @@
 # SHOUTER-T-002 implementation traceability
 
+## Current authoritative status — 2026-12-17 (supersedes stale status below)
+
+This current-state section supersedes all earlier status statements in the retained historical material below. Historical records are preserved unchanged for audit.
+
+### Corrective implementation and independent review
+- Original PR #7 remains OPEN / DRAFT / UNMERGED at `1f0f435c7c15fe314fb89e76cfa4a2843523bc79`. AI B's review of that original head remains **NOT ACCEPTED; changes required** because its public processor API bypassed ingress confirmation.
+- Corrective PR #8 remains OPEN / DRAFT / UNMERGED, mergeable=true, six changed files, stacked on PR #7. Current head: `a2328be9c07e3e356a7beef6b09a58dab2ed832d`.
+- AI B submitted one GitHub review on PR #8 (state COMMENTED; review ID `6380830565`) with explicit disposition **ACCEPTED FOR T-002 IMPLEMENTATION** at exact head `a2328be9c07e3e356a7beef6b09a58dab2ed832d`. This is limited to the reconciled platform-neutral T-002 deliverable, not PR #7 standalone, downstream platform work or the Shouter product. There are zero inline review threads.
+- The review verified the processor execution class is file-private and ingress-owned; public execution is available only through `accept(TerminalCommandObservation)`, requiring both response completion and terminal finality to be CONFIRMED; V01–V13 remain covered plus repeated-pause regression; and `versionName` is restored to `0.1.0` with `versionCode = 1`.
+- Exact current-head push workflow #141 / run `49910162246` completed SUCCESS on `a2328be9c07e3e356a7beef6b09a58dab2ed832d`. Verify job `153820876950` passed setup, checkout, Java/Gradle setup, JVM unit tests, debug APK assembly and artifact upload.
+- Exact-head artifact `17049394895`, `shouter-debug-apk`, 820,597 bytes, SHA-256 `f655d3bb6e1dc8492585c9b26d7cf3bf6f7301bc31c14fbacbcb0dc0256f231e`, expires 2027-03-16. [Workflow #141](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49910162246) · [Artifact](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49910162246/artifacts/17049394895).
+- Earlier workflow #140 / run `49909517799` passed on code/test commit `2637b9e840d827f4e96f020881b383ac98cba81e`; its artifact is historical and is not substituted for exact-head workflow #141.
+- No merge, release or deployment occurred.
+
+### T-002 acceptance boundary and evidence
+- **T-002 implementation is accepted by AI B at the exact PR #8 head above.** The original PR #7 head remains not accepted as a standalone implementation.
+- CI establishes JVM unit tests, debug APK assembly and artifact upload only. It does not establish Android instrumentation, production notifications, durable pause/clearance, Chrome/Android producers, composer insertion, Auto Follow, background/split-screen behavior or real device/browser operation.
+- The `CONFIRMED` completion/finality values remain producer assertions. Each future platform adapter must establish its own evidence and fail closed when uncertain.
+- Production Owner notification delivery, durable pause across process death and explicit clearance, Chrome and ChatGPT Android integrations, guarded composer insertion, Auto Follow, Android lifecycle/background/split-screen behavior, and instrumentation/device testing remain outstanding integrated-product requirements.
+- The current in-memory pause is not production durability evidence. Automatic message submission remains disabled.
+- TC-003–TC-009 remain NOT PROMOTED / NOT ASSIGNED / NOT STARTED. The Owner's breadth-first integrated implementation direction controls sequencing but does not waive HEI task-start or action-specific gates.
+- No live external submission, message send, permission change, device installation, merge, release or deployment occurred.
+- Concept C logo/launcher integration remains deferred and is not a T-002 acceptance blocker.
+
+### Authoritative links
+- Repository: https://github.com/eagleofthunderbolt-del/Shouter
+- Original PR #7: https://github.com/eagleofthunderbolt-del/Shouter/pull/7
+- Corrective PR #8: https://github.com/eagleofthunderbolt-del/Shouter/pull/8
+
+---
+
+
 ## Current authoritative status — 2026-12-17
 
 This is the current-state summary for the original T-002 implementation and the separate corrective review branch. Historical snapshots below are retained for audit and superseded for current status.
