@@ -57,6 +57,8 @@ Exact-head CI: [run 49832522366](https://github.com/eagleofthunderbolt-del/Shout
 
 The source acceptance contract requires 10,000 retained identity-ledger entries and no automatic eviction. The implementation enforces that requirement independently. A separate 256 active-request backpressure limit remains, with a distinct `ACTIVE_REQUESTS` capacity result. The formal Owner decision request is [here](https://app.notion.com/p/43856164cab481c6ae0fc0b2404ac01f). AI A recommends retaining both limits, but the Owner's A/B/C decision remains PENDING. No Owner approval is inferred.
 
+Supplemental test for the separate backpressure ceiling: `activeWorkBackpressureOverflowDoesNotReserveAndAllowsRetryAfterNoActionResolution` verifies that the 257th active request does not reserve its identity, that an explicitly reconciled no-request/no-action case frees active capacity, and that retry succeeds while the original identity tombstone continues to deduplicate. This test is supplemental to T14's 10,000 retained-key acceptance contract.
+
 ## Exact-head CI evidence
 
 - Run: [49830988248](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49830988248)
