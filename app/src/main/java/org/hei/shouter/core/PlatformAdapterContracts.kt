@@ -7,6 +7,7 @@ package org.hei.shouter.core
  */
 interface NormalizedEventAdapter {
     val participantId: String
+    val producerId: String
     fun normalize(input: AdapterEventInput): NormalizedEvent?
 }
 
@@ -23,6 +24,7 @@ data class AdapterEventInput(
     val eventId: String,
     val eventType: EventType,
     val occurredAtEpochMs: Long,
+    val provenanceRef: String,
     val responseId: String? = null,
     val commandType: CommandType? = null,
     val commandId: String? = null,
@@ -31,7 +33,8 @@ data class AdapterEventInput(
 
 /** Explicitly synthetic test adapter. Never evidence of a live platform producer. */
 class FakeNormalizedEventAdapter(
-    override val participantId: String
+    override val participantId: String,
+    override val producerId: String = "synthetic-test-adapter"
 ) : NormalizedEventAdapter {
     override fun normalize(input: AdapterEventInput): NormalizedEvent =
         NormalizedEvent(
@@ -40,6 +43,8 @@ class FakeNormalizedEventAdapter(
             participantId = participantId,
             type = input.eventType,
             occurredAtEpochMs = input.occurredAtEpochMs,
+            producerId = producerId,
+            provenanceRef = input.provenanceRef,
             responseId = input.responseId,
             commandType = input.commandType,
             commandId = input.commandId,
