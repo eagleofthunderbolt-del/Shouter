@@ -51,7 +51,7 @@ This matrix maps each vector to a concrete assertion in the recovery branch. All
 - Recovery scans retained response/command reservations, checks the linked request against the original event audit identity and payload, and records inconsistent/missing request cases as UNCERTAIN without replay.
 - Reconciliation uses explicit CONFIRM_REQUEST_EXISTS / CONFIRM_NO_REQUEST_NO_ACTION decisions, local-inspection completeness, ambiguity and external-action flags. Every decision attempt is append-only audited; invalid evidence leaves the case UNCERTAIN.
 - CONFIRM_NO_REQUEST_NO_ACTION retains the original reservation as a tombstone; subsequent delivery is DUPLICATE and does not recreate a request.
-- Normalized events require explicit producer identity and provenance reference; event audit persists both. Legacy rows receive a non-verified legacy marker and cannot satisfy positive reconciliation identity checks. Fake adapter evidence is explicitly test-scoped and correlation-bound. It cannot represent product delivery, external acceptance or Owner notification.
+- Normalized events require explicit producer identity and provenance reference; event audit persists both. Legacy rows receive a non-verified legacy marker and cannot satisfy positive reconciliation identity checks. Both the fake adapter implementation and fake adapter evidence types live under test sources only. Fake adapter evidence is explicitly test-scoped and correlation-bound. It cannot represent product delivery, external acceptance or Owner notification.
 
 ## T14 capacity decision request
 
