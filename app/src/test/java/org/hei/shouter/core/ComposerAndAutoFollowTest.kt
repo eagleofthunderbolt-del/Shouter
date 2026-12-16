@@ -31,7 +31,7 @@ class GuardedComposerInsertionTest {
             ComposerSnapshot("draft", 0, 5, true, true, true)
         )
         assertEquals(
-            ComposerInsertionResult.Blocked.Reason.SELECTION_NOT_COLLAPSED,
+            ComposerInsertionResult.Reason.SELECTION_NOT_COLLAPSED,
             (result as ComposerInsertionResult.Blocked).reason
         )
     }
@@ -40,12 +40,12 @@ class GuardedComposerInsertionTest {
     fun refusesWrongOrUnfocusedTargets() {
         val base = ComposerSnapshot("", 0, 0, true, true, true)
         assertEquals(
-            ComposerInsertionResult.Blocked.Reason.WRONG_TARGET,
+            ComposerInsertionResult.Reason.WRONG_TARGET,
             (GuardedComposerInsertion.plan(base.copy(expectedTarget = false))
                 as ComposerInsertionResult.Blocked).reason
         )
         assertEquals(
-            ComposerInsertionResult.Blocked.Reason.NOT_FOCUSED,
+            ComposerInsertionResult.Reason.NOT_FOCUSED,
             (GuardedComposerInsertion.plan(base.copy(focused = false))
                 as ComposerInsertionResult.Blocked).reason
         )
@@ -55,11 +55,11 @@ class GuardedComposerInsertionTest {
     fun refusesInvalidSelectionAndNonEditableComposer() {
         val base = ComposerSnapshot("abc", 4, 4, true, true, true)
         assertEquals(
-            ComposerInsertionResult.Blocked.Reason.INVALID_SELECTION,
+            ComposerInsertionResult.Reason.INVALID_SELECTION,
             (GuardedComposerInsertion.plan(base) as ComposerInsertionResult.Blocked).reason
         )
         assertEquals(
-            ComposerInsertionResult.Blocked.Reason.NOT_EDITABLE,
+            ComposerInsertionResult.Reason.NOT_EDITABLE,
             (GuardedComposerInsertion.plan(base.copy(selectionStart = 1, selectionEnd = 1, editable = false))
                 as ComposerInsertionResult.Blocked).reason
         )
