@@ -18,7 +18,7 @@ sealed class ShouterExecutionResult {
  * Owner-controlled clearance decision. No timeout or inferred clearance exists.
  */
 fun interface OwnerClearanceGate {
-    fun hasExplicitOwnerClearance(): Boolean
+    fun consumeExplicitOwnerClearance(): Boolean
 }
 
 class ShouterCommandProcessor(
@@ -43,7 +43,7 @@ class ShouterCommandProcessor(
         }
 
         if (isPausedForOwner) {
-            if (!clearanceGate.hasExplicitOwnerClearance()) {
+            if (!clearanceGate.consumeExplicitOwnerClearance()) {
                 return ShouterExecutionResult.CommandSuppressedWhilePaused(parsed.action)
             }
             isPausedForOwner = false
