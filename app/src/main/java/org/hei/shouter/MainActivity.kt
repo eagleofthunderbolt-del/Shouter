@@ -7,23 +7,26 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import org.hei.shouter.core.CommandDefinition
-import org.hei.shouter.core.CommandParseResult
-import org.hei.shouter.core.ShouterAction
-import org.hei.shouter.core.ShouterCommandParser
+import org.hei.shouter.core.ShouterCommandIngress
+import org.hei.shouter.core.ShouterExecutionResult
+import org.hei.shouter.core.ShouterIngressResult
+import org.hei.shouter.core.ShouterObservationDisposition
+import org.hei.shouter.core.ShouterObservationSource
+import org.hei.shouter.core.TerminalCommandObservation
+import org.hei.shouter.platform.SharedPreferencesOwnerPauseStore
 
-/** Synthetic parser harness. Fixture tokens are not product command syntax. */
+/** Local integration exerciser. Platform observers and notification delivery are not connected. */
 class MainActivity : Activity() {
-    private val parser = ShouterCommandParser(listOf(
-        CommandDefinition("[[TEST_REACTIVATE]]", ShouterAction.REACTIVATE),
-        CommandDefinition("[[TEST_OWNER_ATTENTION]]", ShouterAction.NOTIFY_OWNER_PAUSE),
-        CommandDefinition("[[TEST_NOTIFY_BUT_CONTINUE]]", ShouterAction.NOTIFY_OWNER_CONTINUE)
-    ))
+    private lateinit var pauseStore: SharedPreferencesOwnerPauseStore
+    private lateinit var ingress: ShouterCommandIngress
     private lateinit var status: TextView
     private lateinit var output: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pauseStore = SharedPreferencesOwnerPauseStore(this)
+        ingress = ShouterCommandIngress(pauseStore)
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -34,46 +37,79 @@ class MainActivity : Activity() {
             )
         }
         root.addView(TextView(this).apply {
-            text = "Shouter · command parser test"
-            textSize = 24f
+            text = "Shouter · local integration exerciser"
+            textSize = 23f
+        })
+        root.addView(TextView(this).apply {
+            text = "Platform observers and notification delivery are not connected."
+            textSize = 14f
+            setPadding(0, 8, 0, 16)
         })
         status = TextView(this).apply {
-            text = "READY · synthetic fixtures only"
             textSize = 18f
-            setPadding(0, 24, 0, 24)
+            setPadding(0, 16, 0, 16)
         }
         output = TextView(this).apply {
-            text = "No command parsed."
-            textSize = 18f
-            setPadding(0, 16, 0, 24)
+            textSize = 16f
+            setPadding(0, 8, 0, 16)
         }
         root.addView(status)
         root.addView(output)
-        root.addView(testButton("Test reactivation command", "A completed response [[TEST_REACTIVATE]]"))
-        root.addView(testButton("Test Owner attention command", "I need input [[TEST_OWNER_ATTENTION]]"))
-        root.addView(testButton("Test Notify but continue command", "I am stuck [[TEST_NOTIFY_BUT_CONTINUE]]"))
-        root.addView(testButton("Test ordinary response", "This is an ordinary response with no command"))
+        root.addView(commandButton("Exercise Shouter-ImDeactivating", "Shouter-ImDeactivating"))
+        root.addView(commandButton("Exercise Shouter-NotifyOwner", "Shouter-NotifyOwner"))
+        root.addView(commandButton("Exercise Shouter-NotifyButContinue", "Shouter-NotifyButContinue"))
+        root.addView(Button(this).apply {
+            text = "Grant explicit Owner clearance"
+            setOnClickListener {
+                val granted = pauseStore.grantExplicitOwnerClearance()
+                output.text = if (granted) {
+                    "One-shot clearance recorded. It will be consumed by the next confirmed command."
+                } else {
+                    "No active Owner pause to clear."
+                }
+                refreshState()
+            }
+        })
         setContentView(root)
+        refreshState()
     }
 
-    private fun testButton(label: String, response: String): Button =
+    private fun commandButton(label: String, command: String): Button =
         Button(this).apply {
             text = label
             setOnClickListener {
-                when (val parsed = parser.parse(response)) {
-                    is CommandParseResult.Recognized -> {
-                        status.text = "PASS · ${parsed.action}"
-                        output.text = "Recognized: ${parsed.commandToken}\nResponse: ${parsed.responseText}"
+                val result = ingress.accept(
+                    TerminalCommandObservation(
+                        source = ShouterObservationSource.TEST,
+                        responseText = command,
+                        responseCompletion = ShouterObservationDisposition.CONFIRMED,
+                        terminalFinality = ShouterObservationDisposition.CONFIRMED
+                    )
+                )
+                output.text = when (result) {
+                    is ShouterIngressResult.Processed -> when (val action = result.result) {
+                        is ShouterExecutionResult.ReactivationRequested ->
+                            "Local result: " + action.responseText
+                        is ShouterExecutionResult.OwnerNotificationRequested ->
+                            "Local notification request created. Pause=" +
+                                action.pauseSubsequentCommands + ". No notification delivered."
+                        is ShouterExecutionResult.CommandSuppressedWhilePaused ->
+                            "Command suppressed while Owner pause is active: " + action.action
+                        ShouterExecutionResult.NoCommand -> "No command."
                     }
-                    CommandParseResult.NoCommand -> {
-                        status.text = "PASS · no command"
-                        output.text = "No action requested."
-                    }
-                    is CommandParseResult.Rejected -> {
-                        status.text = "REJECTED"
-                        output.text = parsed.reason
-                    }
+                    is ShouterIngressResult.NoCommand -> "No command."
+                    is ShouterIngressResult.NotConfirmed -> "Command not confirmed."
+                    is ShouterIngressResult.Ambiguous -> "Command observation ambiguous."
                 }
+                refreshState()
             }
         }
+
+    private fun refreshState() {
+        status.text = if (ingress.isPausedForOwner) {
+            "OWNER PAUSE ACTIVE · persisted"
+        } else {
+            "OWNER PAUSE INACTIVE"
+        }
+    }
 }
