@@ -50,7 +50,7 @@ class ShouterLedger(
             // The retained identity ledger has a hard 10,000-entry ceiling. A rejected
             // reservation is rolled back with this transaction; no key is evicted.
             if (reservationCount(db) > maxLedgerEntries) {
-                return ProcessingResult.CapacityExceeded(maxLedgerEntries)
+                return ProcessingResult.CapacityExceeded(maxLedgerEntries, "RETAINED_LEDGER_ENTRIES")
             }
 
             // A separate active-work ceiling provides backpressure without replacing
@@ -60,7 +60,7 @@ class ShouterLedger(
                 arrayOf(RequestState.PENDING.name, RequestState.UNCERTAIN.name)
             ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
             if (activeCount >= maxActiveRequests) {
-                return ProcessingResult.CapacityExceeded(maxActiveRequests)
+                return ProcessingResult.CapacityExceeded(maxActiveRequests, "ACTIVE_REQUESTS")
             }
 
             faultInjector?.invoke(LedgerFaultPoint.AFTER_RESERVATION)
@@ -129,10 +129,10 @@ class ShouterLedger(
         val findings = mutableListOf<RecoveryFinding>()
         val identities = mutableListOf<Pair<String, String>>()
         db.rawQuery("SELECT request_id, participant_id, response_id FROM response_reservations", null).use { c ->
-            while (c.moveToNext()) identities += c.getString(0) to "RESPONSE"
+            while (c.moveToNext()) identities.add(Pair(c.getString(0), "RESPONSE"))
         }
         db.rawQuery("SELECT request_id, participant_id, command_type || ':' || command_id FROM command_reservations", null).use { c ->
-            while (c.moveToNext()) identities += c.getString(0) to "COMMAND"
+            while (c.moveToNext()) identities.add(Pair(c.getString(0), "COMMAND"))
         }
         for ((requestId, kind) in identities) {
             val snapshot = reservationSnapshot(db, requestId) ?: continue
@@ -409,6 +409,9 @@ class ShouterLedger(
             db.update("reconciliation_cases", ContentValues().apply {
                 put("reason", reason)
                 put("payload_verified", if (snapshot.payloadVerified) 1 else 0)
+                if (existing.state != ReconciliationCaseState.FAILED) {
+                    put("state", ReconciliationCaseState.UNCERTAIN.name)
+                }
                 put("updated_at_ms", System.currentTimeMillis())
             }, "case_id = ?", arrayOf(existing.caseId))
         }
