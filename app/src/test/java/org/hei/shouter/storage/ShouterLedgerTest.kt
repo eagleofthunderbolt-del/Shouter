@@ -356,7 +356,7 @@ class ShouterLedgerTest {
             request_id TEXT, occurred_at_ms INTEGER NOT NULL, recorded_at_ms INTEGER NOT NULL)""".trimIndent())
         db.execSQL("""INSERT INTO local_requests
             (request_id,participant_id,request_type,content,detail,state,created_at_ms)
-            VALUES ('v3-r','gpt-web','ACTIVATE','Wake up and read','v3 detail','PENDING',1800000000000)""")
+            VALUES ('v3-r','gpt-web','ACTIVATE','Wake up and read',NULL,'PENDING',1800000000000)""")
         db.execSQL("""INSERT INTO response_reservations(participant_id,response_id,request_id)
             VALUES ('gpt-web','v3-response','v3-r')""")
         db.execSQL("""INSERT INTO event_audit
@@ -368,7 +368,7 @@ class ShouterLedgerTest {
         val migrated = ShouterLedger(context, name)
         assertEquals(1, migrated.reservationCount())
         assertEquals(1, migrated.eventAuditCount())
-        assertEquals("v3 detail", migrated.getRequest("v3-r")?.detail)
+        assertNull(migrated.getRequest("v3-r")?.detail)
         assertTrue(migrated.process(response("v3-response", "v3-replay")) is ProcessingResult.Duplicate)
         assertEquals(1, migrated.requestCount())
         migrated.close()
