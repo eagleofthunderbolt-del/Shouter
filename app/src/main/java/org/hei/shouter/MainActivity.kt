@@ -17,7 +17,7 @@ class MainActivity : Activity() {
     private val parser = ShouterCommandParser(listOf(
         CommandDefinition("[[TEST_REACTIVATE]]", ShouterAction.REACTIVATE),
         CommandDefinition("[[TEST_OWNER_ATTENTION]]", ShouterAction.NOTIFY_OWNER_PAUSE),
-        CommandDefinition("[[TEST_BROKEN_LOOP]]", ShouterAction.NOTIFY_OWNER_CONTINUE)
+        CommandDefinition("[[TEST_NOTIFY_BUT_CONTINUE]]", ShouterAction.NOTIFY_OWNER_CONTINUE)
     ))
     private lateinit var status: TextView
     private lateinit var output: TextView
@@ -51,7 +51,7 @@ class MainActivity : Activity() {
         root.addView(output)
         root.addView(testButton("Test reactivation command", "A completed response [[TEST_REACTIVATE]]"))
         root.addView(testButton("Test Owner attention command", "I need input [[TEST_OWNER_ATTENTION]]"))
-        root.addView(testButton("Test broken-loop command", "I am stuck [[TEST_BROKEN_LOOP]]"))
+        root.addView(testButton("Test Notify but continue command", "I am stuck [[TEST_NOTIFY_BUT_CONTINUE]]"))
         root.addView(testButton("Test ordinary response", "This is an ordinary response with no command"))
         setContentView(root)
     }
