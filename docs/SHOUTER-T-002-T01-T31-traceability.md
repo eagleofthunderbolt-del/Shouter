@@ -1,56 +1,65 @@
 # SHOUTER-T-002 T01–T31 acceptance traceability
 
-Baseline reviewed by AI B: 1bda937f02e52d1268910379767cec72a51ec8e4.
-Corrective branch: hei-pilot-002/shouter-t-002-corrections.
+Task baseline: 8cfceffe5e78dc172b1aa859d4ef34a488d0d227.
+Corrective implementation base: 54e34ddc4f90646db9ec101357bf3dd4510d8848.
+Current recovery branch: hei-pilot-002/shouter-t-002-recovery.
 
-This matrix is deliberately evidence-based. A test name is mapped only where a corresponding assertion exists in the current test source. NOT COVERED means the acceptance vector is not demonstrated and must not be reported as passed.
+This matrix maps each vector to a concrete assertion in the recovery branch. All newly added test results remain PENDING until exact-head CI completes. A mapped test is not a pass by itself.
 
-| Vector | Acceptance subject | Current test/evidence | Status |
+| Vector | Acceptance subject | Concrete test/evidence | Status before CI |
 |---|---|---|---|
-| T01 | Valid GPT Web finish creates one exact activation request | responseIdentityIgnoresEventIdAndSchemaVersion; ShouterContent.ACTIVATION | PARTIAL |
-| T02 | Valid ChatGPT Android finish | participantNamespacesRemainIndependent | PARTIAL |
-| T03 | Replay is duplicate | responseIdentityIgnoresEventIdAndSchemaVersion | COVERED |
-| T04 | Same response ID across participants independent | participantNamespacesRemainIndependent | COVERED |
-| T05 | Distinct consecutive response IDs | No dedicated test | NOT COVERED |
-| T06 | Blank event ID rejected | invalidEventsFailClosedWithoutWritingRequests (tests blank response ID, not event ID) | PARTIAL |
-| T07 | Overlong/control-character IDs rejected | validationRejectsUnknownParticipantsOversizedAndControlCharacters | PARTIAL |
-| T08 | Unsupported schema rejected | No dedicated test | NOT COVERED |
-| T09 | Missing response correlation rejected | invalidEventsFailClosedWithoutWritingRequests | PARTIAL |
-| T10 | Concurrent duplicate reservation exactly once | concurrentDuplicateDeliveryCreatesExactlyOneRequest | COVERED (Robolectric; CI pending) |
-| T11 | Reservation survives repository recreation | reservationSurvivesLedgerReopen | COVERED (same-process helper recreation) |
-| T12 | Unresolved reservation/action state recovers uncertain without replay | uncertainRequestIsNeverAutomaticallyRecreated | PARTIAL |
-| T13 | Storage failure creates no request/reservation | auditInsertFailureRollsBackReservationAndRequest | PARTIAL (audit insertion fault only) |
-| T14 | 10,000-entry capacity, no eviction | Existing implementation instead bounds 256 active requests | NOT COVERED / SPEC DEVIATION |
-| T15 | Explicit OwnerAttention creates typed request | commandIdentityIsTypedAndScoped | COVERED |
-| T16 | Explicit BrokenLoop creates typed request without diagnosis | commandIdentityIsTypedAndScoped | PARTIAL |
-| T17 | No command means no Owner notification | No dedicated test | NOT COVERED |
-| T18 | Ambiguous adapter outcome remains uncertain | uncertainRequestIsNeverAutomaticallyRecreated | PARTIAL; no adapter lifecycle |
-| T19 | Adapter rejection becomes FAILED | No real/fake adapter lifecycle state exists | NOT COVERED |
-| T20 | Test-only fake evidence contract | No evidence object/test fixture contract | NOT COVERED |
-| T21 | Same response ID, different event IDs dedupes | responseIdentityIgnoresEventIdAndSchemaVersion | COVERED |
-| T22 | Response identity survives schema migration | Existing migration fixture does not include reservations | NOT COVERED |
-| T23 | Same response ID across participants | participantNamespacesRemainIndependent | COVERED |
-| T24 | Same command identity, different event IDs dedupes | commandIdentityIsTypedAndScoped | COVERED |
-| T25 | Same command ID, different command type independent | commandIdentityIsTypedAndScoped | COVERED |
-| T26 | Crash before transaction commit leaves no reservation/request | auditInsertFailureRollsBackReservationAndRequest | PARTIAL (injected audit failure) |
-| T27 | Crash after commit preserves one reservation/request | reservationSurvivesLedgerReopen | PARTIAL |
-| T28 | Inconsistent reservation/request pair becomes UNCERTAIN | No inconsistency detector/recovery routine | NOT COVERED |
-| T29 | Confirm request exists without recreation | Current generic reconciliation does not verify exact request identity/payload | NOT COVERED |
-| T30 | Confirm no request/no action retains tombstone | Current generic reconciliation semantics do not implement this decision | NOT COVERED |
-| T31 | Ambiguous/mismatched evidence remains UNCERTAIN | Current evidence validation checks metadata only, not outcome-specific local evidence | NOT COVERED |
+| T01 | Valid GPT Web finish creates one exact activation request | t01ValidGptWebFinishCreatesExactActivationRequest | PENDING |
+| T02 | Valid ChatGPT Android finish | t02ValidChatGptAndroidFinishCreatesExactActivationRequest | PENDING |
+| T03 | Replay is duplicate | t03ReplayIsDuplicateAndCreatesNoSecondRequest | PENDING |
+| T04 | Same response ID across participants independent | t04SameResponseIdAcrossParticipantsIsIndependent | PENDING |
+| T05 | Distinct consecutive response IDs | t05DistinctConsecutiveResponseIdsCreateTwoRequests | PENDING |
+| T06 | Blank event ID rejected | t06BlankEventIdIsRejected | PENDING |
+| T07 | Overlong/control-character IDs rejected | t07OversizedAndControlCharacterIdentifiersAreRejected | PENDING |
+| T08 | Unsupported schema rejected | t08UnsupportedSchemaIsRejected | PENDING |
+| T09 | Missing response correlation rejected | t09MissingResponseCorrelationIsRejected | PENDING |
+| T10 | Concurrent duplicate reservation exactly once | t10ConcurrentDuplicateDeliveryCreatesExactlyOneRequest | PENDING |
+| T11 | Reservation survives repository recreation | t11ReservationSurvivesLedgerReopen | PENDING |
+| T12 | Uncertain request never auto-replayed | t12UncertainRequestIsNeverAutomaticallyRecreated | PENDING |
+| T13 | Storage failure creates no request/reservation | t13InjectedStorageFailuresRollbackReservationRequestAndAudit; reconciliation audit rollback test | PENDING |
+| T14 | 10,000 retained ledger entries, no eviction | t14TenThousandRetainedLedgerEntriesFailClosedWithoutEviction | PENDING; 256 active-work cap remains a separate backpressure limit |
+| T15 | Explicit OwnerAttention creates typed request | t15AndT16ExplicitCommandsCreateDistinctTypedRequests | PENDING |
+| T16 | Explicit BrokenLoop creates typed request without diagnosis | t15AndT16ExplicitCommandsCreateDistinctTypedRequests | PENDING |
+| T17 | No command means no Owner notification request | t17NoCommandEventCreatesNoOwnerNotificationRequest | PENDING |
+| T18 | Ambiguous outcome remains UNCERTAIN | t18AmbiguousOutcomeRemainsUncertainAndIsNotReplayed | PENDING; no real adapter lifecycle is in scope |
+| T19 | Fake adapter rejection is test-scoped only | t19FakeAdapterRejectionIsOnlyTestEvidenceNotProductDelivery | PENDING; does not create a product FAILED/delivery claim |
+| T20 | Fake evidence is typed, complete and correctly correlated | t20FakeEvidenceRequiresCompleteCorrelationAndIsTestScoped | PENDING; no DELIVERY_VERIFIED state is emitted |
+| T21 | Same response ID with different event IDs dedupes | t21SameResponseIdentityIgnoresEventIdAndSchemaVersion | PENDING |
+| T22 | Response identity and event-audit history survive migration | t22MigrationPreservesResponseReservationRequestAndAuditHistory; partial-v2 migration test | PENDING |
+| T23 | Same response ID across participants remains independent | t23SameResponseAcrossParticipantsRemainsIndependentAfterMigration | PENDING |
+| T24 | Same command identity with different event IDs dedupes | t24SameCommandIdentityWithDifferentEventIdsDeduplicates | PENDING |
+| T25 | Same command ID with different command types is independent | t25SameCommandIdWithDifferentCommandTypesIsIndependent | PENDING |
+| T26 | Failure before transaction commit leaves no reservation/request | t26FailureBeforeCommitLeavesNoReservationAndRetryCreatesOne; fault points after reservation/request/audit | PENDING |
+| T27 | Post-commit recovery finds existing request, creates no duplicate | t27PostCommitRecoveryFindsExistingRequestAndDoesNotRecreate | PENDING |
+| T28 | Reservation/request mismatch is surfaced UNCERTAIN | t28MissingRequestForRetainedReservationIsSurfacedAsUncertain | PENDING |
+| T29 | CONFIRM_REQUEST_EXISTS requires exact matching request | t29ConfirmRequestExistsRequiresOneMatchingRequestAndNeverCreatesAnother | PENDING |
+| T30 | CONFIRM_NO_REQUEST_NO_ACTION retains identity tombstone | t30ConfirmNoRequestNoActionRetainsIdentityTombstone | PENDING |
+| T31 | Ambiguous/mismatched evidence remains UNCERTAIN | t31AmbiguousOrMismatchedEvidenceLeavesCaseUncertain | PENDING |
 
-## Corrective implementation evidence in this branch
+## Implemented in recovery branch; verification pending
 
-- NormalizedEvent canonicalization, participant allowlisting, identifier bounds, control-character rejection and bounded detail.
-- Reconciliation evidence now requires actor and decision reason.
-- Reconciliation state update and append-only reconciliation_audit insert share one SQLite transaction.
-- SQLite schema version 4 creates reconciliation_audit and adds event_audit.detail; upgrade adds the detail column and fails closed for missing required columns in supported core tables.
-- Regression tests were added for validation, canonical identity, reconciliation audit/replay, concurrent duplicate delivery and rollback on audit insertion failure.
+- Event canonicalization and field-by-field identifier/detail limits use Unicode code-point length and reject control characters.
+- Only GPT Web and ChatGPT Android participant identifiers are accepted.
+- Retained identity-ledger capacity is explicitly 10,000 response plus command reservations, with no automatic eviction. The existing 256 active-request limit remains a separate queue/backpressure limit and cannot stand in for T14.
+- Capacity checks, reservation, request insertion and event audit share one SQLite transaction. Fault-injection points exercise failures after reservation, after request insertion and after audit insertion.
+- Schema version 5 supports additive migration of nullable v2/v3/v4 columns, validates every column used by current reads/writes, and fails closed with a named missing-column error for incompatible core tables.
+- Migration fixtures seed a real response reservation, local request and event-audit row, then verify all remain and replay deduplicates after upgrade.
+- Recovery scans retained response/command reservations, checks the linked request against the original event audit identity and payload, and records inconsistent/missing request cases as UNCERTAIN without replay.
+- Reconciliation uses explicit CONFIRM_REQUEST_EXISTS / CONFIRM_NO_REQUEST_NO_ACTION decisions, local-inspection completeness, ambiguity and external-action flags. Every decision attempt is append-only audited; invalid evidence leaves the case UNCERTAIN.
+- CONFIRM_NO_REQUEST_NO_ACTION retains the original reservation as a tombstone; subsequent delivery is DUPLICATE and does not recreate a request.
+- Fake adapter evidence is explicitly test-scoped and correlation-bound. It cannot represent product delivery, external acceptance or Owner notification.
 
-## Explicit remaining gaps
+## T14 capacity decision request
 
-1. T14 remains inconsistent with the source candidate: current queue cap is 256 active requests, while T14 specifies 10,000 retained ledger entries and no automatic eviction. This requires resolution before acceptance.
-2. T26–T31 require the amendment's exact crash and reconciliation decision semantics; generic CONFIRMED_CREATED / CONFIRMED_NOT_CREATED outcomes are not equivalent to CONFIRM_REQUEST_EXISTS / CONFIRM_NO_REQUEST_NO_ACTION.
-3. Migration tests still need reservation identity and audit-history preservation fixtures, plus malformed/incompatible table fixtures.
-4. Concurrency capacity-boundary races and deterministic injected failures at reservation/request/audit boundaries remain to be tested.
-5. The complete matrix must be rerun against the exact final commit and CI output before any vector can be promoted from pending/partial to pass.
+The source acceptance contract requires a maximum of 10,000 retained identity-ledger entries and no automatic eviction. The implementation also has a separate maximum of 256 active local requests for backpressure. These are technically distinct limits, not substitutes. A formal Owner decision request is being recorded on whether the additional 256-active-request ceiling should remain alongside the 10,000 retained-key ceiling. Until that disposition is recorded, T14's 10,000-entry/no-eviction requirement is implemented and independently tested; the separate active-work ceiling is disclosed.
+
+## Remaining verification boundaries
+
+- All mapped tests require exact-head CI execution before their statuses can become PASS.
+- Android device/process instrumentation remains NOT RUN; Robolectric persistence/reopen tests are not device instrumentation.
+- GPT Web Chrome extension and ChatGPT Android producers remain NOT IMPLEMENTED in this task.
+- No live composer insertion, message submission, external notification delivery, merge or release is performed.
