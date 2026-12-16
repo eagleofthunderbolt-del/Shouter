@@ -175,6 +175,7 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
             put("request_id", requestId)
             put("occurred_at_ms", event.occurredAtEpochMs)
             put("recorded_at_ms", System.currentTimeMillis())
+            put("detail", event.detail)
         })
     }
 
