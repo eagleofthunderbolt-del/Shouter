@@ -455,7 +455,10 @@ class ShouterLedger(
         }
     }
 
-    override fun onCreate(db: SQLiteDatabase) = createSchema(db)
+    override fun onCreate(db: SQLiteDatabase) {
+        createSchema(db)
+        createIndexes(db)
+    }
 
     /** Additive schema creation; migrations never drop reservation or audit history. */
     private fun createSchema(db: SQLiteDatabase) {
@@ -487,6 +490,9 @@ class ShouterLedger(
             expected_request_type TEXT NOT NULL, expected_content TEXT NOT NULL, expected_detail TEXT,
             payload_verified INTEGER NOT NULL, state TEXT NOT NULL, reason TEXT NOT NULL,
             created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL)""".trimIndent())
+    }
+
+    private fun createIndexes(db: SQLiteDatabase) {
         db.execSQL("CREATE INDEX IF NOT EXISTS event_audit_identity_idx ON event_audit(participant_id, event_type, response_id, command_type, command_id)")
         db.execSQL("CREATE INDEX IF NOT EXISTS local_requests_state_idx ON local_requests(state, created_at_ms)")
         db.execSQL("CREATE INDEX IF NOT EXISTS reconciliation_cases_state_idx ON reconciliation_cases(state, updated_at_ms)")
@@ -533,6 +539,7 @@ class ShouterLedger(
             "expected_request_type", "expected_content", "expected_detail", "payload_verified",
             "state", "reason", "created_at_ms", "updated_at_ms"
         ))
+        createIndexes(db)
     }
 
     private fun ensureColumn(db: SQLiteDatabase, table: String, column: String, type: String) {
