@@ -548,13 +548,18 @@ class ShouterLedgerTest {
     @Test fun t29ConfirmRequestExistsRequiresOneMatchingRequestAndNeverCreatesAnother() {
         val request = (ledger.process(response("confirm-exists")) as ProcessingResult.Created).request
         assertTrue(ledger.markUncertain(request.requestId, "recovery inspection requested"))
+        assertEquals(ReconciliationResult.REJECTED_UNCERTAIN, ledger.reconcileUncertain(
+            request.requestId, ReconciliationDecision.CONFIRM_REQUEST_EXISTS,
+            evidence("evidence-incomplete", localInspectionComplete = false)
+        ))
+        assertEquals(ReconciliationCaseState.UNCERTAIN, ledger.getReconciliationCase(request.requestId)?.state)
         val result = ledger.reconcileUncertain(
             request.requestId, ReconciliationDecision.CONFIRM_REQUEST_EXISTS, evidence("evidence-exists")
         )
         assertEquals(ReconciliationResult.RESOLVED_REQUEST_EXISTS, result)
         assertEquals(ReconciliationCaseState.REQUEST_CREATED, ledger.getReconciliationCase(request.requestId)?.state)
         assertEquals(1, ledger.requestCount())
-        assertEquals(1, ledger.reconciliationAuditCount())
+        assertEquals(2, ledger.reconciliationAuditCount())
         assertTrue(ledger.process(response("confirm-exists", "replay")) is ProcessingResult.Duplicate)
         assertEquals(1, ledger.requestCount())
     }
@@ -573,6 +578,33 @@ class ShouterLedgerTest {
         assertTrue(ledger.process(response("confirm-no-request", "replay")) is ProcessingResult.Duplicate)
         assertEquals(0, ledger.requestCount())
         assertEquals(1, ledger.reservationCount())
+    }
+
+    @Test fun confirmNoRequestDecisionIsRejectedWhileRequestStillExists() {
+        val request = (ledger.process(response("no-request-but-present")) as ProcessingResult.Created).request
+        assertTrue(ledger.markUncertain(request.requestId, "test no-request precondition"))
+        val result = ledger.reconcileUncertain(
+            request.requestId, ReconciliationDecision.CONFIRM_NO_REQUEST_NO_ACTION, evidence("evidence-request-present")
+        )
+        assertEquals(ReconciliationResult.REJECTED_UNCERTAIN, result)
+        assertEquals(ReconciliationCaseState.UNCERTAIN, ledger.getReconciliationCase(request.requestId)?.state)
+        assertEquals(RequestState.UNCERTAIN, ledger.getRequest(request.requestId)?.state)
+    }
+
+    @Test fun reconciliationRejectsAmbiguousAndExternalActionEvidence() {
+        val request = (ledger.process(response("evidence-gates")) as ProcessingResult.Created).request
+        assertTrue(ledger.markUncertain(request.requestId, "evidence gate test"))
+        assertEquals(ReconciliationResult.REJECTED_UNCERTAIN, ledger.reconcileUncertain(
+            request.requestId, ReconciliationDecision.CONFIRM_REQUEST_EXISTS,
+            evidence("ambiguous-gate", ambiguous = true)
+        ))
+        assertEquals(ReconciliationResult.REJECTED_UNCERTAIN, ledger.reconcileUncertain(
+            request.requestId, ReconciliationDecision.CONFIRM_REQUEST_EXISTS,
+            evidence("external-action-gate", externalActionObserved = true)
+        ))
+        assertEquals(ReconciliationCaseState.UNCERTAIN, ledger.getReconciliationCase(request.requestId)?.state)
+        assertEquals(RequestState.UNCERTAIN, ledger.getRequest(request.requestId)?.state)
+        assertEquals(2, ledger.reconciliationAuditCount())
     }
 
     @Test fun t31AmbiguousOrMismatchedEvidenceLeavesCaseUncertain() {
