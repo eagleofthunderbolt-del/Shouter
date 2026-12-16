@@ -332,6 +332,50 @@ class ShouterLedgerTest {
         assertEquals(2, ledger.eventAuditCount())
     }
 
+    @Test fun upgradeFromV3PreservesIdentityAndAuditRows() {
+        ledger.close()
+        val name = "legacy-v3.db"
+        context.deleteDatabase(name)
+        val db = SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath(name), null)
+        db.execSQL("""CREATE TABLE local_requests (
+            request_id TEXT PRIMARY KEY NOT NULL, participant_id TEXT NOT NULL,
+            request_type TEXT NOT NULL, content TEXT NOT NULL, detail TEXT, state TEXT NOT NULL,
+            created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER, uncertain_reason TEXT,
+            reconciliation_evidence_id TEXT, reconciliation_source TEXT,
+            reconciliation_outcome TEXT, reconciled_at_ms INTEGER)""".trimIndent())
+        db.execSQL("""CREATE TABLE response_reservations (
+            participant_id TEXT NOT NULL, response_id TEXT NOT NULL, request_id TEXT NOT NULL,
+            PRIMARY KEY(participant_id,response_id))""".trimIndent())
+        db.execSQL("""CREATE TABLE command_reservations (
+            participant_id TEXT NOT NULL, command_type TEXT NOT NULL, command_id TEXT NOT NULL,
+            request_id TEXT NOT NULL, PRIMARY KEY(participant_id,command_type,command_id))""".trimIndent())
+        db.execSQL("""CREATE TABLE event_audit (
+            audit_id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL,
+            schema_version INTEGER NOT NULL, participant_id TEXT NOT NULL, event_type TEXT NOT NULL,
+            response_id TEXT, command_type TEXT, command_id TEXT, disposition TEXT NOT NULL,
+            request_id TEXT, occurred_at_ms INTEGER NOT NULL, recorded_at_ms INTEGER NOT NULL)""".trimIndent())
+        db.execSQL("""INSERT INTO local_requests
+            (request_id,participant_id,request_type,content,detail,state,created_at_ms)
+            VALUES ('v3-r','gpt-web','ACTIVATE','Wake up and read','v3 detail','PENDING',1800000000000)""")
+        db.execSQL("""INSERT INTO response_reservations(participant_id,response_id,request_id)
+            VALUES ('gpt-web','v3-response','v3-r')""")
+        db.execSQL("""INSERT INTO event_audit
+            (event_id,schema_version,participant_id,event_type,response_id,disposition,request_id,occurred_at_ms,recorded_at_ms)
+            VALUES ('v3-event',1,'gpt-web','RESPONSE_FINISHED','v3-response','REQUEST_CREATED','v3-r',1800000000000,1800000000001)""")
+        db.version = 3
+        db.close()
+
+        val migrated = ShouterLedger(context, name)
+        assertEquals(1, migrated.reservationCount())
+        assertEquals(1, migrated.eventAuditCount())
+        assertEquals("v3 detail", migrated.getRequest("v3-r")?.detail)
+        assertTrue(migrated.process(response("v3-response", "v3-replay")) is ProcessingResult.Duplicate)
+        assertEquals(1, migrated.requestCount())
+        migrated.close()
+        context.deleteDatabase(name)
+        ledger = ShouterLedger(context)
+    }
+
     @Test fun migrationAddsSupportedOptionalV2ColumnsAndRejectsMalformedCoreSchema() {
         ledger.close()
         val name = "partial-v2.db"
