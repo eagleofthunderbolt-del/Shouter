@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shouter observer</title>
+  <style>
+    body { font: 14px system-ui, sans-serif; width: 280px; margin: 16px; color: #202124; }
+    h1 { font-size: 17px; margin: 0 0 10px; }
+    p { line-height: 1.45; }
+    button { padding: 8px 12px; margin-right: 6px; }
+    #status { font-weight: 600; }
+    .note { color: #5f6368; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h1>Shouter · ChatGPT web</h1>
+  <p id="status">Checking observer…</p>
+  <button id="start" type="button">Start</button>
+  <button id="stop" type="button">Stop</button>
+  <p class="note">Read-only observation. Browser activity cannot prove response completion or terminal finality. No command is executed and no response text is stored by the extension worker.</p>
+  <script src="popup.js"></script>
+</body>
+</html>
