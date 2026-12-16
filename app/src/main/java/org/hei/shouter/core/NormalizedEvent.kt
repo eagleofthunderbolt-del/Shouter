@@ -137,38 +137,6 @@ data class ReconciliationEvidence(
         isNotBlank() && codePointCount(0, length) <= max && none { it.isISOControl() }
 }
 
-/**
- * Synthetic adapter evidence is test-scoped. It cannot represent product delivery,
- * external acceptance, submission, or Owner notification.
- */
-data class FakeAdapterEvidence(
-    val evidenceKind: String,
-    val testRunId: String,
-    val fixtureId: String,
-    val adapterId: String,
-    val adapterVersion: String,
-    val requestId: String,
-    val participantId: String,
-    val correlatedIdentity: String,
-    val outcome: Outcome,
-    val sequence: Long,
-    val testCaseId: String,
-    val assertionPassed: Boolean
-) {
-    enum class Outcome { ACCEPTED, REJECTED, AMBIGUOUS }
-
-    fun validateAgainst(expectedRequestId: String, expectedParticipantId: String, expectedIdentity: String) {
-        require(evidenceKind == "TEST_FAKE_ADAPTER") { "evidence must be explicitly test-scoped" }
-        listOf(testRunId, fixtureId, adapterId, adapterVersion, requestId, participantId, correlatedIdentity, testCaseId)
-            .forEach { require(it.isNotBlank() && it.none { ch -> ch.isISOControl() }) { "fake evidence metadata is invalid" } }
-        require(sequence > 0L) { "deterministic test sequence is required" }
-        require(assertionPassed) { "the linked test assertion did not pass" }
-        require(requestId == expectedRequestId) { "request correlation mismatch" }
-        require(participantId == expectedParticipantId) { "participant correlation mismatch" }
-        require(correlatedIdentity == expectedIdentity) { "event/command correlation mismatch" }
-    }
-}
-
 object ShouterContent {
     const val ACTIVATION = "Wake up and read"
     const val OWNER_ATTENTION = "Owner attention requested"
