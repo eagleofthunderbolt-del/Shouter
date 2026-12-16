@@ -228,7 +228,8 @@ class ShouterLedgerTest {
             db.endTransaction()
         }
         assertEquals(10_000, ledger.reservationCount())
-        assertTrue(ledger.process(response("overflow-at-10000")) is ProcessingResult.CapacityExceeded)
+        val overflow = ledger.process(response("overflow-at-10000")) as ProcessingResult.CapacityExceeded
+        assertEquals("RETAINED_LEDGER_ENTRIES", overflow.scope)
         assertEquals(10_000, ledger.reservationCount())
         assertEquals(0, ledger.requestCount())
         assertTrue(ledger.process(response("seed-0")) is ProcessingResult.Duplicate)
@@ -240,7 +241,8 @@ class ShouterLedgerTest {
         repeat(ShouterLedger.MAX_ACTIVE_REQUESTS) { index ->
             assertTrue(ledger.process(response("active-$index")).isCreated())
         }
-        assertTrue(ledger.process(response("active-overflow")) is ProcessingResult.CapacityExceeded)
+        val overflow = ledger.process(response("active-overflow")) as ProcessingResult.CapacityExceeded
+        assertEquals("ACTIVE_REQUESTS", overflow.scope)
         assertEquals(ShouterLedger.MAX_ACTIVE_REQUESTS, ledger.requestCount())
         assertEquals(ShouterLedger.MAX_ACTIVE_REQUESTS, ledger.reservationCount())
     }
@@ -258,7 +260,7 @@ class ShouterLedgerTest {
         threads.forEach { it.start() }
         threads.forEach { it.join() }
         assertEquals(1, results.count { it is ProcessingResult.Created })
-        assertEquals(7, results.count { it is ProcessingResult.CapacityExceeded })
+        assertEquals(7, results.count { it is ProcessingResult.CapacityExceeded && it.scope == "RETAINED_LEDGER_ENTRIES" })
         assertEquals(3, isolated.reservationCount())
         assertEquals(3, isolated.requestCount())
         isolated.close()
