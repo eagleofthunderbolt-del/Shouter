@@ -8,13 +8,13 @@ This matrix maps each vector to a concrete assertion in the recovery branch. All
 
 | Vector | Acceptance subject | Concrete test/evidence | Status before CI |
 |---|---|---|---|
-| T01 | Valid GPT Web finish creates one exact activation request | t01ValidGptWebFinishCreatesExactActivationRequest | PENDING |
-| T02 | Valid ChatGPT Android finish | t02ValidChatGptAndroidFinishCreatesExactActivationRequest | PENDING |
+| T01 | Valid GPT Web finish creates one exact activation request | t01ValidGptWebFinishCreatesExactActivationRequest (producer + fixture provenance asserted) | PENDING |
+| T02 | Valid ChatGPT Android finish | t02ValidChatGptAndroidFinishCreatesExactActivationRequest (platform-specific producer + fixture provenance) | PENDING |
 | T03 | Replay is duplicate | t03ReplayIsDuplicateAndCreatesNoSecondRequest | PENDING |
 | T04 | Same response ID across participants independent | t04SameResponseIdAcrossParticipantsIsIndependent | PENDING |
 | T05 | Distinct consecutive response IDs | t05DistinctConsecutiveResponseIdsCreateTwoRequests | PENDING |
 | T06 | Blank event ID rejected | t06BlankEventIdIsRejected | PENDING |
-| T07 | Overlong/control-character IDs rejected | t07OversizedAndControlCharacterIdentifiersAreRejected | PENDING |
+| T07 | Overlong/control-character IDs rejected | t07OversizedAndControlCharacterIdentifiersAreRejected (event/response/producer/provenance/detail bounds) | PENDING |
 | T08 | Unsupported schema rejected | t08UnsupportedSchemaIsRejected | PENDING |
 | T09 | Missing response correlation rejected | t09MissingResponseCorrelationIsRejected | PENDING |
 | T10 | Concurrent duplicate reservation exactly once | t10ConcurrentDuplicateDeliveryCreatesExactlyOneRequest | PENDING |
@@ -25,8 +25,8 @@ This matrix maps each vector to a concrete assertion in the recovery branch. All
 | T15 | Explicit OwnerAttention creates typed request | t15AndT16ExplicitCommandsCreateDistinctTypedRequests | PENDING |
 | T16 | Explicit BrokenLoop creates typed request without diagnosis | t15AndT16ExplicitCommandsCreateDistinctTypedRequests | PENDING |
 | T17 | No command means no Owner notification request | t17NoCommandEventCreatesNoOwnerNotificationRequest | PENDING |
-| T18 | Ambiguous outcome remains UNCERTAIN | t18AmbiguousOutcomeRemainsUncertainAndIsNotReplayed | PENDING; no real adapter lifecycle is in scope |
-| T19 | Fake adapter rejection is test-scoped only | t19FakeAdapterRejectionIsOnlyTestEvidenceNotProductDelivery | PENDING; does not create a product FAILED/delivery claim |
+| T18 | Ambiguous outcome remains UNCERTAIN | t18AmbiguousOutcomeRemainsUncertainAndIsNotReplayed (plus test-only fake ambiguous outcome) | PENDING; no real adapter lifecycle is in scope |
+| T19 | Fake adapter rejection is test-scoped only | t19FakeAdapterRejectionIsOnlyTestEvidenceNotProductDelivery (test-only FAILED disposition; production request unchanged) | PENDING; does not create a product FAILED/delivery claim |
 | T20 | Fake evidence is typed, complete and correctly correlated | t20FakeEvidenceRequiresCompleteCorrelationAndIsTestScoped | PENDING; no DELIVERY_VERIFIED state is emitted |
 | T21 | Same response ID with different event IDs dedupes | t21SameResponseIdentityIgnoresEventIdAndSchemaVersion | PENDING |
 | T22 | Response identity and event-audit history survive migration | t22MigrationPreservesResponseReservationRequestAndAuditHistory; upgradeFromV3PreservesIdentityAndAuditRows; partial-v2 migration test | PENDING |
@@ -51,7 +51,7 @@ This matrix maps each vector to a concrete assertion in the recovery branch. All
 - Recovery scans retained response/command reservations, checks the linked request against the original event audit identity and payload, and records inconsistent/missing request cases as UNCERTAIN without replay.
 - Reconciliation uses explicit CONFIRM_REQUEST_EXISTS / CONFIRM_NO_REQUEST_NO_ACTION decisions, local-inspection completeness, ambiguity and external-action flags. Every decision attempt is append-only audited; invalid evidence leaves the case UNCERTAIN.
 - CONFIRM_NO_REQUEST_NO_ACTION retains the original reservation as a tombstone; subsequent delivery is DUPLICATE and does not recreate a request.
-- Fake adapter evidence is explicitly test-scoped and correlation-bound. It cannot represent product delivery, external acceptance or Owner notification.
+- Normalized events require explicit producer identity and provenance reference; event audit persists both. Legacy rows receive a non-verified legacy marker and cannot satisfy positive reconciliation identity checks. Fake adapter evidence is explicitly test-scoped and correlation-bound. It cannot represent product delivery, external acceptance or Owner notification.
 
 ## T14 capacity decision request
 
