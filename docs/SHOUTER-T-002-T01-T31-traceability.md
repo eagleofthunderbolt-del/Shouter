@@ -108,3 +108,35 @@ The implementation now maps the three exact command strings supplied in the Shou
 8. Ordinary, non-terminal and malformed text fail closed.
 
 The processor and tests were added on the corrective branch. Exact-head CI for the final commit is pending; do not treat the earlier parser-only CI run as verification of this update.
+
+
+## Current-state correction — supersedes stale interim statements (2026-12-16)
+
+This section is the current implementation and verification summary. Earlier sections above are retained as historical handoff snapshots; where they say that Owner command semantics are unimplemented, that exact-head CI is pending, or that the parser only maps the earlier generic action names, those statements are superseded by this correction.
+
+### Current command implementation at prior code head
+
+The current command processor maps the exact Owner-defined terminal strings:
+
+- `Shouter-ImDeactivating` returns the exact response payload `Wake up and read`; it causes no inferred shutdown, listener deactivation, or pause.
+- `Shouter-NotifyOwner` requests Owner notification and pauses all subsequent Shouter command actions.
+- `Shouter-NotifyButContinue` requests Owner notification and does not create or clear a pause.
+- While paused, subsequent recognised commands are suppressed unless the injected `OwnerClearanceGate` consumes a one-shot explicit Owner-clearance decision. No timeout, silence-based, or inferred resumption exists.
+- The production Owner-clearance provider is not implemented or verified. The pause state is in-memory only.
+- Notification is represented as a typed local request; external notification delivery is not implemented.
+- Exact terminal-token recognition and fail-closed parser behavior are covered by deterministic unit tests. The synthetic `[[TEST_...]]` harness strings are fixtures only, not product syntax.
+
+### Exact-head verification
+
+Commit `4e8834b3f3c917fe45eec0ec31840f994adc7c26` passed exact-head push workflow run [49848270921](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49848270921). CI executed `testDebugUnitTest` and `assembleDebug` successfully and uploaded debug APK artifact [17024003155](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49848270921/artifacts/17024003155), SHA-256 `a8d3dd1807c00e8f1e7d8ec8c04d402731c8a77cc97a1d7333713854140f543f`. This is build and unit-test evidence only, not product acceptance or device/runtime verification.
+
+### Outstanding acceptance and scope boundaries
+
+- Owner-selected Concept C launcher/adaptive icon: not present in the repository or manifest. The approved source artwork has not been located in the Shouter project materials available for this check; no substitute artwork is being invented.
+- Chrome/GPT Web and ChatGPT Android command producers: not implemented.
+- Android background/split-screen runtime and real-device instrumentation: not implemented or verified; separately qualified.
+- Composer insertion/submission and delivery verification: not implemented.
+- Production notification delivery and production Owner-clearance control: not implemented.
+- Merge, release, and deployment: not performed or authorised.
+
+The Owner's correction that Shouter does not require a retained ledger, tombstones, migrations, ledger-based deduplication, or a request limit remains controlling. No such subsystem is part of this command-core implementation.
