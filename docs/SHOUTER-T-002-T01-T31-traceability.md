@@ -80,3 +80,31 @@ Exact test execution and CI evidence must be appended after the corrective branc
 ## Verification boundary
 
 The prior CI success on PR #6 verified the previous ledger-heavy implementation and is not evidence for this corrective branch. Exact-head workflow run `49843191814` completed successfully for commit `04e0c4ff243f898912c7831ce2261c0c0db70050`; this does not establish product acceptance or device/runtime behavior.
+
+
+## Owner-command implementation update — 2026-12-16
+
+The implementation now maps the three exact command strings supplied in the Shouter project discussion. This update supersedes earlier statements in this document that said the command behavior was not implemented.
+
+- `Shouter-ImDeactivating` maps to `REACTIVATE` and returns the exact payload `Wake up and read`. It does not change listener or lifecycle state.
+- `Shouter-NotifyOwner` maps to `NOTIFY_OWNER_PAUSE`, returns an Owner-notification request with `pauseSubsequentCommands=true`, and latches command processing in the paused state.
+- `Shouter-NotifyButContinue` maps to `NOTIFY_OWNER_CONTINUE`, returns an Owner-notification request with `pauseSubsequentCommands=false`, and does not create or clear a pause.
+- While paused, subsequent valid commands are suppressed. A pause is released only when the injected `OwnerClearanceGate` consumes an explicit Owner-clearance decision. The decision is one-shot; no timeout, silence, inferred clearance or invented resume token exists.
+- The parser treats each exact Owner command string as a terminal command token. It requires the token at response end (trailing whitespace permitted) and a whitespace boundary from preceding body text. No wrapper or extra marker syntax has been invented.
+- Malformed, attached, ambiguous or non-terminal command-like text does not trigger an action.
+- `OwnerNotificationRequested` is a local typed request only. External notification delivery is still excluded and NOT IMPLEMENTED. The production Owner-clearance provider is an interface only and remains NOT IMPLEMENTED / UNVERIFIED.
+- Pause state is currently in-memory in this bounded core; process-death persistence and Android runtime behavior are NOT VERIFIED.
+
+### New deterministic tests
+
+`ShouterCommandProcessorTest` covers:
+1. Exact `Wake up and read` payload and no lifecycle side effect.
+2. `Shouter-NotifyOwner` notification request and pause.
+3. `Shouter-NotifyButContinue` notification request without pause.
+4. Continue command cannot bypass an existing pause.
+5. Pause persists without explicit clearance.
+6. Explicit clearance releases the pause.
+7. Clearance is consumed once and cannot release a later pause.
+8. Ordinary, non-terminal and malformed text fail closed.
+
+The processor and tests were added on the corrective branch. Exact-head CI for the final commit is pending; do not treat the earlier parser-only CI run as verification of this update.
