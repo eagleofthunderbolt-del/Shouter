@@ -13,12 +13,15 @@ import org.hei.shouter.core.ShouterIngressResult
 import org.hei.shouter.core.ShouterObservationDisposition
 import org.hei.shouter.core.ShouterObservationSource
 import org.hei.shouter.core.TerminalCommandObservation
+import org.hei.shouter.platform.OwnerNotificationDelivery
+import org.hei.shouter.platform.OwnerNotificationDeliveryResult
 import org.hei.shouter.platform.SharedPreferencesOwnerPauseStore
 
-/** Local integration exerciser. Platform observers and notification delivery are not connected. */
+/** Local integration exerciser. Platform response observers are not connected. */
 class MainActivity : Activity() {
     private lateinit var pauseStore: SharedPreferencesOwnerPauseStore
     private lateinit var ingress: ShouterCommandIngress
+    private lateinit var notificationDelivery: OwnerNotificationDelivery
     private lateinit var status: TextView
     private lateinit var output: TextView
 
@@ -26,6 +29,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         pauseStore = SharedPreferencesOwnerPauseStore(this)
         ingress = ShouterCommandIngress(pauseStore)
+        notificationDelivery = OwnerNotificationDelivery(this)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -41,7 +45,7 @@ class MainActivity : Activity() {
             textSize = 23f
         })
         root.addView(TextView(this).apply {
-            text = "Platform observers and notification delivery are not connected."
+            text = "Platform response observers are not connected. Notification delivery is active when Android permission allows it."
             textSize = 14f
             setPadding(0, 8, 0, 16)
         })
@@ -70,6 +74,10 @@ class MainActivity : Activity() {
                 refreshState()
             }
         })
+        root.addView(Button(this).apply {
+            text = "Test Owner notification"
+            setOnClickListener { output.text = describeDelivery(notificationDelivery.deliver()) }
+        })
         setContentView(root)
         refreshState()
     }
@@ -90,9 +98,11 @@ class MainActivity : Activity() {
                     is ShouterIngressResult.Processed -> when (val action = result.result) {
                         is ShouterExecutionResult.ReactivationRequested ->
                             "Local result: " + action.responseText
-                        is ShouterExecutionResult.OwnerNotificationRequested ->
-                            "Local notification request created. Pause=" +
-                                action.pauseSubsequentCommands + ". No notification delivered."
+                        is ShouterExecutionResult.OwnerNotificationRequested -> {
+                            val delivery = notificationDelivery.deliver()
+                            "Owner notification requested. Pause=" +
+                                action.pauseSubsequentCommands + ". " + describeDelivery(delivery)
+                        }
                         is ShouterExecutionResult.CommandSuppressedWhilePaused ->
                             "Command suppressed while Owner pause is active: " + action.action
                         ShouterExecutionResult.NoCommand -> "No command."
@@ -103,6 +113,17 @@ class MainActivity : Activity() {
                 }
                 refreshState()
             }
+        }
+
+    private fun describeDelivery(result: OwnerNotificationDeliveryResult): String =
+        when (result) {
+            OwnerNotificationDeliveryResult.Delivered -> "Android reports notification delivered."
+            OwnerNotificationDeliveryResult.PermissionNotGranted ->
+                "Not delivered: Android notification permission is not granted. Enable it in system settings."
+            OwnerNotificationDeliveryResult.NotificationsDisabled ->
+                "Not delivered: notifications are disabled for Shouter in Android settings."
+            is OwnerNotificationDeliveryResult.Failed ->
+                "Notification delivery failed: " + result.reason
         }
 
     private fun refreshState() {
