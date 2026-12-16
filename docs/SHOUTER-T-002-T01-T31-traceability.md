@@ -35,10 +35,10 @@ This matrix maps each vector to a concrete assertion in the recovery branch. All
 | T25 | Same command ID with different command types is independent | t25SameCommandIdWithDifferentCommandTypesIsIndependent | PENDING |
 | T26 | Failure before transaction commit leaves no reservation/request | t26FailureBeforeCommitLeavesNoReservationAndRetryCreatesOne; fault points after reservation/request/audit | PENDING |
 | T27 | Post-commit recovery finds existing request, creates no duplicate | t27PostCommitRecoveryFindsExistingRequestAndDoesNotRecreate | PENDING |
-| T28 | Reservation/request mismatch is surfaced UNCERTAIN | t28MissingRequestForRetainedReservationIsSurfacedAsUncertain | PENDING |
-| T29 | CONFIRM_REQUEST_EXISTS requires exact matching request | t29ConfirmRequestExistsRequiresOneMatchingRequestAndNeverCreatesAnother | PENDING |
-| T30 | CONFIRM_NO_REQUEST_NO_ACTION retains identity tombstone | t30ConfirmNoRequestNoActionRetainsIdentityTombstone | PENDING |
-| T31 | Ambiguous/mismatched evidence remains UNCERTAIN | t31AmbiguousOrMismatchedEvidenceLeavesCaseUncertain | PENDING |
+| T28 | Reservation/request mismatch is surfaced UNCERTAIN | t28MissingRequestForRetainedReservationIsSurfacedAsUncertain; t28DuplicateInternalRequestMappingsRemainUncertain | PENDING |
+| T29 | CONFIRM_REQUEST_EXISTS requires exact matching request | t29ConfirmRequestExistsRequiresOneMatchingRequestAndNeverCreatesAnother (incomplete evidence rejected first) | PENDING |
+| T30 | CONFIRM_NO_REQUEST_NO_ACTION retains identity tombstone | t30ConfirmNoRequestNoActionRetainsIdentityTombstone; confirmNoRequestDecisionIsRejectedWhileRequestStillExists | PENDING |
+| T31 | Ambiguous/mismatched evidence remains UNCERTAIN | t31AmbiguousOrMismatchedEvidenceLeavesCaseUncertain; reconciliationRejectsAmbiguousAndExternalActionEvidence | PENDING |
 
 ## Implemented in recovery branch; verification pending
 
