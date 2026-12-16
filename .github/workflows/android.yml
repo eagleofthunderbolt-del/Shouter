@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+# A push for a newer commit supersedes older runs on the same ref. This avoids
+# several emulator/Gradle jobs competing for the same hosted-runner capacity.
+concurrency:
+  group: shouter-android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     runs-on: ubuntu-latest
