@@ -10,7 +10,7 @@ import android.os.Build
 
 /** Result of attempting to deliver an Owner-facing system notification. */
 sealed class OwnerNotificationDeliveryResult {
-    data object Delivered : OwnerNotificationDeliveryResult()
+    data object SubmittedToSystem : OwnerNotificationDeliveryResult()
     data object PermissionNotGranted : OwnerNotificationDeliveryResult()
     data object NotificationsDisabled : OwnerNotificationDeliveryResult()
     data class Failed(val reason: String) : OwnerNotificationDeliveryResult()
@@ -49,7 +49,7 @@ class OwnerNotificationDelivery(context: Context) {
                 .build()
 
             manager.notify(NOTIFICATION_ID, notification)
-            OwnerNotificationDeliveryResult.Delivered
+            OwnerNotificationDeliveryResult.SubmittedToSystem
         } catch (security: SecurityException) {
             OwnerNotificationDeliveryResult.PermissionNotGranted
         } catch (failure: RuntimeException) {
