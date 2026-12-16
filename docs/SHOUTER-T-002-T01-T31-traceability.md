@@ -23,7 +23,7 @@ Shouter is a minimal, command-driven reactivation and Owner-notification mechani
 - Repository: https://github.com/eagleofthunderbolt-del/Shouter
 - PR: [#7](https://github.com/eagleofthunderbolt-del/Shouter/pull/7)
 - Branch: `hei-pilot-002/shouter-command-core`
-- Current head: `0c86962536dd30c6c6754e50c000ffdf016a3e67`
+- Current head at this document revision: `28c520b15244535261aa7ceba8578503daf3c325`
 - Base: `hei-pilot-002/shouter-r1-core`, base SHA `8cfceffe5e78dc172b1aa859d4ef34a488d0d227`
 - PR #7 remains OPEN / DRAFT / UNMERGED. No merge, release, or deployment is claimed or authorised.
 
@@ -52,11 +52,11 @@ Focused deterministic tests cover:
 - ordinary, malformed, attached, ambiguous, and non-terminal text failing closed;
 - parser configuration validation and response-body preservation.
 
-Exact current-head documentation commit `0c86962536dd30c6c6754e50c000ffdf016a3e67` passed push workflow [49850242227](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49850242227). The workflow completed successfully, including `:app:testDebugUnitTest`, `:app:assembleDebug`, and APK upload. Artifact [17023034764](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49850242227/artifacts/17023034764), SHA-256 `c7244c01c9e86f5a00dab0f4ddc9e179bdc2bf317005982f4ea437195178fd35`. This is build and unit-test evidence only; it is not product acceptance or Android device/runtime verification.
+Commit `0c86962536dd30c6c6754e50c000ffdf016a3e67` passed push workflow [49850242227](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49850242227), including `:app:testDebugUnitTest`, `:app:assembleDebug`, and APK upload. Artifact [17023034764](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49850242227/artifacts/17023034764), SHA-256 `c7244c01c9e86f5a00dab0f4ddc9e179bdc2bf317005982f4ea437195178fd35`. This verifies that commit and unchanged Android source only; it is not exact-head verification for later documentation commits, product acceptance, or Android device/runtime behavior.
 
 ### Outstanding blockers and unverified integrations
 
-1. **Owner-selected Concept C app logo / launcher-adaptive icon: NOT IMPLEMENTED.** The current PR has no logo, drawable, mipmap, or adaptive-icon resources; the manifest has no `android:icon` or `android:roundIcon`. The approved Concept C source artwork has not been located in the Shouter project materials available for this check. Do not invent a substitute. This remains AI B's stated product-acceptance blocker.
+1. **Owner-selected Concept C app logo / launcher-adaptive icon: NOT IMPLEMENTED. The exact dependency is the approved Concept C source artwork file: it is not present in the current PR/repository tree or the Shouter project materials located during this check.** The current PR has no logo, drawable, mipmap, or adaptive-icon resources; the manifest has no `android:icon` or `android:roundIcon`. The approved Concept C source artwork has not been located in the Shouter project materials available for this check. Do not invent a substitute. This remains AI B's stated product-acceptance blocker.
 2. **External Owner notification delivery: NOT IMPLEMENTED.** Only a typed local request exists.
 3. **Production Owner-clearance control: NOT IMPLEMENTED / NOT VERIFIED.** Only the injected interface and test fake exist.
 4. **Pause persistence across process death: NOT IMPLEMENTED / NOT VERIFIED.** Current pause state is in-memory.
@@ -69,7 +69,7 @@ Exact current-head documentation commit `0c86962536dd30c6c6754e50c000ffdf016a3e6
 
 ### Review state
 
-AI B's latest review of this head (comment dated 2026-12-16 16:46:32) confirmed the command implementation and prior code-head CI credit, but retained **NOT ACCEPTED** because the Owner-selected Concept C logo is absent, the traceability document was contradictory, and CI for the documentation head was then pending. This revision addresses the documentation contradiction by making this current-state summary authoritative and explicitly labelling all prior snapshots below as superseded. Workflow 49850242227 subsequently passed for this exact head. The Concept C icon remains outstanding; no acceptance or merge is implied. AI B must independently reassess the revised head.
+AI B's latest independent reassessment (comment dated 2026-12-16 16:52:11) reviewed commit `28c520b15244535261aa7ceba8578503daf3c325`. AI B credited the traceability consolidation as materially clearer and confirmed the command implementation and removal of the obsolete ledger/request-limit system. AI B retained **NOT ACCEPTED** because the Concept C launcher/adaptive icon is missing, the current-head metadata in this document was stale, and exact-head CI run `49851268169` was still in progress at review time. This revision corrects the stale current-head and verification references. The Concept C icon remains outstanding; no acceptance or merge is implied.
 
 ---
 
