@@ -3,8 +3,10 @@ package org.hei.shouter.core
 /**
  * Minimal command-driven Shouter core.
  *
- * Exact command tokens are supplied by configuration after the Owner-approved
- * emitter syntax is recovered. This module deliberately invents no token syntax.
+ * The Owner-defined literal Shouter commands are actionable only at the end
+ * of a completed response. Platform adapters must establish generation completion
+ * and terminal finality before invoking this parser; uncertainty must fail closed.
+ * This module invents no alternate syntax and has no platform side effects.
  * Parsing is pure and has no persistence or platform side effects.
  */
 enum class ShouterAction {
