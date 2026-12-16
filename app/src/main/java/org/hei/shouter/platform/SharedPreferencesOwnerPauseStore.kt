@@ -10,12 +10,11 @@ class SharedPreferencesOwnerPauseStore(context: Context) : OwnerPauseStore {
         Context.MODE_PRIVATE
     )
 
-    @Synchronized
-    override fun isPausedForOwner(): Boolean =
+    override fun isPausedForOwner(): Boolean = synchronized(stateLock) {
         preferences.getBoolean(KEY_PAUSED, false)
+    }
 
-    @Synchronized
-    override fun setPausedForOwner(paused: Boolean) {
+    override fun setPausedForOwner(paused: Boolean) = synchronized(stateLock) {
         val committed = preferences.edit()
             .putBoolean(KEY_PAUSED, paused)
             .putBoolean(KEY_CLEARANCE_PENDING, false)
@@ -24,19 +23,17 @@ class SharedPreferencesOwnerPauseStore(context: Context) : OwnerPauseStore {
     }
 
     /** Records explicit local Owner clearance for the next confirmed command. */
-    @Synchronized
-    fun grantExplicitOwnerClearance(): Boolean {
-        if (!isPausedForOwner()) return false
-        return preferences.edit().putBoolean(KEY_CLEARANCE_PENDING, true).commit()
+    fun grantExplicitOwnerClearance(): Boolean = synchronized(stateLock) {
+        if (!preferences.getBoolean(KEY_PAUSED, false)) return@synchronized false
+        preferences.edit().putBoolean(KEY_CLEARANCE_PENDING, true).commit()
     }
 
-    @Synchronized
-    override fun consumeExplicitOwnerClearance(): Boolean {
-        if (!isPausedForOwner() ||
+    override fun consumeExplicitOwnerClearance(): Boolean = synchronized(stateLock) {
+        if (!preferences.getBoolean(KEY_PAUSED, false) ||
             !preferences.getBoolean(KEY_CLEARANCE_PENDING, false)
-        ) return false
+        ) return@synchronized false
 
-        return preferences.edit()
+        preferences.edit()
             .putBoolean(KEY_PAUSED, false)
             .putBoolean(KEY_CLEARANCE_PENDING, false)
             .commit()
@@ -46,5 +43,8 @@ class SharedPreferencesOwnerPauseStore(context: Context) : OwnerPauseStore {
         private const val PREFERENCES_NAME = "shouter_owner_control"
         private const val KEY_PAUSED = "owner_pause_active"
         private const val KEY_CLEARANCE_PENDING = "owner_clearance_pending"
+
+        // Shared by every store instance so read-modify-write operations cannot race.
+        private val stateLock = Any()
     }
 }
