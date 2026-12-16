@@ -35,7 +35,12 @@ class ShouterLedgerTest {
         event: String = "evt-1",
         participant: String = ParticipantIds.GPT_WEB,
         version: Int = 1
-    ) = NormalizedEvent(version, event, participant, EventType.RESPONSE_FINISHED, 1_800_000_000_000, responseId = id)
+    ) = NormalizedEvent(
+        version, event, participant, EventType.RESPONSE_FINISHED, 1_800_000_000_000,
+        producerId = if (participant == ParticipantIds.GPT_WEB) "gpt-web-test-producer" else "chatgpt-android-test-producer",
+        provenanceRef = "test-fixture://shouter/$event",
+        responseId = id
+    )
 
     private fun command(
         type: CommandType,
@@ -45,7 +50,10 @@ class ShouterLedgerTest {
     ) = NormalizedEvent(
         1, event, participant,
         if (type == CommandType.OWNER_ATTENTION) EventType.OWNER_ATTENTION_REQUESTED else EventType.BROKEN_LOOP_REPORTED,
-        1_800_000_000_000, commandType = type, commandId = id, detail = "test detail"
+        1_800_000_000_000,
+        producerId = if (participant == ParticipantIds.GPT_WEB) "gpt-web-test-producer" else "chatgpt-android-test-producer",
+        provenanceRef = "test-fixture://shouter/$event",
+        commandType = type, commandId = id, detail = "test detail"
     )
 
     private fun evidence(
@@ -118,7 +126,10 @@ class ShouterLedgerTest {
     }
 
     @Test fun t09MissingResponseCorrelationIsRejected() {
-        val event = NormalizedEvent(1, "event", ParticipantIds.GPT_WEB, EventType.RESPONSE_FINISHED, 1_800_000_000_000)
+        val event = NormalizedEvent(
+            1, "event", ParticipantIds.GPT_WEB, EventType.RESPONSE_FINISHED, 1_800_000_000_000,
+            producerId = "gpt-web-test-producer", provenanceRef = "test-fixture://t09"
+        )
         assertTrue(ledger.process(event) is ProcessingResult.Invalid)
         assertEquals(0, ledger.requestCount())
     }
