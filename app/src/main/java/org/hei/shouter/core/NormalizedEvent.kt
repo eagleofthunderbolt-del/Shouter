@@ -104,12 +104,13 @@ sealed class ProcessingResult {
     data class Created(val request: LocalRequest) : ProcessingResult()
     data class Duplicate(val existingRequestId: String) : ProcessingResult()
     data class Invalid(val reason: String) : ProcessingResult()
+    data class StorageFailure(val reason: String) : ProcessingResult()
     data class CapacityExceeded(val limit: Int, val scope: String) : ProcessingResult()
 }
 
 enum class ReconciliationDecision { CONFIRM_REQUEST_EXISTS, CONFIRM_NO_REQUEST_NO_ACTION }
 enum class ReconciliationCaseState { UNCERTAIN, REQUEST_CREATED, FAILED }
-enum class ReconciliationResult { RESOLVED_REQUEST_EXISTS, RESOLVED_NO_REQUEST_NO_ACTION, REJECTED_UNCERTAIN, NOT_FOUND }
+enum class ReconciliationResult { RESOLVED_REQUEST_EXISTS, RESOLVED_NO_REQUEST_NO_ACTION, REJECTED_UNCERTAIN, STORAGE_FAILURE, NOT_FOUND }
 
 data class ReconciliationCase(
     val caseId: String,
