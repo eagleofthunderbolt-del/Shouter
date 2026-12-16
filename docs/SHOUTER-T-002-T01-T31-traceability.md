@@ -96,3 +96,94 @@ The earlier list stating that Owner command behavior was not implemented, that t
 ### Removed superseded implementation — historical
 
 The corrective branch removed the previous SQLite `ShouterLedger`, schema/migration logic, normalized event model and platform adapter contracts coupled to that ledger workflow, 10,000-entry retained identity capacity, 256 active-request ceiling, reservations, tombstones, audit history, recovery/reconciliation machinery, ledger-specific fake adapter evidence and tests, and the old in-memory response-ID set. None of those are current Shouter requirements.
+
+
+
+## AI B scope-reconciliation disposition and controlling amendment — 2026-12-17
+
+AI B reviewed the proposed no-ledger reconciliation and returned **ACCEPT WITH REQUIRED CHANGES**. The architectural direction is accepted: the older ledger, identity-retention, tombstone, migration, ledger-deduplication and request-capacity design is superseded by the Owner's explicit command-driven correction. This amendment incorporates the four required changes below. It is append-only; the original candidate, T01–T31 definitions, prior task-start record and implementation history remain preserved as historical evidence. Where old fixed-scope clauses conflict with this amendment, this amendment is the controlling T-002 scope.
+
+### 1. Individually reconciled T01–T31 vectors
+
+Each original vector receives exactly one disposition. "Transferred" means the old acceptance obligation is replaced by a separately gated downstream task, not retained as T-002 acceptance. "Replaced" identifies current core vectors that preserve relevant non-ledger behavior. "Superseded" means the old ledger/event-ID behavior is no longer a Shouter requirement.
+
+| Original vector | Disposition | Replacement or destination |
+| --- | --- | --- |
+| T01 — valid GPT Web ResponseFinished | TRANSFERRED | TC-005 owns Chrome producer completion/finality evidence. Core command semantics are covered by V01–V02. No response/event identity ledger. |
+| T02 — valid ChatGPT Android ResponseFinished | TRANSFERRED | TC-006 owns Android producer completion/finality evidence. Core command semantics are covered by V01–V02. No response/event identity ledger. |
+| T03 — replay same participant/event ID | SUPERSEDED | Event-ID deduplication is removed; no replacement identity store. |
+| T04 — same response ID across participants | SUPERSEDED | Participant-scoped response identity is removed with the ledger. |
+| T05 — two distinct consecutive response IDs | SUPERSEDED | Response-ID cardinality is not part of the command protocol. Each completed response is independently evaluated for a terminal command. |
+| T06 — empty/whitespace event ID | SUPERSEDED | Event IDs are not part of the command wire contract. Malformed command text remains covered by V09–V10. |
+| T07 — oversized/control-character event ID | SUPERSEDED | Event-ID validation is removed. Exact command parsing and malformed-input no-op behavior remain covered by V09–V10. |
+| T08 — unsupported schema version | SUPERSEDED | The normalized event schema/version subsystem is not part of T-002. |
+| T09 — missing response correlation | TRANSFERRED | TC-005 and TC-006 must establish response completion and terminal finality from their respective producers. Stable response IDs are not required by the Owner command protocol. |
+| T10 — concurrent duplicate reservation | SUPERSEDED | No durable reservation or deduplication transaction exists in the corrected core. |
+| T11 — repository/process recreation preserves identity key | TRANSFERRED | Only the production pause guarantee transfers to TC-004: NotifyOwner pause must survive process death/restart until explicit Owner clearance. Ledger-key persistence is superseded. |
+| T12 — unresolved RESERVED/ACTION_ATTEMPTED recovery | TRANSFERRED | TC-004 owns crash-safe durable pause/clearance behavior. Ledger reservation uncertainty is superseded; notification transport uncertainty remains in TC-003. |
+| T13 — SQLite transaction/storage failure | SUPERSEDED | T-002 has no SQLite ledger or storage transaction. |
+| T14 — 10,000-entry retention/capacity | SUPERSEDED | No ledger retention, eviction policy, request ceiling or capacity subsystem is required. |
+| T15 — OwnerAttentionRequested | REPLACED | V02 and V03 preserve both Owner-notification command behaviors. TC-003 owns production notification transport/delivery; T-002 only emits a local typed request. |
+| T16 — BrokenLoopReported | SUPERSEDED | No broken-loop command/category or Shouter diagnosis is part of the three-command product contract. |
+| T17 — no command event | REPLACED | V08–V10 require ordinary, non-terminal, malformed or attached command-like text to produce no action. |
+| T18 — adapter outcome absent/ambiguous | TRANSFERRED | TC-003 owns notification transport outcomes; TC-008 owns composer insertion outcomes. REQUESTED, ACCEPTED, DELIVERED, INSERTED, SUBMITTED and verified delivery remain distinct. T-002 performs no external adapter action. |
+| T19 — adapter explicitly rejects request | TRANSFERRED | TC-003/TC-008 own their respective adapter rejection and failure outcomes; no adapter implementation is included in T-002. |
+| T20 — fake adapter delivery evidence | TRANSFERRED | TC-003/TC-008 define real adapter evidence within their own scopes. Fake delivery evidence and DELIVERY_VERIFIED are removed from T-002 acceptance; local request creation is not delivery. |
+| T21 — same participant/response ID, different event IDs | SUPERSEDED | Response identity deduplication is removed. |
+| T22 — response identity survives schema migration | SUPERSEDED | SQLite schema migration and identity preservation are removed. |
+| T23 — same response ID across GPT Web and Android | SUPERSEDED | Cross-platform response-ID namespace isolation is removed with response identity storage. |
+| T24 — command ID replay with different event IDs | SUPERSEDED | Command-ID identity and deduplication are not part of the command protocol. |
+| T25 — command ID reused for another type | SUPERSEDED | Command IDs and typed command reservation are removed. Exact literal command mapping remains V01–V03. |
+| T26 — crash before transaction commit | SUPERSEDED | No reservation/request database transaction exists in T-002. |
+| T27 — crash after transaction commit | SUPERSEDED | No durable ledger/request transaction exists in T-002. |
+| T28 — inconsistent reservation/request pair | SUPERSEDED | Ledger reconciliation states are removed. Production pause crash consistency is separately assigned to TC-004. |
+| T29 — CONFIRM_REQUEST_EXISTS | SUPERSEDED | No local ledger/request reconciliation API is part of T-002. |
+| T30 — CONFIRM_NO_REQUEST_NO_ACTION and retained tombstone | SUPERSEDED | No tombstones or identity-retention mechanism is required or permitted by the corrected scope. |
+| T31 — ambiguous/mismatched ledger evidence | REPLACED | V06–V07 require ambiguous completion/finality to fail closed with no command action. Ledger evidence matching/reconciliation is superseded. |
+
+Historical vector definitions, earlier results and review comments remain unchanged in the source Candidate and prior records. This table is the current per-vector disposition; it does not erase or rewrite the historical test record.
+
+### 2. Revised SHOUTER-T-002 boundary
+
+**T-002 deliverable:** the platform-neutral, deterministic command parser, processor and ingress core, its terminal-observation data contract, and deterministic JVM tests for the Owner-defined command semantics.
+
+Included and retained in T-002:
+- Exact parsing of the three literal terminal commands, with whitespace separation and trailing-whitespace handling.
+- Exact mapping: Shouter-ImDeactivating → Wake up and read; Shouter-NotifyOwner → local Owner-notification request plus command pause; Shouter-NotifyButContinue → local Owner-notification request without entering or clearing pause.
+- A platform-neutral terminal observation contract carrying source, response text, completion disposition and terminal-finality disposition. Both completion and finality must be independently CONFIRMED before a command action is accepted.
+- Fail-closed handling for incomplete, ambiguous, malformed, attached, ordinary and non-terminal command-like inputs.
+- Explicit one-shot Owner-clearance gate at core level; NotifyButContinue never clears pause.
+- Deterministic JVM tests V01–V13. V14–V16 remain future platform acceptance vectors, not completed T-002 tests.
+- A local typed notification request only. T-002 does not perform external notification, composer or other platform side effects.
+
+Explicitly OUT OF T-002 and subject to their own qualification, promotion, assignment and task-start gates:
+- GPT Web/Google Chrome producer implementation and Chrome Auto Follow — TC-005.
+- ChatGPT Android producer implementation — TC-006.
+- Production Owner notification delivery, including transport/permission/channel handling — TC-003.
+- Production Owner-clearance UX/provider and durable pause storage/crash consistency — TC-004.
+- Android background/split-screen runtime behavior — TC-007.
+- Composer insertion safeguards and any delivery verification — TC-008.
+- Android instrumentation runner/dependencies and real-device/emulator execution — TC-009.
+
+The TerminalCommandObservation and shared ingress contract are retained as platform-neutral T-002 interfaces. Concrete Chrome and Android producers/adapters are transferred to TC-005 and TC-006 respectively. No adapter implementation is implied by the interface.
+
+### 3. Pause guarantee and downstream ownership
+
+The current in-memory pause is acceptable only as a platform-neutral core behavior and is not production durability evidence. The production integration must preserve a NotifyOwner pause across process death and restart until an explicit Owner-controlled clearance is accepted. Process restart, app relaunch, notification delivery failure, silence, timeout, unrelated responses or NotifyButContinue must never clear that pause. TC-004 owns the durable state, crash-consistency, explicit clearance UX/provider and corresponding tests. PR #7 does not satisfy this production requirement.
+
+### 4. Retained non-ledger correctness obligations
+
+The following obligations remain mandatory:
+- Only the exact three Owner-defined literal commands are recognized at the end of a completed response; no sentinel, wrapper, Markdown fence, resume token or alternate wire syntax.
+- Completion and terminal finality must each be independently CONFIRMED. NOT_CONFIRMED or AMBIGUOUS produces no action.
+- Malformed, attached, ordinary, non-terminal or ambiguous command-like text produces no action.
+- Shouter-ImDeactivating returns exactly Wake up and read, with no inferred shutdown or lifecycle behavior.
+- Shouter-NotifyOwner enters pause and suppresses subsequent command actions until explicit one-shot Owner clearance.
+- Shouter-NotifyButContinue requests notification but neither enters nor clears pause.
+- Notification request, transport acceptance, actual delivery, composer insertion, submission and verified delivery are distinct states. A local request is not proof of delivery.
+- Automatic message submission remains disabled and is not implied by insertion or scrolling behavior.
+- No response/identity ledger, event/command ID deduplication, SQLite reservation, schema migration, tombstone, ledger reconciliation, 10,000-entry retention, 256-active-request ceiling or equivalent capacity subsystem is part of T-002.
+
+### Reconciliation status
+
+AI B's architectural disposition is **ACCEPT WITH REQUIRED CHANGES**. This addendum incorporates the requested per-vector map, revised boundary, durable-pause transfer and retained correctness obligations. The Task Record is reconciled at the specification level subject to AI B's verification of this incorporated amendment. This is not acceptance of PR #7 or the Shouter product. PR #7 remains NOT ACCEPTED pending independent review of the revised traceability and implementation evidence.
