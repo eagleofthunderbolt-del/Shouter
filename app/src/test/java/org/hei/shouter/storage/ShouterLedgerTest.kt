@@ -247,6 +247,30 @@ class ShouterLedgerTest {
         assertEquals(ShouterLedger.MAX_ACTIVE_REQUESTS, ledger.reservationCount())
     }
 
+    @Test fun activeWorkBackpressureOverflowDoesNotReserveAndAllowsRetryAfterNoActionResolution() {
+        repeat(ShouterLedger.MAX_ACTIVE_REQUESTS) { index ->
+            assertTrue(ledger.process(response("active-retry-seed-$index")).isCreated())
+        }
+        val overflow = ledger.process(response("active-retry-target")) as ProcessingResult.CapacityExceeded
+        assertEquals("ACTIVE_REQUESTS", overflow.scope)
+        assertEquals(ShouterLedger.MAX_ACTIVE_REQUESTS, ledger.reservationCount())
+
+        val oldRequest = ledger.getRequest(
+            (ledger.process(response("active-retry-seed-0", "duplicate-seed")) as ProcessingResult.Duplicate).existingRequestId
+        )!!
+        ledger.writableDatabase.delete("local_requests", "request_id = ?", arrayOf(oldRequest.requestId))
+        assertEquals(1, ledger.recoverInconsistentRecords().size)
+        assertEquals(ReconciliationResult.RESOLVED_NO_REQUEST_NO_ACTION, ledger.reconcileUncertain(
+            oldRequest.requestId, ReconciliationDecision.CONFIRM_NO_REQUEST_NO_ACTION, evidence("active-retry-no-action")
+        ))
+
+        assertTrue(ledger.process(response("active-retry-target", "retry-after-capacity")) is ProcessingResult.Created)
+        assertEquals(ShouterLedger.MAX_ACTIVE_REQUESTS, ledger.requestCount())
+        assertEquals(ShouterLedger.MAX_ACTIVE_REQUESTS + 1, ledger.reservationCount())
+        assertTrue(ledger.process(response("active-retry-seed-0", "replay-after-no-action")) is ProcessingResult.Duplicate)
+        assertEquals(ShouterLedger.MAX_ACTIVE_REQUESTS, ledger.requestCount())
+    }
+
     @Test fun capacityBoundaryRaceCreatesOnlyTheRemainingLedgerSlot() {
         val name = "capacity-race.db"
         context.deleteDatabase(name)
