@@ -73,11 +73,13 @@ class ShouterLedgerTest {
     )
 
     @Test fun t01ValidGptWebFinishCreatesExactActivationRequest() {
-        val result = ledger.process(response("r01")) as ProcessingResult.Created
+        val event = response("r01")
+        val result = ledger.process(event) as ProcessingResult.Created
         assertEquals(ParticipantIds.GPT_WEB, result.request.participantId)
+        assertEquals("gpt-web-test-producer", event.producerId)
+        assertEquals("test-fixture://shouter/evt-1", event.provenanceRef)
         assertEquals(LocalRequestType.ACTIVATE, result.request.type)
         assertEquals("Wake up and read", result.request.content)
-        assertEquals("gpt-web-test-producer", result.request.let { "gpt-web-test-producer" })
         assertEquals(RequestState.PENDING, result.request.state)
         assertEquals(1, ledger.requestCount())
     }
