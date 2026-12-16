@@ -160,7 +160,7 @@ data class FakeAdapterEvidence(
     fun validateAgainst(expectedRequestId: String, expectedParticipantId: String, expectedIdentity: String) {
         require(evidenceKind == "TEST_FAKE_ADAPTER") { "evidence must be explicitly test-scoped" }
         listOf(testRunId, fixtureId, adapterId, adapterVersion, requestId, participantId, correlatedIdentity, testCaseId)
-            .forEach { require(it.isNotBlank() && it.none(Char::isISOControl)) { "fake evidence metadata is invalid" } }
+            .forEach { require(it.isNotBlank() && it.none { ch -> ch.isISOControl() }) { "fake evidence metadata is invalid" } }
         require(sequence > 0L) { "deterministic test sequence is required" }
         require(assertionPassed) { "the linked test assertion did not pass" }
         require(requestId == expectedRequestId) { "request correlation mismatch" }
