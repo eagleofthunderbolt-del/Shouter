@@ -62,12 +62,19 @@ class MainActivity : Activity() {
             setOnClickListener {
                 val participant = lastResponseId.keys.lastOrNull()
                 val responseId = participant?.let(lastResponseId::get)
-                val duplicate = if (participant != null && responseId != null) {
-                    repeater.onResponseFinished(participant, responseId)
-                } else null
-                output.text = if (duplicate == null) "PASS · Duplicate finish ignored."
-                    else "FAIL · Duplicate activation emitted."
-                status.text = "PASS · ${repeater.emittedCount()} activations total"
+                if (participant == null || responseId == null) {
+                    output.text = "Run a participant test first."
+                    status.text = "READY · no event to replay"
+                    return@setOnClickListener
+                }
+                val duplicate = repeater.onResponseFinished(participant, responseId)
+                if (duplicate == null) {
+                    output.text = "PASS · Duplicate finish ignored."
+                    status.text = "PASS · ${repeater.emittedCount()} activations total"
+                } else {
+                    output.text = "FAIL · Duplicate activation emitted."
+                    status.text = "FAIL · duplicate protection broken"
+                }
             }
         })
         root.addView(Button(this).apply {
