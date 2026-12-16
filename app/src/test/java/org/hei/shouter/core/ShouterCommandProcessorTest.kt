@@ -7,7 +7,7 @@ import org.junit.Test
 
 class ShouterCommandProcessorTest {
     private class MutableClearanceGate(var cleared: Boolean = false) : OwnerClearanceGate {
-        override fun hasExplicitOwnerClearance(): Boolean = cleared
+        override fun consumeExplicitOwnerClearance(): Boolean = cleared.also { cleared = false }
     }
 
     @Test fun imDeactivatingRequestsExactPayloadWithoutChangingLifecycleState() {
