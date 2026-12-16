@@ -10,8 +10,8 @@ class ShouterCommandParserTest {
     private val brokenLoop = "[[FIXTURE_BROKEN_LOOP]]"
     private val parser = ShouterCommandParser(listOf(
         CommandDefinition(reactivate, ShouterAction.REACTIVATE),
-        CommandDefinition(attention, ShouterAction.NOTIFY_OWNER_ATTENTION),
-        CommandDefinition(brokenLoop, ShouterAction.NOTIFY_OWNER_BROKEN_LOOP)
+        CommandDefinition(attention, ShouterAction.NOTIFY_OWNER_PAUSE),
+        CommandDefinition(brokenLoop, ShouterAction.NOTIFY_OWNER_CONTINUE)
     ))
 
     @Test fun recognizesConfiguredEndOfResponseReactivationAndPreservesBody() {
@@ -24,13 +24,13 @@ class ShouterCommandParserTest {
     @Test fun recognizesOwnerAttentionCommand() {
         val result = parser.parse("Need human input $attention")
         assertTrue(result is CommandParseResult.Recognized)
-        assertEquals(ShouterAction.NOTIFY_OWNER_ATTENTION, (result as CommandParseResult.Recognized).action)
+        assertEquals(ShouterAction.NOTIFY_OWNER_PAUSE, (result as CommandParseResult.Recognized).action)
     }
 
     @Test fun recognizesBrokenLoopCommandWithoutDiagnosingTheLoop() {
         val result = parser.parse("Repeated output detected $brokenLoop")
         assertTrue(result is CommandParseResult.Recognized)
-        assertEquals(ShouterAction.NOTIFY_OWNER_BROKEN_LOOP, (result as CommandParseResult.Recognized).action)
+        assertEquals(ShouterAction.NOTIFY_OWNER_CONTINUE, (result as CommandParseResult.Recognized).action)
     }
 
     @Test fun ignoresOrdinaryResponseWithoutCommand() {
@@ -57,7 +57,7 @@ class ShouterCommandParserTest {
     @Test fun rejectsAmbiguousOverlappingConfiguredTokens() {
         val ambiguous = ShouterCommandParser(listOf(
             CommandDefinition("!END", ShouterAction.REACTIVATE),
-            CommandDefinition("END", ShouterAction.NOTIFY_OWNER_ATTENTION)
+            CommandDefinition("END", ShouterAction.NOTIFY_OWNER_PAUSE)
         ))
         assertTrue(ambiguous.parse("body !END") is CommandParseResult.Rejected)
     }
@@ -66,7 +66,7 @@ class ShouterCommandParserTest {
         val thrown = runCatching {
             ShouterCommandParser(listOf(
                 CommandDefinition("same", ShouterAction.REACTIVATE),
-                CommandDefinition("same", ShouterAction.NOTIFY_OWNER_ATTENTION)
+                CommandDefinition("same", ShouterAction.NOTIFY_OWNER_PAUSE)
             ))
         }.exceptionOrNull()
         assertTrue(thrown is IllegalArgumentException)
