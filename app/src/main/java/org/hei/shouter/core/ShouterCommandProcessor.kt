@@ -27,8 +27,8 @@ class ShouterCommandProcessor(
     private val parser = ShouterCommandParser(
         listOf(
             CommandDefinition("Shouter-ImDeactivating", ShouterAction.REACTIVATE),
-            CommandDefinition("Shouter-NotifyOwner", ShouterAction.NOTIFY_OWNER_ATTENTION),
-            CommandDefinition("Shouter-NotifyButContinue", ShouterAction.NOTIFY_OWNER_BROKEN_LOOP)
+            CommandDefinition("Shouter-NotifyOwner", ShouterAction.NOTIFY_OWNER_PAUSE),
+            CommandDefinition("Shouter-NotifyButContinue", ShouterAction.NOTIFY_OWNER_CONTINUE)
         )
     )
 
@@ -52,13 +52,13 @@ class ShouterCommandProcessor(
         return when (parsed.action) {
             ShouterAction.REACTIVATE ->
                 ShouterExecutionResult.ReactivationRequested("Wake up and read")
-            ShouterAction.NOTIFY_OWNER_ATTENTION -> {
+            ShouterAction.NOTIFY_OWNER_PAUSE -> {
                 isPausedForOwner = true
                 ShouterExecutionResult.OwnerNotificationRequested(
                     pauseSubsequentCommands = true
                 )
             }
-            ShouterAction.NOTIFY_OWNER_BROKEN_LOOP ->
+            ShouterAction.NOTIFY_OWNER_CONTINUE ->
                 ShouterExecutionResult.OwnerNotificationRequested(
                     pauseSubsequentCommands = false
                 )
