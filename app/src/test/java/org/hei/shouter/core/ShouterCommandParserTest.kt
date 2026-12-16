@@ -7,11 +7,11 @@ import org.junit.Test
 class ShouterCommandParserTest {
     private val reactivate = "[[FIXTURE_REACTIVATE]]"
     private val attention = "[[FIXTURE_ATTENTION]]"
-    private val brokenLoop = "[[FIXTURE_BROKEN_LOOP]]"
+    private val notifyButContinue = "[[FIXTURE_NOTIFY_BUT_CONTINUE]]"
     private val parser = ShouterCommandParser(listOf(
         CommandDefinition(reactivate, ShouterAction.REACTIVATE),
         CommandDefinition(attention, ShouterAction.NOTIFY_OWNER_PAUSE),
-        CommandDefinition(brokenLoop, ShouterAction.NOTIFY_OWNER_CONTINUE)
+        CommandDefinition(notifyButContinue, ShouterAction.NOTIFY_OWNER_CONTINUE)
     ))
 
     @Test fun recognizesConfiguredEndOfResponseReactivationAndPreservesBody() {
@@ -27,8 +27,8 @@ class ShouterCommandParserTest {
         assertEquals(ShouterAction.NOTIFY_OWNER_PAUSE, (result as CommandParseResult.Recognized).action)
     }
 
-    @Test fun recognizesBrokenLoopCommandWithoutDiagnosingTheLoop() {
-        val result = parser.parse("Repeated output detected $brokenLoop")
+    @Test fun recognizesNotifyButContinueCommand() {
+        val result = parser.parse("Repeated output detected $notifyButContinue")
         assertTrue(result is CommandParseResult.Recognized)
         assertEquals(ShouterAction.NOTIFY_OWNER_CONTINUE, (result as CommandParseResult.Recognized).action)
     }
