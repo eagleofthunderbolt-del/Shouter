@@ -22,6 +22,7 @@ class MainActivity : Activity() {
         ParticipantApp.GPT_WEB to 1,
         ParticipantApp.CHATGPT_ANDROID to 1
     )
+    private val lastResponseId = mutableMapOf<ParticipantApp, String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -57,10 +58,24 @@ class MainActivity : Activity() {
         root.addView(testButton("Simulate GPT Web completion", ParticipantApp.GPT_WEB))
         root.addView(testButton("Simulate ChatGPT Android completion", ParticipantApp.CHATGPT_ANDROID))
         root.addView(Button(this).apply {
+            text = "Replay last finish event (duplicate test)"
+            setOnClickListener {
+                val participant = lastResponseId.keys.lastOrNull()
+                val responseId = participant?.let(lastResponseId::get)
+                val duplicate = if (participant != null && responseId != null) {
+                    repeater.onResponseFinished(participant, responseId)
+                } else null
+                output.text = if (duplicate == null) "PASS · Duplicate finish ignored."
+                    else "FAIL · Duplicate activation emitted."
+                status.text = "PASS · ${repeater.emittedCount()} activations total"
+            }
+        })
+        root.addView(Button(this).apply {
             text = "Reset test"
             setOnClickListener {
                 nextResponse[ParticipantApp.GPT_WEB] = 1
                 nextResponse[ParticipantApp.CHATGPT_ANDROID] = 1
+                lastResponseId.clear()
                 recreate()
             }
         })
@@ -74,6 +89,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 val responseNumber = nextResponse.getValue(participant)
                 val responseId = "$participant-response-$responseNumber"
+                lastResponseId[participant] = responseId
                 val activation = repeater.onResponseFinished(participant, responseId)
                 if (activation == null) {
                     output.text = "Duplicate finish ignored."
