@@ -1,6 +1,7 @@
 package org.hei.shouter.storage
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import org.hei.shouter.core.*
 import org.junit.After
 import org.junit.Assert.*
@@ -94,6 +95,46 @@ class ShouterLedgerTest {
     @Test fun invalidEventsFailClosedWithoutWritingRequests() {
         assertTrue(ledger.process(response("  ")) is ProcessingResult.Invalid)
         assertEquals(0, ledger.requestCount())
+    }
+
+    @Test fun activeQueueCapacityFailsClosedAndDoesNotReserveOverflowIdentity() {
+        repeat(ShouterLedger.MAX_ACTIVE_REQUESTS) { index ->
+            assertTrue("request $index", ledger.process(response("capacity-$index")).isCreated())
+        }
+        assertTrue(ledger.process(response("overflow")) is ProcessingResult.CapacityExceeded)
+        assertEquals(ShouterLedger.MAX_ACTIVE_REQUESTS, ledger.requestCount())
+
+        val firstDuplicate = ledger.process(response("capacity-0")) as ProcessingResult.Duplicate
+        assertTrue(ledger.markUncertain(firstDuplicate.existingRequestId, "test transition"))
+        assertTrue(ledger.reconcileUncertain(firstDuplicate.existingRequestId,
+            ReconciliationEvidence("capacity-evidence", "test", 1_800_000_000_200,
+                ReconciliationEvidence.Outcome.CONFIRMED_NOT_CREATED)))
+
+        // Rejected event reservation rolled back with the transaction, so retry can proceed.
+        assertTrue(ledger.process(response("overflow", "retry-event")).isCreated())
+        assertEquals(ShouterLedger.MAX_ACTIVE_REQUESTS, ledger.requestCount())
+    }
+
+    @Test fun upgradeFromPartialV2SchemaAddsMissingTablesWithoutDroppingRows() {
+        ledger.close()
+        context.deleteDatabase(ShouterLedger.DATABASE_NAME)
+        val db = SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath(ShouterLedger.DATABASE_NAME), null)
+        db.execSQL("""CREATE TABLE local_requests (
+            request_id TEXT PRIMARY KEY NOT NULL, participant_id TEXT NOT NULL,
+            request_type TEXT NOT NULL, content TEXT NOT NULL, detail TEXT, state TEXT NOT NULL,
+            created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER, uncertain_reason TEXT,
+            reconciliation_evidence_id TEXT, reconciliation_source TEXT,
+            reconciliation_outcome TEXT, reconciled_at_ms INTEGER)""".trimIndent())
+        db.execSQL("""INSERT INTO local_requests
+            (request_id, participant_id, request_type, content, state, created_at_ms)
+            VALUES ('legacy-request', 'gpt-web', 'ACTIVATE', 'Wake up and read', 'PENDING', 1800000000000)""")
+        db.version = 2
+        db.close()
+
+        ledger = ShouterLedger(context)
+        assertEquals("legacy-request", ledger.getRequest("legacy-request")?.requestId)
+        assertTrue(ledger.process(response("after-upgrade")).isCreated())
+        assertEquals(2, ledger.requestCount())
     }
 
     @Test fun sameCommandIdFromDifferentParticipantIsIndependent() {

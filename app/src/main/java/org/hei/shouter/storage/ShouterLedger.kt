@@ -31,6 +31,16 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
                 return ProcessingResult.Duplicate(reservation.existingRequestId!!)
             }
 
+            // Bound durable work in the same transaction as reservation and request creation.
+            // If full, returning without marking the transaction successful rolls back the reservation.
+            val activeCount = db.rawQuery(
+                "SELECT COUNT(*) FROM local_requests WHERE state IN (?, ?)",
+                arrayOf(RequestState.PENDING.name, RequestState.UNCERTAIN.name)
+            ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+            if (activeCount >= MAX_ACTIVE_REQUESTS) {
+                return ProcessingResult.CapacityExceeded(MAX_ACTIVE_REQUESTS)
+            }
+
             val requestType = when (event.type) {
                 EventType.RESPONSE_FINISHED -> LocalRequestType.ACTIVATE
                 EventType.OWNER_ATTENTION_REQUESTED -> LocalRequestType.OWNER_ATTENTION
@@ -154,33 +164,34 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
         })
     }
 
-    override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("""CREATE TABLE response_reservations (
+    override fun onCreate(db: SQLiteDatabase) = createSchema(db)
+
+    /** Idempotent additive schema creation; existing rows are never dropped. */
+    private fun createSchema(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS response_reservations (
             participant_id TEXT NOT NULL, response_id TEXT NOT NULL, request_id TEXT NOT NULL,
             PRIMARY KEY (participant_id, response_id))""".trimIndent())
-        db.execSQL("""CREATE TABLE command_reservations (
+        db.execSQL("""CREATE TABLE IF NOT EXISTS command_reservations (
             participant_id TEXT NOT NULL, command_type TEXT NOT NULL, command_id TEXT NOT NULL,
             request_id TEXT NOT NULL, PRIMARY KEY (participant_id, command_type, command_id))""".trimIndent())
-        db.execSQL("""CREATE TABLE local_requests (
+        db.execSQL("""CREATE TABLE IF NOT EXISTS local_requests (
             request_id TEXT PRIMARY KEY NOT NULL, participant_id TEXT NOT NULL,
             request_type TEXT NOT NULL, content TEXT NOT NULL, detail TEXT, state TEXT NOT NULL,
             created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER, uncertain_reason TEXT,
             reconciliation_evidence_id TEXT, reconciliation_source TEXT,
             reconciliation_outcome TEXT, reconciled_at_ms INTEGER)""".trimIndent())
-        db.execSQL("""CREATE TABLE event_audit (
+        db.execSQL("""CREATE TABLE IF NOT EXISTS event_audit (
             audit_id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL,
             schema_version INTEGER NOT NULL, participant_id TEXT NOT NULL, event_type TEXT NOT NULL,
             response_id TEXT, command_type TEXT, command_id TEXT, disposition TEXT NOT NULL,
             request_id TEXT, occurred_at_ms INTEGER NOT NULL, recorded_at_ms INTEGER NOT NULL)""".trimIndent())
-        db.execSQL("CREATE INDEX event_audit_identity_idx ON event_audit(participant_id, event_type, response_id, command_type, command_id)")
-        db.execSQL("CREATE INDEX local_requests_state_idx ON local_requests(state, created_at_ms)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS event_audit_identity_idx ON event_audit(participant_id, event_type, response_id, command_type, command_id)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS local_requests_state_idx ON local_requests(state, created_at_ms)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Additive migration only. Durable identity reservation tables are untouched.
-        if (oldVersion < 2) db.execSQL(
-            "CREATE INDEX IF NOT EXISTS local_requests_state_idx ON local_requests(state, created_at_ms)"
-        )
+        // Re-run CREATE IF NOT EXISTS statements to complete partial older schemas without data loss.
+        createSchema(db)
     }
 
     private fun android.database.Cursor.toLocalRequest() = LocalRequest(
@@ -198,6 +209,7 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
 
     companion object {
         const val DATABASE_NAME = "shouter-ledger.db"
-        const val DATABASE_VERSION = 2
+        const val DATABASE_VERSION = 3
+        const val MAX_ACTIVE_REQUESTS = 256
     }
 }
