@@ -37,14 +37,21 @@ sealed class ShouterIngressResult {
 }
 
 /**
- * Shared ingress gate for GPT Web and ChatGPT Android producers.
+ * The only production command-execution entry point.
  *
- * No command reaches the processor unless both completion and terminal finality
- * are explicitly CONFIRMED. This class performs no platform I/O or persistence.
+ * The processor is file-private and is constructed only here. Platform adapters
+ * cannot instantiate it or call its execution method directly; every execution
+ * must pass both independent CONFIRMED checks in accept().
  */
 class ShouterCommandIngress(
-    private val processor: ShouterCommandProcessor
+    clearanceGate: OwnerClearanceGate
 ) {
+    private val processor = ShouterCommandProcessor(clearanceGate)
+
+    /** Read-only state exposed for diagnostics; it cannot execute or clear commands. */
+    val isPausedForOwner: Boolean
+        get() = processor.isPausedForOwner
+
     fun accept(observation: TerminalCommandObservation): ShouterIngressResult {
         if (
             observation.responseCompletion == ShouterObservationDisposition.AMBIGUOUS ||
@@ -65,6 +72,55 @@ class ShouterCommandIngress(
             ShouterIngressResult.NoCommand(observation.source)
         } else {
             ShouterIngressResult.Processed(observation.source, result)
+        }
+    }
+}
+
+/**
+ * Intentionally private to this source file. Do not move execution behind a
+ * public/internal API: platform producers must enter through ShouterCommandIngress.
+ */
+private class ShouterCommandProcessor(
+    private val clearanceGate: OwnerClearanceGate
+) {
+    private val parser = ShouterCommandParser(
+        listOf(
+            CommandDefinition("Shouter-ImDeactivating", ShouterAction.REACTIVATE),
+            CommandDefinition("Shouter-NotifyOwner", ShouterAction.NOTIFY_OWNER_PAUSE),
+            CommandDefinition("Shouter-NotifyButContinue", ShouterAction.NOTIFY_OWNER_CONTINUE)
+        )
+    )
+
+    var isPausedForOwner: Boolean = false
+        private set
+
+    @Synchronized
+    fun process(response: String): ShouterExecutionResult {
+        val parsed = parser.parse(response)
+        if (parsed !is CommandParseResult.Recognized) {
+            return ShouterExecutionResult.NoCommand
+        }
+
+        if (isPausedForOwner) {
+            if (!clearanceGate.consumeExplicitOwnerClearance()) {
+                return ShouterExecutionResult.CommandSuppressedWhilePaused(parsed.action)
+            }
+            isPausedForOwner = false
+        }
+
+        return when (parsed.action) {
+            ShouterAction.REACTIVATE ->
+                ShouterExecutionResult.ReactivationRequested("Wake up and read")
+            ShouterAction.NOTIFY_OWNER_PAUSE -> {
+                isPausedForOwner = true
+                ShouterExecutionResult.OwnerNotificationRequested(
+                    pauseSubsequentCommands = true
+                )
+            }
+            ShouterAction.NOTIFY_OWNER_CONTINUE ->
+                ShouterExecutionResult.OwnerNotificationRequested(
+                    pauseSubsequentCommands = false
+                )
         }
     }
 }
