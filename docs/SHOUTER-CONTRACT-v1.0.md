@@ -39,7 +39,7 @@ This v1.0 contract adds no response ledger, identity ledger, tombstones, migrati
 
 ## 4. Deterministic test vectors
 
-The executable counterparts are in `TerminalCommandIngressTest.kt`; vector IDs are stable references for adapter conformance.
+Vectors V01-V13 have executable JVM counterparts in `TerminalCommandIngressTest.kt`. V14-V16 are platform acceptance vectors for the future notification, composer, and viewport adapters; they are not claimed as implemented or executable in the current core.
 
 | ID | Observation / state | Expected result |
 |---|---|---|
