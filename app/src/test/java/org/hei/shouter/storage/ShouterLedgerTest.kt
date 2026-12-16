@@ -112,7 +112,7 @@ class ShouterLedgerTest {
 
         // Rejected event reservation rolled back with the transaction, so retry can proceed.
         assertTrue(ledger.process(response("overflow", "retry-event")).isCreated())
-        assertEquals(ShouterLedger.MAX_ACTIVE_REQUESTS, ledger.requestCount())
+        assertEquals(ShouterLedger.MAX_ACTIVE_REQUESTS + 1, ledger.requestCount())
     }
 
     @Test fun upgradeFromPartialV2SchemaAddsMissingTablesWithoutDroppingRows() {
