@@ -11,7 +11,8 @@ import java.util.UUID
 class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
     SQLiteOpenHelper(context.applicationContext, databaseName, null, DATABASE_VERSION) {
 
-    fun process(event: NormalizedEvent, nowEpochMs: Long = System.currentTimeMillis()): ProcessingResult {
+    fun process(inputEvent: NormalizedEvent, nowEpochMs: Long = System.currentTimeMillis()): ProcessingResult {
+        val event = inputEvent.canonicalized()
         when (val validation = event.validate()) {
             is EventValidation.Invalid -> return ProcessingResult.Invalid(validation.reason)
             EventValidation.Valid -> Unit
@@ -84,20 +85,33 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
     /** Records evidence locally; never recreates, requeues, or replays a request. */
     fun reconcileUncertain(requestId: String, evidence: ReconciliationEvidence): Boolean {
         evidence.validate()
-        val state = when (evidence.outcome) {
-            ReconciliationEvidence.Outcome.CONFIRMED_CREATED -> RequestState.RECONCILED_CONFIRMED
-            ReconciliationEvidence.Outcome.CONFIRMED_NOT_CREATED -> RequestState.RECONCILED_NOT_CONFIRMED
-        }
-        val values = ContentValues().apply {
-            put("state", state.name)
-            put("reconciliation_evidence_id", evidence.evidenceId)
-            put("reconciliation_source", evidence.source)
-            put("reconciliation_outcome", evidence.outcome.name)
-            put("reconciled_at_ms", evidence.observedAtEpochMs)
-        }
-        return writableDatabase.update("local_requests", values,
-            "request_id = ? AND state = ?", arrayOf(requestId, RequestState.UNCERTAIN.name)) == 1
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val state = when (evidence.outcome) {
+                ReconciliationEvidence.Outcome.CONFIRMED_CREATED -> RequestState.RECONCILED_CONFIRMED
+                ReconciliationEvidence.Outcome.CONFIRMED_NOT_CREATED -> RequestState.RECONCILED_NOT_CONFIRMED
+            }
+            val values = ContentValues().apply {
+                put("state", state.name)
+                put("reconciliation_evidence_id", evidence.evidenceId)
+                put("reconciliation_source", evidence.source)
+                put("reconciliation_outcome", evidence.outcome.name)
+                put("reconciled_at_ms", evidence.observedAtEpochMs)
+            }
+            if (db.update("local_requests", values, "request_id = ? AND state = ?", arrayOf(requestId, RequestState.UNCERTAIN.name)) != 1) return false
+            db.insertOrThrow("reconciliation_audit", null, ContentValues().apply {
+                put("request_id", requestId); put("actor", evidence.actor); put("decision_reason", evidence.reason)
+                put("evidence_id", evidence.evidenceId); put("evidence_source", evidence.source)
+                put("outcome", evidence.outcome.name); put("observed_at_ms", evidence.observedAtEpochMs)
+                put("recorded_at_ms", System.currentTimeMillis())
+            })
+            db.setTransactionSuccessful()
+            return true
+        } finally { db.endTransaction() }
     }
+
+    fun reconciliationAuditCount(): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM reconciliation_audit", null).use { it.moveToFirst(); it.getInt(0) }
 
     fun getRequest(requestId: String): LocalRequest? {
         readableDatabase.query("local_requests", null, "request_id = ?", arrayOf(requestId),
@@ -184,16 +198,32 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
             audit_id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL,
             schema_version INTEGER NOT NULL, participant_id TEXT NOT NULL, event_type TEXT NOT NULL,
             response_id TEXT, command_type TEXT, command_id TEXT, disposition TEXT NOT NULL,
-            request_id TEXT, occurred_at_ms INTEGER NOT NULL, recorded_at_ms INTEGER NOT NULL)""".trimIndent())
+            request_id TEXT, occurred_at_ms INTEGER NOT NULL, recorded_at_ms INTEGER NOT NULL, detail TEXT)""".trimIndent())
+        db.execSQL("""CREATE TABLE IF NOT EXISTS reconciliation_audit (reconciliation_id INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL, actor TEXT NOT NULL, decision_reason TEXT NOT NULL, evidence_id TEXT NOT NULL, evidence_source TEXT NOT NULL, outcome TEXT NOT NULL, observed_at_ms INTEGER NOT NULL, recorded_at_ms INTEGER NOT NULL)""".trimIndent())
         db.execSQL("CREATE INDEX IF NOT EXISTS event_audit_identity_idx ON event_audit(participant_id, event_type, response_id, command_type, command_id)")
         db.execSQL("CREATE INDEX IF NOT EXISTS local_requests_state_idx ON local_requests(state, created_at_ms)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Re-run CREATE IF NOT EXISTS statements to complete partial older schemas without data loss.
         createSchema(db)
+        ensureColumn(db, "event_audit", "detail", "TEXT")
+        requireColumns(db, "local_requests", setOf("request_id", "participant_id", "request_type", "content", "state", "created_at_ms"))
+        requireColumns(db, "response_reservations", setOf("participant_id", "response_id", "request_id"))
+        requireColumns(db, "command_reservations", setOf("participant_id", "command_type", "command_id", "request_id"))
+        requireColumns(db, "event_audit", setOf("event_id", "schema_version", "participant_id", "event_type", "disposition", "occurred_at_ms", "recorded_at_ms", "detail"))
     }
 
+    private fun ensureColumn(db: SQLiteDatabase, table: String, column: String, type: String) {
+        val columns = mutableSetOf<String>()
+        db.rawQuery("PRAGMA table_info($table)", null).use { cursor -> while (cursor.moveToNext()) columns += cursor.getString(cursor.getColumnIndexOrThrow("name")) }
+        if (column !in columns) db.execSQL("ALTER TABLE $table ADD COLUMN $column $type")
+    }
+    private fun requireColumns(db: SQLiteDatabase, table: String, required: Set<String>) {
+        val columns = mutableSetOf<String>()
+        db.rawQuery("PRAGMA table_info($table)", null).use { cursor -> while (cursor.moveToNext()) columns += cursor.getString(cursor.getColumnIndexOrThrow("name")) }
+        val missing = required - columns
+        check(missing.isEmpty()) { "Unsupported legacy schema for $table; missing columns: " + missing.sorted().joinToString() }
+    }
     private fun android.database.Cursor.toLocalRequest() = LocalRequest(
         requestId = getString(getColumnIndexOrThrow("request_id")),
         participantId = getString(getColumnIndexOrThrow("participant_id")),
@@ -209,7 +239,7 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
 
     companion object {
         const val DATABASE_NAME = "shouter-ledger.db"
-        const val DATABASE_VERSION = 3
+        const val DATABASE_VERSION = 4
         const val MAX_ACTIVE_REQUESTS = 256
     }
 }
