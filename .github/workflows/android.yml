@@ -15,6 +15,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -28,8 +29,9 @@ jobs:
         with:
           gradle-version: "8.9"
       - name: Run unit tests and assemble debug APK
-        run: gradle testDebugUnitTest assembleDebug
+        run: gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug
       - name: Run Android instrumentation tests
+        timeout-minutes: 20
         uses: reactivecircus/android-emulator-runner@v2
         env:
           ANDROID_I_WANT_MY_TCG: "yes"
@@ -38,10 +40,36 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_2
-          script: gradle connectedDebugAndroidTest
+          script: |
+            set -o pipefail
+            gradle --no-daemon --stacktrace --info connectedDebugAndroidTest 2>&1 | tee instrumentation-gradle.log
+      - name: Capture emulator and instrumentation diagnostics
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p ci-diagnostics
+          adb devices -l > ci-diagnostics/adb-devices.txt 2>&1 || true
+          adb shell getprop > ci-diagnostics/emulator-getprop.txt 2>&1 || true
+          adb shell dumpsys activity > ci-diagnostics/activity-dumpsys.txt 2>&1 || true
+          adb logcat -d -v threadtime > ci-diagnostics/emulator-logcat.txt 2>&1 || true
+          gradle --status > ci-diagnostics/gradle-status.txt 2>&1 || true
+          if [ -f instrumentation-gradle.log ]; then cp instrumentation-gradle.log ci-diagnostics/; fi
+          if [ -d app/build/reports ]; then cp -R app/build/reports ci-diagnostics/; fi
+          if [ -d app/build/outputs/androidTest-results ]; then cp -R app/build/outputs/androidTest-results ci-diagnostics/; fi
+          if [ -d app/build/test-results ]; then cp -R app/build/test-results ci-diagnostics/; fi
+      - name: Upload CI diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shouter-ci-diagnostics
+          path: ci-diagnostics/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Upload debug APK
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: shouter-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+          if-no-files-found: warn
+          retention-days: 14
