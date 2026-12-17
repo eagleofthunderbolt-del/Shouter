@@ -88,7 +88,7 @@ class DiagnosticServiceManifestTest {
             assertEquals(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, eventTypes)
             assertFalse(canRetrieveWindowContent)
             assertFalse(canRequestFilterKeyEvents)
-            assertEquals(DiagnosticObservationGate.CHATGPT_PACKAGE, packageNames)
+            assertEquals("com.openai.chatgpt", packageNames)
         } finally {
             parser.close()
         }
