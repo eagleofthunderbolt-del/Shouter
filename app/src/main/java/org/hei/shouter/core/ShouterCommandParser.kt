@@ -1,11 +1,11 @@
 package org.hei.shouter.core
 
 /**
- * Parses the current Shouter command contract from a supplied text snapshot.
+ * Recognizes Shouter commands in a supplied text snapshot.
  *
  * A command is one standalone, column-zero line beginning exactly with //Shouter-.
  * It may appear anywhere in the message. Quoted content and fenced code are ignored.
- * This parser does not wait for response completion or generation-finality signals.
+ * No response-completion signal, speaker classification, or conversation diagnosis is needed.
  */
 enum class ShouterAction { INSERT_ACTIVATION_TEXT, NOTIFY_OWNER, NOTIFY_BUT_CONTINUE }
 
@@ -15,7 +15,6 @@ sealed class CommandParseResult {
     data class Recognized(
         val action: ShouterAction,
         val commandToken: String,
-        val responseText: String,
         val payload: String? = null
     ) : CommandParseResult()
     data object NoCommand : CommandParseResult()
@@ -23,7 +22,6 @@ sealed class CommandParseResult {
 }
 
 class ShouterCommandParser(definitions: List<CommandDefinition>) {
-    private data class ActiveCommandLine(val index: Int, val text: String)
     private val commands: List<CommandDefinition>
 
     init {
@@ -37,16 +35,14 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
         commands = definitions.toList()
     }
 
-    fun parse(response: String): CommandParseResult {
-        val lines = response.split('\n')
-        val activeLines = collectActiveCommandLines(lines)
+    fun parse(text: String): CommandParseResult {
+        val activeLines = collectActiveCommandLines(text.split('\n'))
         if (activeLines.isEmpty()) return CommandParseResult.NoCommand
         if (activeLines.size > 1) {
             return CommandParseResult.Rejected("Message contains multiple active command lines")
         }
 
-        val active = activeLines.single()
-        val commandText = active.text.removePrefix("//").trimEnd()
+        val commandText = activeLines.single().removePrefix("//").trimEnd()
         val matches = commands.filter { candidate ->
             commandText == candidate.token ||
                 (commandText.startsWith(candidate.token) &&
@@ -72,31 +68,23 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
                     "Notification command requires one balanced, non-empty parenthesized payload"
                 )
         }
-
-        val responseText = lines.filterIndexed { index, _ -> index != active.index }
-            .joinToString("\n").trim()
-        return CommandParseResult.Recognized(
-            action = command.action,
-            commandToken = command.token,
-            responseText = responseText,
-            payload = payload
-        )
+        return CommandParseResult.Recognized(command.action, command.token, payload)
     }
 
     /**
      * Quoted block lines (including lazy continuation lines) and fenced code are content,
      * not commands. A blank line ends a blockquote paragraph; a new quote line starts one.
      */
-    private fun collectActiveCommandLines(lines: List<String>): List<ActiveCommandLine> {
-        val active = mutableListOf<ActiveCommandLine>()
+    private fun collectActiveCommandLines(lines: List<String>): List<String> {
+        val active = mutableListOf<String>()
         var fenceCharacter: Char? = null
         var fenceLength = 0
         var inBlockquoteParagraph = false
 
-        val openingFence = Regex("^ {0,3}([`]{3,}|~{3,})(.*)$")
-        val closingFence = Regex("^ {0,3}([`]{3,}|~{3,})[ \\t]*$")
+        val openingFence = Regex("^ {0,3}([\\x60]{3,}|~{3,})(.*)$")
+        val closingFence = Regex("^ {0,3}([\\x60]{3,}|~{3,})[ \\t]*$")
 
-        for ((index, rawLine) in lines.withIndex()) {
+        for (rawLine in lines) {
             val line = rawLine.removeSuffix("\r")
 
             if (fenceCharacter != null) {
@@ -126,16 +114,14 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
             if (openingMatch != null) {
                 val marker = openingMatch.groupValues[1]
                 val infoString = openingMatch.groupValues[2]
-                if (marker.first() != '`' || '`' !in infoString) {
+                if (marker.first().code != 96 || 96.toChar() !in infoString) {
                     fenceCharacter = marker.first()
                     fenceLength = marker.length
                 }
                 continue
             }
 
-            if (line.startsWith("//Shouter-")) {
-                active += ActiveCommandLine(index, line)
-            }
+            if (line.startsWith("//Shouter-")) active += line
         }
         return active
     }
