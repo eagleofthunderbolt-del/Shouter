@@ -1,3 +1,5 @@
+package org.hei.shouter.core
+
 /** App identity supplied by Android for the accessibility event. */
 enum class CommandOrigin(val packageName: String) {
     CHATGPT_ANDROID("com.openai.chatgpt"),
