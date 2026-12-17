@@ -173,6 +173,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                     sourceText, outcome
                 )
                 result
+                }
             }
         } catch (_: RuntimeException) {
             DiagnosticObserverStatus.recordObservation(
