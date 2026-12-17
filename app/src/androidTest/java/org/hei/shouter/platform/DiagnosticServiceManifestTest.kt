@@ -185,7 +185,7 @@ class DiagnosticServiceManifestTest {
         val activity = instrumentation.startActivitySync(
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
-        val expectedText = "Earlier response\\n> //Shouter-NotifyOwner (Need help)"
+        val expectedText = "Earlier response\n> //Shouter-NotifyOwner (Need help)"
         val sourceView = TextView(activity).apply { text = expectedText }
         instrumentation.runOnMainSync { activity.setContentView(sourceView) }
 
