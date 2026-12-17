@@ -18,8 +18,10 @@ class ShouterQualificationShellBoundaryTest {
         var result: NotificationPostResult = NotificationPostResult.POSTED
     ) : NotificationRequestPort {
         val bodies = mutableListOf<String>()
+        var throwsOnPost = false
         override fun post(body: String): NotificationPostResult {
             bodies += body
+            if (throwsOnPost) throw IllegalStateException("simulated notification failure")
             return result
         }
     }
@@ -138,7 +140,13 @@ class ShouterQualificationShellBoundaryTest {
             state = ShouterRuntimeState(true, true)
         )
 
-        assertTrue(shell.processNextSnapshot() is ShellProcessResult.Applied)
+        assertEquals(
+            ShellProcessResult.NotifyOwnerAttempted(
+                ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "App is complete"),
+                NotificationPostResult.POSTED
+            ),
+            shell.processNextSnapshot()
+        )
         assertEquals(listOf("App is complete"), notifications.bodies)
         assertFalse(shell.state.masterEnabled)
         assertTrue(shell.state.autoFollowEnabled)
@@ -153,11 +161,35 @@ class ShouterQualificationShellBoundaryTest {
                 state = ShouterRuntimeState(true, true)
             )
 
-            assertTrue(shell.processNextSnapshot() is ShellProcessResult.Applied)
+            assertEquals(
+                ShellProcessResult.NotifyOwnerAttempted(
+                    ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "App is complete"),
+                    failure
+                ),
+                shell.processNextSnapshot()
+            )
             assertEquals(listOf("App is complete"), notifications.bodies)
             assertFalse(shell.state.masterEnabled)
             assertTrue(shell.state.autoFollowEnabled)
         }
+    }
+
+    @Test fun notifyOwnerTurnsOffWhenNotificationPortThrows() {
+        val notifications = FakeNotifications().apply { throwsOnPost = true }
+        val shell = shell(
+            FakeObservation(snapshot("//Shouter-NotifyOwner (App is complete)")),
+            notifications,
+            state = ShouterRuntimeState(true, true)
+        )
+
+        assertEquals(
+            ShellProcessResult.NotifyOwnerAttempted(
+                ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "App is complete"),
+                NotificationPostResult.FAILED
+            ),
+            shell.processNextSnapshot()
+        )
+        assertFalse(shell.state.masterEnabled)
     }
 
     @Test fun notifyButContinuePostFailureDoesNotChangeMasterState() {
