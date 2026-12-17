@@ -87,7 +87,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         if (!eventRateLimiter.tryAcquire(android.os.SystemClock.elapsedRealtime())) {
             DiagnosticObserverStatus.recordThrottled()
             DiagnosticObserverStatus.recordObservation(
-                packageName, eventType, contentChangeTypes, observedAt, null,
+                packageName, eventType, contentChangeTypes, observedAt,
                 "SKIPPED: 50 ms rate limit; source text was not read"
             )
             return
@@ -202,7 +202,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         if (prefix != null) outcome = "$prefix: $outcome"
         // Parse the event text in memory, then discard it. Diagnostics retain no message content.
         DiagnosticObserverStatus.recordObservation(
-            packageName, eventType, contentChangeTypes, observedAtMillis, null, outcome
+            packageName, eventType, contentChangeTypes, observedAtMillis, outcome
         )
         return parsed
     }
@@ -262,12 +262,12 @@ object DiagnosticObserverStatus {
     @Synchronized
     fun recordObservation(
         packageName: String?, eventType: Int, contentChangeTypes: Int,
-        observedAtMillis: Long, sourceText: CharSequence?, outcome: String
+        observedAtMillis: Long, outcome: String
     ) {
         // Event text is parser input only; never retain it in diagnostic history.
         observations += DiagnosticObservation(
             packageName ?: "unknown", eventType, contentChangeTypes,
-            observedAtMillis, null, false, outcome
+            observedAtMillis, false, outcome
         )
         while (observations.size > MAX_OBSERVATIONS) observations.removeAt(0)
     }
@@ -315,8 +315,6 @@ data class DiagnosticObservation(
     val eventType: Int,
     val contentChangeTypes: Int,
     val observedAtMillis: Long,
-    val sourceText: String?,
-    val textTruncated: Boolean,
     val outcome: String
 )
 
