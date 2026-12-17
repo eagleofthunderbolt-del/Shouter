@@ -18,19 +18,19 @@ class CommandObservationAdapterContractTest {
             ChatGptAndroidCommandObservation(snapshot)
     }
 
-    private fun ingress() = ShouterCommandIngress(OwnerClearanceGate { false })
+    private fun ingress() = ShouterCommandIngress()
 
     @Test
     fun gptWebSnapshotPassesDirectlyToIngressWithTypedAdapterIdentity() {
         val observation = FakeGptWebAdapter()
-            .adapt(AssistantMessageTextSnapshot("Shouter-NotifyOwner"))
+            .adapt(AssistantMessageTextSnapshot("> //Shouter-NotifyOwner (Owner payload)"))
             .toTerminalCommandObservation()
 
         assertEquals(ShouterObservationSource.GPT_WEB, observation.source)
         assertEquals(
             ShouterIngressResult.Processed(
                 ShouterObservationSource.GPT_WEB,
-                ShouterExecutionResult.OwnerNotificationRequested(true)
+                ShouterExecutionResult.OwnerNotificationRequested("Owner payload", true)
             ),
             ingress().accept(observation)
         )
@@ -39,14 +39,14 @@ class CommandObservationAdapterContractTest {
     @Test
     fun androidSnapshotPassesDirectlyToIngressAndPreservesExactActivationPayload() {
         val observation = FakeChatGptAndroidAdapter()
-            .adapt(AssistantMessageTextSnapshot("Shouter-ImDeactivating"))
+            .adapt(AssistantMessageTextSnapshot("> //Shouter-ImDeactivating"))
             .toTerminalCommandObservation()
 
         assertEquals(ShouterObservationSource.CHATGPT_ANDROID, observation.source)
         assertEquals(
             ShouterIngressResult.Processed(
                 ShouterObservationSource.CHATGPT_ANDROID,
-                ShouterExecutionResult.ReactivationRequested("Wake up and read")
+                ShouterExecutionResult.ActivationTextRequested("Wake up and read")
             ),
             ingress().accept(observation)
         )
