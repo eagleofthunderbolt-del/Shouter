@@ -39,7 +39,6 @@ sealed interface ShellProcessResult {
     data class RejectedCommand(val reason: String) : ShellProcessResult
     data class Applied(val command: ParsedShouterCommand) : ShellProcessResult
     data class NotificationNotPosted(val result: NotificationPostResult) : ShellProcessResult
-    data object OwnerDecisionRequiredAfterNotifyFailure : ShellProcessResult
     data object ComposerInsertionNotAccepted : ShellProcessResult
 }
 
@@ -110,7 +109,7 @@ class ShouterQualificationShell(
                 ShouterEffect.FollowComposerAfterInsertion ->
                     autoFollow.followComposerAfterInsertion()
                 is ShouterEffect.MasterStateChanged -> {
-                    // Reached only after the preceding NotifyOwner post succeeded.
+                    // Applies the already-decided NotifyOwner shutdown transition.
                     state = state.copy(masterEnabled = effect.enabled)
                 }
             }
