@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShouterStateCoreCandidateTest {
-    @Test fun parsesCommandsOnCompleteLinesAnywhereInAssistantMessage() {
+    @Test fun parsesCommandsOnCompleteLinesAnywhereInConversationContent() {
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_BUT_CONTINUE, "New task received")),
             ShouterCommandParserCandidate.parse("answer before\n//Shouter-NotifyButContinue (New task received)\nadditional answer after")
