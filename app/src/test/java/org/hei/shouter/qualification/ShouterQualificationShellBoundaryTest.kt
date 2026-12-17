@@ -6,9 +6,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShouterQualificationShellBoundaryTest {
-    private class FakeObservation(var next: ChatMessageSnapshot?) : MessageSnapshotPort {
+    private class FakeObservation(var next: ConversationContentSnapshot?) : ConversationContentPort {
         var reads = 0
-        override fun nextSnapshot(): ChatMessageSnapshot? {
+        override fun nextSnapshot(): ConversationContentSnapshot? {
             reads++
             return next
         }
@@ -39,10 +39,7 @@ class ShouterQualificationShellBoundaryTest {
         override fun followComposerAfterInsertion() { composerFollows++ }
     }
 
-    private fun snapshot(
-        text: String,
-        author: MessageAuthor = MessageAuthor.ASSISTANT
-    ) = ChatMessageSnapshot(author, text)
+    private fun snapshot(text: String) = ConversationContentSnapshot(text)
 
     private fun shell(
         observation: FakeObservation,
@@ -52,9 +49,9 @@ class ShouterQualificationShellBoundaryTest {
         state: ShouterRuntimeState
     ) = ShouterQualificationShell(observation, notifications, composer, follow, state)
 
-    @Test fun shellReadsMessageSnapshotAndUsesExactNotificationPayload() {
+    @Test fun conversationContentIsPassedDirectlyToParser() {
         val observation = FakeObservation(snapshot(
-            "assistant preface\n//Shouter-NotifyButContinue (New task received)\nassistant suffix"
+            "conversation text before\n//Shouter-NotifyButContinue (New task received)\nconversation text after"
         ))
         val notifications = FakeNotifications()
         val composer = FakeComposer()
@@ -70,19 +67,16 @@ class ShouterQualificationShellBoundaryTest {
         assertTrue(shell.state.masterEnabled)
     }
 
-    @Test fun userMessagesAreIgnoredBeforeCommandParsingOrEffects() {
+    @Test fun contentWithoutCommandHasNoEffects() {
         val notifications = FakeNotifications()
         val composer = FakeComposer()
         val follow = FakeAutoFollow()
         val shell = shell(
-            FakeObservation(snapshot(
-                "//Shouter-NotifyOwner (user supplied command-like text)",
-                author = MessageAuthor.USER
-            )),
+            FakeObservation(snapshot("ordinary conversation content without a command")),
             notifications, composer, follow, ShouterRuntimeState(true, true)
         )
 
-        assertEquals(ShellProcessResult.IgnoredUserMessage, shell.processNextSnapshot())
+        assertEquals(ShellProcessResult.NoCommand, shell.processNextSnapshot())
         assertTrue(notifications.bodies.isEmpty())
         assertTrue(composer.insertions.isEmpty())
         assertEquals(0, follow.contentFollows)
@@ -181,9 +175,9 @@ class ShouterQualificationShellBoundaryTest {
         assertTrue(shell.state.masterEnabled)
     }
 
-    @Test fun shellRequiresExplicitInitialStateAndUsesReadOnlyMessagePort() {
+    @Test fun shellRequiresExplicitInitialStateAndUsesReadOnlyContentPort() {
         // The observation contract intentionally exposes only nextSnapshot().
-        val methods = MessageSnapshotPort::class.java.methods.map { it.name }
+        val methods = ConversationContentPort::class.java.methods.map { it.name }
         assertEquals(listOf("nextSnapshot"), methods.toList())
 
         // Initial state is supplied explicitly; this class does not choose a
