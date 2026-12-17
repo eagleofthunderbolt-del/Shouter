@@ -53,7 +53,7 @@ class ShouterQualificationShellBoundaryTest {
         notifications: FakeNotifications = FakeNotifications(),
         composer: FakeComposer = FakeComposer(),
         follow: FakeAutoFollow = FakeAutoFollow(),
-        state: ShouterRuntimeState = ShouterRuntimeState(true, true)
+        state: ShouterRuntimeState
     ) = ShouterQualificationShell(observation, notifications, composer, follow, state)
 
     @Test fun shellReadsOnlySnapshotPortAndUsesExactNotificationPayload() {
@@ -63,7 +63,7 @@ class ShouterQualificationShellBoundaryTest {
         val notifications = FakeNotifications()
         val composer = FakeComposer()
         val follow = FakeAutoFollow()
-        val shell = shell(observation, notifications, composer, follow)
+        val shell = shell(observation, notifications, composer, follow, ShouterRuntimeState(true, true))
 
         assertTrue(shell.processNextSnapshot() is ShellProcessResult.Applied)
         assertEquals(1, observation.reads)
@@ -87,7 +87,7 @@ class ShouterQualificationShellBoundaryTest {
             val notifications = FakeNotifications()
             val composer = FakeComposer()
             val follow = FakeAutoFollow()
-            val shell = shell(FakeObservation(item), notifications, composer, follow)
+            val shell = shell(FakeObservation(item), notifications, composer, follow, ShouterRuntimeState(true, true))
 
             assertEquals(ShellProcessResult.IgnoredUntrustedSnapshot, shell.processNextSnapshot())
             assertTrue(notifications.bodies.isEmpty())
@@ -104,7 +104,7 @@ class ShouterQualificationShellBoundaryTest {
         val follow = FakeAutoFollow()
         val shell = shell(
             FakeObservation(snapshot("before\n//Shouter-ImDeactivating\nafter")),
-            notifications, composer, follow
+            notifications, composer, follow, ShouterRuntimeState(true, true)
         )
 
         assertTrue(shell.processNextSnapshot() is ShellProcessResult.Applied)
@@ -146,7 +146,8 @@ class ShouterQualificationShellBoundaryTest {
         val notifications = FakeNotifications(NotificationPostResult.POSTED)
         val shell = shell(
             FakeObservation(snapshot("//Shouter-NotifyOwner (App is complete)")),
-            notifications
+            notifications,
+            state = ShouterRuntimeState(true, true)
         )
 
         assertTrue(shell.processNextSnapshot() is ShellProcessResult.Applied)
@@ -160,7 +161,8 @@ class ShouterQualificationShellBoundaryTest {
             val notifications = FakeNotifications(failure)
             val shell = shell(
                 FakeObservation(snapshot("//Shouter-NotifyOwner (App is complete)")),
-                notifications
+                notifications,
+                state = ShouterRuntimeState(true, true)
             )
 
             assertEquals(
