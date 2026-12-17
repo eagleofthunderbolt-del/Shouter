@@ -311,7 +311,7 @@ class ShouterStateCoreCandidateTest {
         assertEquals(listOf(ShouterEffect.InsertComposerText("Wake up and read")), disabled.effects)
     }
 
-    @Test fun reservedSinglePrefixCommandRemainsActiveAfterOrdinaryQuotedText() {
+    @Test fun columnZeroCommandRemainsActiveAfterOrdinaryQuotedText() {
         assertEquals(
             ShouterParseResult.Command(
                 ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "active after quote")
@@ -324,7 +324,7 @@ class ShouterStateCoreCandidateTest {
 
     @Test fun candidateParserMatchesCoreParserForNestedQuoteAndFenceExclusions() {
         val samples = listOf(
-            "> //Shouter-NotifyOwner (nested)",
+            "> > //Shouter-NotifyOwner (nested)",
             "```text\n//Shouter-NotifyOwner (fenced)\n```"
         )
         samples.forEach { sample ->
