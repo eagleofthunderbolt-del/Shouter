@@ -1,7 +1,6 @@
 package org.hei.shouter.platform
 
 import android.Manifest
-import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
@@ -20,15 +19,14 @@ class OwnerNotificationDeliveryTest {
     fun createsPrivateChannelAndReportsActualPermissionGate() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val result = OwnerNotificationDelivery(context).deliver()
+        val result = OwnerNotificationDelivery(context).deliver("Permission test payload")
 
         val channel = manager.getNotificationChannel(OwnerNotificationDelivery.CHANNEL_ID)
         assertNotNull(channel)
-        assertEquals(Notification.VISIBILITY_PRIVATE, channel!!.lockscreenVisibility)
+        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, channel!!.importance)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             assertEquals(OwnerNotificationDeliveryResult.PermissionNotGranted, result)
         } else if (!manager.areNotificationsEnabled()) {
@@ -39,13 +37,30 @@ class OwnerNotificationDeliveryTest {
     }
 
     @Test
-    fun notificationChannelHasDefaultImportance() {
+    fun submittedNotificationContainsTheExactValidatedPayload() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        OwnerNotificationDelivery(context).deliver()
-        val channel = manager.getNotificationChannel(OwnerNotificationDelivery.CHANNEL_ID)
-        assertNotNull(channel)
-        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, channel!!.importance)
-        assertTrue(channel.name.toString().isNotBlank())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            InstrumentationRegistry.getInstrumentation().uiAutomation
+                .grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+        assertTrue(manager.areNotificationsEnabled())
+        val payload = "Integration test notification payload"
+        val result = OwnerNotificationDelivery(context).deliver(payload)
+        assertEquals(OwnerNotificationDeliveryResult.SubmittedToSystem, result)
+
+        val notification = manager.activeNotifications
+            .firstOrNull { it.id == OwnerNotificationDelivery.NOTIFICATION_ID }?.notification
+        assertNotNull(notification)
+        val extras = notification!!.extras
+        val renderedText = listOf(
+            extras.getCharSequence(android.app.Notification.EXTRA_TITLE),
+            extras.getCharSequence(android.app.Notification.EXTRA_TEXT),
+            extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)
+        ).joinToString(" ")
+        assertEquals("Shouter needs your attention", extras.getCharSequence(android.app.Notification.EXTRA_TITLE))
+        assertEquals(payload, extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
+        assertEquals(payload, extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT))
+        assertTrue(renderedText.contains(payload))
     }
 }

@@ -68,21 +68,17 @@ class GuardedComposerInsertionTest {
 
 class AutoFollowControllerTest {
     @Test
-    fun yieldsOnManualScrollUpAndResumesAtBottom() {
-        val controller = AutoFollowController()
-        assertTrue(controller.shouldFollowOutputUpdate())
+    fun explicitPreferenceControlsFollowingWithoutViewportInference() {
+        val enabled = AutoFollowController(initiallyFollowing = true)
+        assertTrue(enabled.shouldFollowOutputUpdate())
 
-        controller.onUserViewportChanged(isAtBottom = false)
-        assertFalse(controller.shouldFollowOutputUpdate())
-
-        controller.onUserViewportChanged(isAtBottom = true)
-        assertTrue(controller.shouldFollowOutputUpdate())
+        val disabled = AutoFollowController(initiallyFollowing = false)
+        assertFalse(disabled.shouldFollowOutputUpdate())
     }
 
     @Test
     fun composerInsertionDoesNotStealTranscriptFollowState() {
-        val controller = AutoFollowController()
-        controller.onUserViewportChanged(isAtBottom = false)
+        val controller = AutoFollowController(initiallyFollowing = false)
         controller.onComposerInsertionCompleted()
         assertFalse(controller.shouldFollowOutputUpdate())
     }

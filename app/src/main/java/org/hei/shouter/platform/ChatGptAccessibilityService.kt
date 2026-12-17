@@ -1,120 +1,177 @@
 package org.hei.shouter.platform
 
 import android.accessibilityservice.AccessibilityService
+import android.os.Build
+import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.os.SystemClock
-import org.hei.shouter.core.ShouterObservationDisposition
-import org.hei.shouter.core.ShouterObservationSource
-import org.hei.shouter.core.TerminalCommandObservation
-import java.util.ArrayDeque
+import org.hei.shouter.core.AutoFollowController
+import org.hei.shouter.core.ConversationMessageSnapshots
+import org.hei.shouter.core.ConversationMessageDelta
+import org.hei.shouter.core.ConversationViewportCandidate
+import org.hei.shouter.core.ConversationViewportSelector
 
-/**
- * Opt-in, read-only candidate observer for the official ChatGPT Android package.
- *
- * This current bounded tree scan does not isolate one designated assistant message
- * or establish complete text capture. Its candidate observations remain ambiguous
- * and disconnected from command ingress. Shouter does not require generation-
- * completion or whole-response-finality proof to recognize a command; the future
- * producer must instead establish source identity, assistant-message scope and
- * capture completeness. This file remains candidate-only pending TC-006 gates.
- */
+/** Opt-in ChatGPT Android adapter. It does not send messages or persist captured conversation text. */
 class ChatGptAccessibilityService : AccessibilityService() {
+    private lateinit var preferences: ShouterRuntimePreferences
+    private lateinit var notifications: OwnerNotificationDelivery
+    private val autoFollowController = AutoFollowController()
+    private var pendingComposerInsertionFollow = false
+    private var previousMessages: List<String>? = null
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        preferences = ShouterRuntimePreferences(this).also { it.migrateLegacyStateIfNeeded() }
+        notifications = OwnerNotificationDelivery(this)
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
         if (event.packageName?.toString() != CHATGPT_PACKAGE) return
-
-        val now = SystemClock.uptimeMillis()
+        if (!::preferences.isInitialized) return
+        // Master OFF is a hard privacy boundary: do not acquire or inspect the window tree.
+        if (!preferences.accessibilityDisclosureAccepted() || !preferences.masterEnabled()) {
+            previousMessages = null
+            return
+        }
         val root = rootInActiveWindow ?: return
         if (root.packageName?.toString() != CHATGPT_PACKAGE) return
 
-        val scan = scanVisibleTree(root)
-        if (scan.text.isBlank()) return
+        val viewport = findConversationViewport(root)
 
-        val fingerprint = 31 * event.eventType + scan.text.hashCode()
-        if (fingerprint == lastFingerprint && now - lastEmissionAt < COALESCE_WINDOW_MS) {
-            return
+        if (preferences.masterEnabled()) {
+            val messages = viewport?.let(::readConversationMessages).orEmpty()
+            if (messages.isNotEmpty()) {
+                val previous = previousMessages
+                if (previous == null) {
+                    // Initial window contents are a baseline, never a command trigger.
+                    previousMessages = messages
+                } else {
+                    ConversationMessageDelta.newOrUpdatedTail(previous, messages).forEach { message ->
+                        if (!preferences.masterEnabled()) return@forEach
+                        when (val parsed = OwnerApprovedCommandParser.parse(message)) {
+                            OwnerCommandParse.None, is OwnerCommandParse.Rejected -> Unit
+                            is OwnerCommandParse.Accepted -> when (parsed.value.command) {
+                                OwnerCommand.INSERT_ACTIVATION_TEXT -> insertActivationText(root)
+                                OwnerCommand.NOTIFY_OWNER -> {
+                                    try {
+                                        notifications.deliver(parsed.value.payload.orEmpty())
+                                    } finally {
+                                        preferences.setMasterEnabled(false)
+                                        previousMessages = null
+                                    }
+                                }
+                                OwnerCommand.NOTIFY_BUT_CONTINUE -> notifications.deliver(parsed.value.payload.orEmpty())
+                            }
+                        }
+                    }
+                    if (preferences.masterEnabled()) previousMessages = messages
+                }
+            }
         }
-        lastFingerprint = fingerprint
-        lastEmissionAt = now
 
-        val observation = TerminalCommandObservation(
-            source = ShouterObservationSource.CHATGPT_ANDROID,
-            responseText = scan.text,
-            responseCompletion = ShouterObservationDisposition.AMBIGUOUS,
-            terminalFinality = ShouterObservationDisposition.AMBIGUOUS
-        )
-        observer?.invoke(observation, scan.visitedNodes, scan.truncated)
+        val followEvent = event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+            (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED && pendingComposerInsertionFollow)
+        if (followEvent) pendingComposerInsertionFollow = false
+        // Auto Follow has its own persisted preference, but master OFF remains the global privacy gate.
+        if (preferences.autoFollowEnabled() && followEvent && autoFollowController.shouldFollowOutputUpdate()) {
+            viewport?.let(::followLatestContent)
+        }
     }
 
     override fun onInterrupt() = Unit
 
-    private fun scanVisibleTree(root: AccessibilityNodeInfo): ScanResult {
-        val pending = ArrayDeque<NodeDepth>()
-        pending.add(NodeDepth(root, 0))
-        val text = StringBuilder()
-        var visited = 0
-        var truncated = false
-
-        while (pending.isNotEmpty()) {
-            if (visited >= MAX_NODES) {
-                truncated = true
-                break
-            }
-            val (node, depth) = pending.removeLast()
-            visited++
-
-            if (!node.isPassword) {
-                appendCandidate(text, node.text?.toString())
-                appendCandidate(text, node.contentDescription?.toString())
-            }
-
-            if (depth >= MAX_DEPTH) {
-                if (node.childCount > 0) truncated = true
-                continue
-            }
-            for (index in 0 until node.childCount) {
-                if (visited + pending.size >= MAX_NODES) {
-                    truncated = true
-                    break
+    private fun findConversationViewport(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        data class Candidate(val node: AccessibilityNodeInfo, val model: ConversationViewportCandidate)
+        val candidates = mutableListOf<Candidate>()
+        fun visit(node: AccessibilityNodeInfo, depth: Int) {
+            if (depth > MAX_DEPTH) return
+            if (node.isScrollable) {
+                var messageChildren = 0
+                for (i in 0 until node.childCount) {
+                    val child = node.getChild(i) ?: continue
+                    if (readVisibleText(child).isNotBlank()) messageChildren++
                 }
-                node.getChild(index)?.let { pending.add(NodeDepth(it, depth + 1)) }
+                candidates += Candidate(
+                    node,
+                    ConversationViewportCandidate(node.viewIdResourceName, depth, true, messageChildren)
+                )
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let { visit(it, depth + 1) }
+        }
+        visit(root, 0)
+        val selected = ConversationViewportSelector.select(candidates.map { it.model }) ?: return null
+        return candidates.firstOrNull { it.model == selected }?.node
+    }
+
+    private fun readConversationMessages(viewport: AccessibilityNodeInfo): List<String> {
+        val childFragments = mutableListOf<List<String>>()
+        for (i in 0 until viewport.childCount) {
+            val child = viewport.getChild(i) ?: continue
+            val fragments = readVisibleTextFragments(child)
+            if (fragments.isNotEmpty()) childFragments += fragments
+        }
+        return ConversationMessageSnapshots.fromDirectChildTextFragments(childFragments).map { it.text }
+    }
+
+    private fun readVisibleText(node: AccessibilityNodeInfo): String =
+        readVisibleTextFragments(node).joinToString("\n")
+
+    private fun readVisibleTextFragments(root: AccessibilityNodeInfo): List<String> {
+        val fragments = linkedSetOf<String>()
+        var visited = 0
+        fun visit(node: AccessibilityNodeInfo, depth: Int) {
+            if (depth > MAX_DEPTH || visited >= MAX_NODES || fragments.sumOf { it.length } > MAX_TEXT_CHARS) return
+            visited++
+            if (node.isVisibleToUser && !node.isPassword && !node.isEditable) {
+                node.text?.toString()?.takeIf { it.isNotBlank() }?.let(fragments::add)
+                node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let(fragments::add)
+            }
+            for (i in 0 until node.childCount) {
+                if (visited >= MAX_NODES) break
+                node.getChild(i)?.let { visit(it, depth + 1) }
             }
         }
-        return ScanResult(text.toString(), visited, truncated)
+        visit(root, 0)
+        return fragments.toList()
     }
 
-    private fun appendCandidate(target: StringBuilder, candidate: String?) {
-        if (candidate.isNullOrBlank() || target.length >= MAX_TEXT_CHARS) return
-        val normalized = candidate.trim()
-        if (normalized.isEmpty()) return
-        if (target.isNotEmpty()) target.append('\n')
-        val remaining = MAX_TEXT_CHARS - target.length
-        target.append(normalized.take(remaining))
+    private fun followLatestContent(viewport: AccessibilityNodeInfo) {
+        repeat(MAX_FOLLOW_SCROLLS) {
+            if (!viewport.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) return
+        }
     }
 
-    private data class NodeDepth(val node: AccessibilityNodeInfo, val depth: Int)
-    private data class ScanResult(val text: String, val visitedNodes: Int, val truncated: Boolean)
+    private fun insertActivationText(root: AccessibilityNodeInfo) {
+        val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return
+        if (!target.isEditable || !target.isFocused || target.packageName?.toString() != CHATGPT_PACKAGE) return
+        val current = target.text?.toString().orEmpty()
+        val start = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2) target.textSelectionStart else -1
+        val end = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2) target.textSelectionEnd else -1
+        if (start < 0 || start != end || start > current.length) return
+        val updated = current.substring(0, start) + ACTIVATION_TEXT + current.substring(start)
+        val setText = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated)
+        }
+        pendingComposerInsertionFollow = true
+        if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, setText)) {
+            val cursor = Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, start + ACTIVATION_TEXT.length)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, start + ACTIVATION_TEXT.length)
+            }
+            target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, cursor)
+            autoFollowController.onComposerInsertionCompleted()
+        } else {
+            pendingComposerInsertionFollow = false
+        }
+    }
 
     companion object {
         const val CHATGPT_PACKAGE = "com.openai.chatgpt"
-        private const val MAX_NODES = 500
-        private const val MAX_DEPTH = 18
-        private const val MAX_TEXT_CHARS = 20_000
-        private const val COALESCE_WINDOW_MS = 250L
-
-        @Volatile
-        private var lastFingerprint: Int = 0
-        @Volatile
-        private var lastEmissionAt: Long = 0L
-
-        /**
-         * In-process diagnostic observer. Consumers must not persist captured
-         * response text. The current candidate still reports legacy AMBIGUOUS
-         * completion/finality fields and must be replaced under TC-006 before
-         * integration with the amended T-002 observation contract.
-         */
-        @Volatile
-        var observer: ((TerminalCommandObservation, Int, Boolean) -> Unit)? = null
+        private const val ACTIVATION_TEXT = "Wake up and read"
+        private const val MAX_NODES = 600
+        private const val MAX_TEXT_CHARS = 24_000
+        private const val MAX_DEPTH = 20
+        private const val MAX_FOLLOW_SCROLLS = 12
     }
 }

@@ -124,11 +124,55 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_2
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          force-avd-creation: true
+          disable-animations: true
           script: |
             # The emulator action must fail when Gradle or tee fails. Without
             # errexit, a failed Gradle pipeline can be masked by a later zero exit.
             set -euo pipefail
             gradle --no-daemon --stacktrace --info connectedDebugAndroidTest 2>&1 | tee instrumentation-gradle.log
+
+      - name: Validate Android instrumentation results (fail closed)
+        if: steps.detect.outputs.run_android == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+
+          log_path = "instrumentation-gradle.log"
+          if not os.path.isfile(log_path):
+              raise SystemExit("Missing instrumentation-gradle.log: emulator/test command did not produce evidence")
+
+          log = open(log_path, encoding="utf-8", errors="replace").read()
+          if "BUILD FAILED" in log or "BUILD SUCCESSFUL" not in log:
+              raise SystemExit("Gradle instrumentation task did not finish successfully")
+
+          reports = glob.glob("app/build/outputs/androidTest-results/connected/**/*.xml", recursive=True)
+          if not reports:
+              raise SystemExit("No Android instrumentation XML reports were produced")
+
+          total = failures = errors = 0
+          for report in reports:
+              root = ET.parse(report).getroot()
+              if root.tag != "testsuite":
+                  continue
+              total += int(root.attrib.get("tests", "0"))
+              failures += int(root.attrib.get("failures", "0"))
+              errors += int(root.attrib.get("errors", "0"))
+
+          if total < 1:
+              raise SystemExit("Android instrumentation reported zero executed tests")
+          if failures or errors:
+              raise SystemExit(f"Android instrumentation failed: tests={total}, failures={failures}, errors={errors}")
+
+          print(f"Android instrumentation verified: tests={total}, failures=0, errors=0")
+          PY
 
       - name: Capture emulator and instrumentation diagnostics
         if: always() && steps.detect.outputs.run_android == 'true'

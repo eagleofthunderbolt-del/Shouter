@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="shouter_accessibility_description">Read-only observation of visible ChatGPT response content. Shouter does not infer response completion from accessibility events.</string>
+    <string name="shouter_accessibility_description">Inspect visible ChatGPT conversation content only while Shouter master is ON and after in-app consent. Recognize explicit commands, insert the fixed activation text without sending, and optionally follow new content.</string>
 </resources>
