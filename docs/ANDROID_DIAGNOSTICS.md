@@ -17,7 +17,7 @@ The instrumentation suite verifies:
 - `canRetrieveWindowContent` and `canRequestFilterKeyEvents` are both false.
 - The Owner controls Activity can launch in the emulator.
 - The bounded capture adapter can read a synthetic Android accessibility node supplied directly by a test.
-- The adapter transfers child-node ownership to the bounded builder, which releases acquired nodes.
+- The adapter releases its owned node idempotently; bounded traversal and child ownership remain covered by platform-neutral unit tests.
 - The master switch cannot enable observation before consent is accepted.
 - Revoking consent disables the master switch.
 - Auto Follow remains unconfigured until an explicit ON or OFF selection, and both choices persist.
