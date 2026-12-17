@@ -32,13 +32,13 @@ class ShouterStateCoreCandidateTest {
         assertEquals(
             ShouterParseResult.NoCommand,
             ShouterCommandParserCandidate.parse(
-                "~~~kotlin\\n> //Shouter-NotifyOwner (quoted fenced example)\\n~~~"
+                "~~~kotlin\n> //Shouter-NotifyOwner (quoted fenced example)\n~~~"
             )
         )
         assertEquals(
             ShouterParseResult.NoCommand,
             ShouterCommandParserCandidate.parse(
-                "> quoted paragraph\\n> > //Shouter-NotifyOwner (nested quoted example)\\n"
+                "> quoted paragraph\n> > //Shouter-NotifyOwner (nested quoted example)\n"
             )
         )
         assertEquals(
