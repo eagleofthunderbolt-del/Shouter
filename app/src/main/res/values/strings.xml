@@ -1,0 +1,3 @@
+<resources>
+    <string name="shouter_accessibility_service_description">Shouter observes ChatGPT app event metadata only while enabled and consented. It does not read conversation content in this diagnostic build.</string>
+</resources>
