@@ -1,47 +1,15 @@
 package org.hei.shouter.core
 
-/**
- * Evidence about the text snapshot presented to command recognition.
- *
- * CONFIRMED describes observation provenance and capture only. It MUST NOT be
- * interpreted as proof that ChatGPT generation or the whole response has ended.
- */
-enum class ShouterObservationDisposition {
-    CONFIRMED,
-    NOT_CONFIRMED,
-    AMBIGUOUS
-}
-
-/** Identity of the platform surface that produced the observed text. */
+/** Platform identity is fixed by the typed adapter result, not caller metadata. */
 enum class ShouterObservationSource {
     GPT_WEB,
     CHATGPT_ANDROID,
-    TEST,
-    UNKNOWN
-}
-
-/** The text must come from one designated assistant-authored ChatGPT message. */
-enum class ShouterMessageScope {
-    DESIGNATED_ASSISTANT_MESSAGE,
-    USER_OR_MIXED_OR_UNKNOWN
-}
-
-/**
- * Whether all text available from the designated message in this snapshot was
- * captured. FULLY_CAPTURED is not a response-completion or generation-finality claim.
- */
-enum class ShouterTextCaptureDisposition {
-    FULLY_CAPTURED,
-    CLIPPED_OR_TRUNCATED,
-    AMBIGUOUS
+    TEST
 }
 
 data class TerminalCommandObservation(
     val source: ShouterObservationSource,
-    val assistantMessageText: String,
-    val observationDisposition: ShouterObservationDisposition,
-    val messageScope: ShouterMessageScope,
-    val textCaptureDisposition: ShouterTextCaptureDisposition
+    val assistantMessageText: String
 )
 
 sealed class ShouterIngressResult {
@@ -50,46 +18,26 @@ sealed class ShouterIngressResult {
         val result: ShouterExecutionResult
     ) : ShouterIngressResult()
 
-    data class NotConfirmed(val source: ShouterObservationSource) : ShouterIngressResult()
-    data class Ambiguous(val source: ShouterObservationSource) : ShouterIngressResult()
     data class NoCommand(val source: ShouterObservationSource) : ShouterIngressResult()
 }
 
 /**
- * The only production command-execution entry point.
+ * Platform-neutral command ingress.
  *
- * The processor is file-private and is constructed only here. Platform producers
- * must identify the intended ChatGPT surface, isolate one assistant-authored message,
- * and report whether that message text snapshot was fully captured. No generation
- * completion or whole-response-finality evidence is required or consumed here.
+ * The supplied text snapshot is passed directly to the parser. No author-role,
+ * source-surface, message-ID, designated-message, capture-completeness,
+ * authenticity or integrity checks are performed here.
  */
 class ShouterCommandIngress(
     clearanceGate: OwnerClearanceGate
 ) {
     private val processor = ShouterCommandProcessor(clearanceGate)
 
-    /** Read-only state exposed for diagnostics; it cannot execute or clear commands. */
+    /** Read-only state exposed for deterministic core tests. */
     val isPausedForOwner: Boolean
         get() = processor.isPausedForOwner
 
     fun accept(observation: TerminalCommandObservation): ShouterIngressResult {
-        if (
-            observation.observationDisposition == ShouterObservationDisposition.AMBIGUOUS ||
-            observation.messageScope == ShouterMessageScope.USER_OR_MIXED_OR_UNKNOWN ||
-            observation.textCaptureDisposition == ShouterTextCaptureDisposition.AMBIGUOUS
-        ) {
-            return ShouterIngressResult.Ambiguous(observation.source)
-        }
-
-        if (
-            observation.observationDisposition != ShouterObservationDisposition.CONFIRMED ||
-            observation.source == ShouterObservationSource.UNKNOWN ||
-            observation.messageScope != ShouterMessageScope.DESIGNATED_ASSISTANT_MESSAGE ||
-            observation.textCaptureDisposition != ShouterTextCaptureDisposition.FULLY_CAPTURED
-        ) {
-            return ShouterIngressResult.NotConfirmed(observation.source)
-        }
-
         val result = processor.process(observation.assistantMessageText)
         return if (result == ShouterExecutionResult.NoCommand) {
             ShouterIngressResult.NoCommand(observation.source)
@@ -100,8 +48,8 @@ class ShouterCommandIngress(
 }
 
 /**
- * Intentionally private to this source file. Do not move execution behind a
- * public/internal API: platform producers must enter through ShouterCommandIngress.
+ * Intentionally private to this source file. Platform producers must enter
+ * through ShouterCommandIngress.
  */
 private class ShouterCommandProcessor(
     private val clearanceGate: OwnerClearanceGate
