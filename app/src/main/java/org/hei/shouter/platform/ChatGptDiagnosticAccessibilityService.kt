@@ -135,7 +135,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             } else if (sourceText.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
                 DiagnosticObserverStatus.recordObservation(
                     packageName, eventType, contentChangeTypes, observedAtMillis,
-                    null, "SOURCE_TEXT_TOO_LARGE: exceeds 100,000-character parser limit"
+                     "SOURCE_TEXT_TOO_LARGE: exceeds 100,000-character parser limit"
                 )
                 null
             } else {
@@ -163,14 +163,14 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         if (eventText == null) {
             DiagnosticObserverStatus.recordObservation(
                 packageName, eventType, contentChangeTypes, observedAtMillis,
-                null, "$sourceFailure; EVENT_TEXT_UNAVAILABLE_OR_AMBIGUOUS"
+                     "$sourceFailure; EVENT_TEXT_UNAVAILABLE_OR_AMBIGUOUS"
             )
             return null
         }
         if (eventText.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
             DiagnosticObserverStatus.recordObservation(
                 packageName, eventType, contentChangeTypes, observedAtMillis,
-                null, "EVENT_TEXT_TOO_LARGE: exceeds 100,000-character parser limit"
+                     "EVENT_TEXT_TOO_LARGE: exceeds 100,000-character parser limit"
             )
             return null
         }
