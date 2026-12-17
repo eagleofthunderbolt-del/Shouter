@@ -74,7 +74,7 @@ class ShouterEffectCoordinatorTest {
             throw AssertionError("Capture must not be accessed while master is OFF")
         }
         assertEquals(ShouterExecutionResult.MasterOff, result)
-        assertEquals(0, fixture.master.reads.let { it - 1 })
+        assertEquals(1, fixture.master.reads)
     }
 
     @Test fun unreadableMasterStateFailsClosedBeforeCapture() {
