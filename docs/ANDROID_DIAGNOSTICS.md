@@ -7,12 +7,12 @@ The diagnostic AccessibilityService uses a narrow, single-node text path:
 - It is package-filtered to exactly `com.openai.chatgpt` and `com.android.chrome`.
 - It subscribes to `TYPE_WINDOW_CONTENT_CHANGED` and `TYPE_VIEW_TEXT_CHANGED` events.
 - For `TYPE_WINDOW_CONTENT_CHANGED`, it proceeds only when `CONTENT_CHANGE_TYPE_TEXT` is present.
-- After master and disclosure gates pass, it first reads only `event.source.text`. If that source is unavailable or has null text on a `TYPE_VIEW_TEXT_CHANGED` event, it may use exactly one item from that event's own `text` list.
+- After master and disclosure gates pass, it first reads only `event.source.text`. If that source is available, confirmed non-editable, and has null text on either supported event type, it may use exactly one item from that same event's `text` list. A missing source is always rejected.
 - Multiple event text items are treated as ambiguous and rejected; Shouter never joins fragments. This avoids reading composer/input text from editable fields.
 - For command recognition it does not inspect sibling or child nodes, walk a hierarchy, inspect window titles, or combine text across events. The `ImDeactivating` effect separately obtains the active window root only to locate the currently focused input with `findFocus(FOCUS_INPUT)`; it does not traverse children or siblings.
 - Source-node handles are released immediately after reading.
-- A process-local monotonic rate limiter permits at most one eligible event every 500 ms (two per second), checked before `event.source` is obtained. Events inside the interval are dropped and counted; throttling therefore reduces node reads and parser work, but can miss a command during rapid UI updates.
-- Android's `notificationTimeout` is also set to 500 ms. The application limiter is a separate hard cap, not a guarantee that Android will deliver one event per interval.
+- A process-local monotonic rate limiter permits at most one eligible event every 50 ms (up to 20 per second), checked before `event.source` is obtained. Events inside the interval are dropped and counted; this remains a possible source of missed commands during bursts.
+- Android's `notificationTimeout` is set to 50 ms to reduce platform-side batching. The application limiter is a separate hard cap, not a guarantee that Android will deliver one event per interval.
 - Source text is bounded to 100,000 characters and passed directly to the shared `ShouterCommandParser`.
 - Recognized `ImDeactivating` commands are passed with their `CommandOrigin` to the effect coordinator. The Android composer adapter targets only the focused input in the same package as the command event.
 - The adapter requires the target to be editable, focused, and empty. It reads only `target.text.length` to avoid overwriting an existing draft; it never converts, logs, or retains the existing input text. A null/unreadable text value is rejected.
@@ -27,7 +27,7 @@ Master Shouter and affirmative Accessibility disclosure consent must both be ena
 
 The diagnostic report is now an observation record, not merely a counter dump. Each retained entry says what app/event was received, what text was exposed by that one source node, and what the parser concluded. Entries are bounded to the most recent 100, with source text capped at 100,000 characters each. A truncated entry is explicitly marked. Events skipped by the rate limiter show that source text was not read. Copying diagnostics deliberately exports the observed text to the clipboard, so the report may contain private page or conversation content. Clear history removes all entries and counters.
 
-The Android platform distinguishes `TYPE_VIEW_TEXT_CHANGED` from `TYPE_WINDOW_CONTENT_CHANGED`. Shouter supports both but remains single-event: source-node text is preferred; only when source text is unavailable on `TYPE_VIEW_TEXT_CHANGED` may the service read exactly one event text item. It does not read a subtree or concatenate multiple event items.
+The Android platform distinguishes `TYPE_VIEW_TEXT_CHANGED` from `TYPE_WINDOW_CONTENT_CHANGED`. Shouter supports both but remains single-event: source-node text is preferred; when source text is unavailable on either supported event type, and only after confirming the source node is non-editable, the service may read exactly one event text item. It does not read a subtree or concatenate multiple event items.
 
 A command is recognized only if its complete `//Shouter-...` command line appears at column zero in the text of that one changed node. If the ChatGPT app emits a fragment, no source text, or a command split across nodes/events, Shouter will not reconstruct it. This is intentional.
 
@@ -103,7 +103,7 @@ Do not enable the service on a personal device as part of unattended CI.
 - It does not prove the ChatGPT Android app emits a complete assistant message as the text of one changed accessibility node.
 - It does not prove message rendering triggers `CONTENT_CHANGE_TYPE_TEXT` rather than subtree-only changes.
 - It does not identify author/message boundaries or reconstruct content across nodes/events.
-- It does not establish duplicate-event behavior or event timing on a real ChatGPT build. The 500 ms application cap can drop a command-bearing event if it arrives inside the previous event's interval.
+- It does not establish duplicate-event behavior or event timing on a real ChatGPT build. The 50 ms application cap can still drop a command-bearing event if it arrives inside the previous event's interval.
 - It does not connect real notification delivery or Auto Follow. Composer insertion is implemented but has not yet been validated against the live ChatGPT or Chrome apps.
 - It does not prove physical-device, split-screen, or background-process acceptance.
 
