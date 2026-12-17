@@ -76,7 +76,7 @@ class BoundedConversationSnapshotBuilder(
                             if (text.length > maxTextCharacters - output.length - separatorLength) {
                                 return incomplete("text character limit reached")
                             }
-                            if (separatorLength == 1) output.append('\\n')
+                            if (separatorLength == 1) output.append('\n')
                             output.append(text)
                         }
                     }
