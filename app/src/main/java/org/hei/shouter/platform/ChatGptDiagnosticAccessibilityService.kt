@@ -13,8 +13,8 @@ import org.hei.shouter.core.ShouterCommandParser
  * Minimal text-only command observer.
  *
  * It reads only the text property of the single source node attached to an eligible
- * ChatGPT TYPE_WINDOW_CONTENT_CHANGED/TEXT event. It never obtains a window root,
- * traverses children, combines events, or retains conversation text.
+ * ChatGPT/Chrome TYPE_WINDOW_CONTENT_CHANGED/TEXT event. It never obtains a window root,
+ * traverses children, or combines events. A bounded in-memory log retains source text for diagnostics.
  *
  * Recognized commands are diagnostic-only in this build. Real notifications and composer
  * insertion remain disconnected.
@@ -123,7 +123,15 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         contentChangeTypes: Int,
         observedAtMillis: Long
     ): CommandParseResult? {
-        val source = event.source
+        val source = try {
+            event.source
+        } catch (_: RuntimeException) {
+            DiagnosticObserverStatus.recordObservation(
+                packageName, eventType, contentChangeTypes, observedAtMillis,
+                null, "SOURCE_ACCESS_FAILED"
+            )
+            return null
+        }
         if (source == null) {
             DiagnosticObserverStatus.recordObservation(
                 packageName, eventType, contentChangeTypes, observedAtMillis,
@@ -140,17 +148,24 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 )
                 null
             } else {
-                val result = commandBridge.recognize(
-                    packageName = packageName,
-                    eventType = eventType,
-                    contentChangeTypes = contentChangeTypes,
-                    sourceText = sourceText,
-                    masterEnabled = true,
-                    disclosureAccepted = true
-                )
+                val result = if (sourceText.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
+                    null
+                } else {
+                    commandBridge.recognize(
+                        packageName = packageName,
+                        eventType = eventType,
+                        contentChangeTypes = contentChangeTypes,
+                        sourceText = sourceText,
+                        masterEnabled = true,
+                        disclosureAccepted = true
+                    )
+                }
+                val outcome = if (sourceText.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
+                    "SOURCE_TEXT_TOO_LARGE: exceeds 100,000-character parser limit"
+                } else describeResult(result)
                 DiagnosticObserverStatus.recordObservation(
                     packageName, eventType, contentChangeTypes, observedAtMillis,
-                    sourceText, describeResult(result)
+                    sourceText, outcome
                 )
                 result
             }
