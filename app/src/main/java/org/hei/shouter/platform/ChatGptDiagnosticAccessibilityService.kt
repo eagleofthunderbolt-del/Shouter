@@ -175,9 +175,11 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 result
             }
         } catch (_: RuntimeException) {
-            recordEventTextFallback(
-                event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_READ_OR_PARSE_FAILED"
+            DiagnosticObserverStatus.recordObservation(
+                packageName, eventType, contentChangeTypes, observedAtMillis,
+                null, "SOURCE_READ_OR_PARSE_FAILED; EVENT_TEXT_NOT_READ"
             )
+            null
         } finally {
             releaseSourceNode(source)
         }
