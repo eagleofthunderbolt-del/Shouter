@@ -104,10 +104,8 @@ class ShouterRuntimePreferences(context: Context) {
         }
     }
 
-    private fun storedBoolean(key: String): StoredBooleanState {
-        if (!prefs.contains(key)) return StoredBooleanState.Missing
-        return StoredBooleanState.read { prefs.getBoolean(key, false) }
-    }
+    private fun storedBoolean(key: String): StoredBooleanState =
+        StoredBooleanState.read(prefs.contains(key)) { prefs.getBoolean(key, false) }
 
     private fun writeAndVerify(key: String, value: Boolean) {
         check(prefs.edit().putBoolean(key, value).commit()) { "Could not persist $key" }
