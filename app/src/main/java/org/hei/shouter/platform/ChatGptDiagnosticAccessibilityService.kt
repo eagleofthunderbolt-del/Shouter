@@ -276,7 +276,7 @@ object DiagnosticObserverStatus {
         notifyButContinueCommandsRecognized = 0
     }
 
-    private const val MAX_OBSERVATIONS = 25
+    private const val MAX_OBSERVATIONS = 100
     private const val MAX_RECORDED_TEXT_CHARACTERS = 100_000
 
     @Synchronized
