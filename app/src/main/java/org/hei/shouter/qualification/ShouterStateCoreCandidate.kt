@@ -25,11 +25,13 @@ sealed interface ShouterParseResult {
 }
 
 /**
- * Parses a command on its own final nonblank line.
+ * Parses one Shouter command occupying a complete line anywhere in the
+ * designated assistant-authored message. Other assistant text may precede
+ * or follow that line. The literal // must directly precede the command name.
  *
- * The literal // must directly precede the command name. Notification payload
- * is the exact text inside the final parenthesized pair. No generation-finality
- * or response-completion prerequisite is part of this parser contract.
+ * Notification payload is the exact text inside the outer parenthesized pair.
+ * No generation-finality or response-completion prerequisite is part of this
+ * parser contract.
  */
 object ShouterCommandParserCandidate {
     private const val CONTINUE = "//Shouter-NotifyButContinue"
@@ -37,13 +39,17 @@ object ShouterCommandParserCandidate {
     private const val DEACTIVATING = "//Shouter-ImDeactivating"
 
     fun parse(snapshot: String): ShouterParseResult {
-        val text = snapshot.trimEnd()
-        if (text.isEmpty()) return ShouterParseResult.NoCommand
+        if (snapshot.isEmpty()) return ShouterParseResult.NoCommand
+        val commandLines = snapshot.split('\n')
+            .map { it.removeSuffix("\r") }
+            .filter { it.startsWith("//Shouter-") }
 
-        val lineStart = text.lastIndexOf('\n') + 1
-        val commandLine = text.substring(lineStart).removeSuffix("\r")
-        if (!commandLine.startsWith("//Shouter-")) return ShouterParseResult.NoCommand
+        if (commandLines.isEmpty()) return ShouterParseResult.NoCommand
+        if (commandLines.size > 1) {
+            return ShouterParseResult.Rejected("Only one Shouter command line is allowed per message")
+        }
 
+        val commandLine = commandLines.single()
         return when {
             commandLine == DEACTIVATING ->
                 ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.IM_DEACTIVATING))

@@ -6,10 +6,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShouterStateCoreCandidateTest {
-    @Test fun parsesExactPrefixedCommandsAndPayload() {
+    @Test fun parsesCommandsOnCompleteLinesAnywhereInAssistantMessage() {
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_BUT_CONTINUE, "New task received")),
-            ShouterCommandParserCandidate.parse("answer\n//Shouter-NotifyButContinue (New task received)")
+            ShouterCommandParserCandidate.parse("answer before\n//Shouter-NotifyButContinue (New task received)\nadditional answer after")
         )
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "App is complete")),
@@ -17,26 +17,34 @@ class ShouterStateCoreCandidateTest {
         )
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.IM_DEACTIVATING)),
-            ShouterCommandParserCandidate.parse("//Shouter-ImDeactivating")
+            ShouterCommandParserCandidate.parse("text before\n//Shouter-ImDeactivating\ntext after")
         )
     }
 
     @Test fun preservesPayloadTextIncludingNestedParentheses() {
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "Build (v2) complete")),
-            ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (Build (v2) complete)")
+            ShouterCommandParserCandidate.parse("before\n//Shouter-NotifyOwner (Build (v2) complete)\nafter")
         )
     }
 
-    @Test fun ordinaryTextAndNonFinalCommandLineDoNothing() {
+    @Test fun ordinaryTextAndInlineMentionsDoNothing() {
         assertEquals(ShouterParseResult.NoCommand, ShouterCommandParserCandidate.parse("ordinary response"))
         assertEquals(
             ShouterParseResult.NoCommand,
-            ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (not terminal)\nmore text")
+            ShouterCommandParserCandidate.parse("quoted example: //Shouter-NotifyOwner (not a command)")
         )
         assertEquals(
             ShouterParseResult.NoCommand,
-            ShouterCommandParserCandidate.parse("quoted example: //Shouter-NotifyOwner (not a command)")
+            ShouterCommandParserCandidate.parse("text\n //Shouter-ImDeactivating\ntext")
+        )
+    }
+
+    @Test fun multipleCommandLinesAreRejected() {
+        assertTrue(
+            ShouterCommandParserCandidate.parse(
+                "//Shouter-ImDeactivating\ntext\n//Shouter-NotifyOwner (x)"
+            ) is ShouterParseResult.Rejected
         )
     }
 
@@ -50,7 +58,6 @@ class ShouterStateCoreCandidateTest {
         assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (x (y)") is ShouterParseResult.Rejected)
         assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (x) (y)") is ShouterParseResult.Rejected)
         assertTrue(ShouterCommandParserCandidate.parse("//Shouter-Unknown (x)") is ShouterParseResult.Rejected)
-        assertTrue(ShouterCommandParserCandidate.parse(" //Shouter-ImDeactivating") is ShouterParseResult.NoCommand)
     }
 
     @Test fun notifyButContinueNotifiesAndKeepsMasterOn() {

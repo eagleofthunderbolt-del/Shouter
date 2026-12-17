@@ -7,22 +7,18 @@ Status: **QUALIFICATION EVIDENCE ONLY**. This candidate is not wired into the ap
 - Master Shouter ON/OFF. Master OFF suppresses observation-driven actions, notifications, composer insertion and Auto Follow.
 - Auto Follow has an independent ON/OFF preference. Master OFF overrides it.
 - Commands use the literal // prefix immediately before the command name.
+- A command must occupy a complete line anywhere in the designated assistant-authored message. Assistant text may appear before or after it (Owner decision: Option B, 2026-12-17).
 - //Shouter-NotifyButContinue (text) requests a notification containing exactly the parenthesized payload and leaves master ON.
 - //Shouter-NotifyOwner (text) requests the payload notification first, then turns master OFF.
 - //Shouter-ImDeactivating requests insertion of exactly "Wake up and read".
 - No response-completion or generation-finality prerequisite.
 - No inferred Send, draft replacement or focus behavior.
 
-## Candidate grammar under review
+## Candidate grammar
 
-The parser candidate currently accepts a command on its own final nonblank line. This is a provisional conservative placement rule, not a confirmed Owner requirement. A notification payload must be nonblank and enclosed in one balanced outer pair of parentheses. Inner parentheses are preserved as payload text and must balance; unmatched closing/opening delimiters and trailing text after a closed payload are rejected. Unknown or malformed //Shouter- lines are rejected; ordinary text and non-final command-like lines produce no command.
+The parser recognizes exactly one command line in a designated assistant-authored message. The command must occupy the complete line, with no leading or trailing non-command text on that line; other assistant text may precede or follow it. Inline mentions embedded in prose are not commands. Multiple command lines in one message are rejected as ambiguous.
 
-**Open Owner decision: command placement.** The Owner specified that commands begin with literal // immediately before the command name and gave examples, but did not explicitly specify the allowed position within the designated assistant message. These are the concrete alternatives submitted for decision:
-- **A — Standalone final line (current provisional parser):** command must occupy the final nonblank line of the assistant message; preceding explanatory text is allowed.
-- **B — Standalone line anywhere:** command must occupy a complete line, but may be followed by additional assistant text.
-- **C — Inline occurrence:** command may be recognized anywhere in the designated assistant-message text when the literal // directly precedes the command name, including within a line.
-
-Until the Owner selects a rule, retain A only as an unapproved conservative qualification assumption. Do not silently promote it to product grammar. No response-completion or generation-finality signal is required.
+A notification payload must be nonblank and enclosed in one balanced outer pair of parentheses. Inner parentheses are preserved as payload text and must balance; unmatched closing/opening delimiters, multiple top-level parenthesized groups and trailing text after a closed payload are rejected. Unknown or malformed //Shouter- lines are rejected. No response-completion or generation-finality signal is required.
 
 ## State/effect contract
 
@@ -37,14 +33,16 @@ Until the Owner selects a rule, retain A only as an unapproved conservative qual
 ## Deterministic acceptance vectors
 
 1. Parse all three exact examples and extract exact notification bodies.
-2. Preserve nested parentheses in payload text.
-3. Ordinary text, quoted inline mentions and non-final command-like lines do not execute.
-4. Missing/blank/malformed payload and unknown prefixed commands are rejected.
-5. NotifyButContinue notifies and leaves master ON.
-6. NotifyOwner notification effect precedes master OFF.
-7. Master OFF suppresses all three command actions.
-8. Auto Follow can be disabled independently; master OFF overrides it; manual master ON restores the stored Auto Follow preference.
-9. ImDeactivating inserts the exact string and follows the composer only when Auto Follow is active.
+2. Recognize command lines with assistant text both before and after the command.
+3. Preserve nested parentheses in payload text.
+4. Ordinary text, quoted inline mentions and indented command-like lines do not execute.
+5. Multiple command lines in one message are rejected as ambiguous.
+6. Missing/blank/malformed payload and unknown prefixed commands are rejected.
+7. NotifyButContinue notifies and leaves master ON.
+8. NotifyOwner notification effect precedes master OFF.
+9. Master OFF suppresses all three command actions.
+10. Auto Follow can be disabled independently; master OFF overrides it; manual master ON restores the stored Auto Follow preference.
+11. ImDeactivating inserts the exact string and follows the composer only when Auto Follow is active.
 
 ## Boundaries and verification
 
