@@ -111,7 +111,7 @@ class ShouterCommandIngressTest {
                 ShouterExecutionResult.OwnerNotificationRequested("active payload", true)
             ),
             ingress().accept(
-                observation("> quoted text\\n> //Shouter-NotifyOwner (active payload)")
+                observation("> quoted text\n> //Shouter-NotifyOwner (active payload)")
             )
         )
     }
