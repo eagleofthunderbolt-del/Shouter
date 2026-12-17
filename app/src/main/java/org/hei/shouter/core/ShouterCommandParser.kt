@@ -2,7 +2,7 @@ package org.hei.shouter.core
 
 /**
  * Parses the Owner-approved command grammar from a supplied conversation-text snapshot.
- * A command must be a standalone, column-zero line beginning exactly with > //Shouter-.
+ * A command must be a standalone, column-zero line beginning exactly with //Shouter-.
  * Nested blockquotes and fenced code are ignored; the reserved single-prefix command line is always active. No generation-completion gate or platform effects.
  */
 enum class ShouterAction { INSERT_ACTIVATION_TEXT, NOTIFY_OWNER, NOTIFY_BUT_CONTINUE }
@@ -44,7 +44,7 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
         }
 
         val active = activeLines.single()
-        val commandText = active.text.removePrefix("> //").trimEnd()
+        val commandText = active.text.removePrefix("//").trimEnd()
         val matches = commands.filter { candidate ->
             commandText == candidate.token ||
                 (commandText.startsWith(candidate.token) &&
@@ -82,7 +82,7 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
     }
 
     /**
-     * The reserved single-prefix command marker takes precedence over ordinary quote context.
+     * The reserved column-zero //Shouter- marker is active; Markdown blockquotes and fenced code are ignored.
      * Nested blockquotes and fenced code are not active command lines.
      * CRLF input is normalized per line before fence matching.
      */
@@ -121,7 +121,7 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
                 continue
             }
 
-            if (line.startsWith("> //Shouter-")) {
+            if (line.startsWith("//Shouter-")) {
                 // This exact single-prefix form is reserved command syntax, not ordinary quote prose.
                 active += ActiveCommandLine(index, line)
                 continue
