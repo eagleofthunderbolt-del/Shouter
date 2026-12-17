@@ -27,7 +27,8 @@ sealed interface ShouterParseResult {
 /**
  * Parses one Shouter command occupying a complete line anywhere in the
  * conversation-content snapshot. Other conversation text may precede or
- * follow that line. The literal // must directly precede the command name.
+ * follow that line. Quoted blockquote lines and fenced code blocks are ignored.
+ * The literal // must directly precede the command name.
  *
  * Notification payload is the exact text inside the outer parenthesized pair.
  * No generation-finality or response-completion prerequisite is part of this
@@ -40,9 +41,7 @@ object ShouterCommandParserCandidate {
 
     fun parse(snapshot: String): ShouterParseResult {
         if (snapshot.isEmpty()) return ShouterParseResult.NoCommand
-        val commandLines = snapshot.split('\n')
-            .map { it.removeSuffix("\r") }
-            .filter { it.startsWith("//Shouter-") }
+        val commandLines = activeCommandLines(snapshot)
 
         if (commandLines.isEmpty()) return ShouterParseResult.NoCommand
         if (commandLines.size > 1) {
@@ -61,6 +60,35 @@ object ShouterCommandParserCandidate {
                 ShouterParseResult.Rejected("Notification command requires a parenthesized payload")
             else -> ShouterParseResult.Rejected("Unknown or malformed Shouter command")
         }
+    }
+
+    private fun activeCommandLines(snapshot: String): List<String> {
+        val commands = mutableListOf<String>()
+        var fenceCharacter: Char? = null
+        var fenceLength = 0
+
+        for (rawLine in snapshot.split('\n')) {
+            val line = rawLine.removeSuffix("\r")
+            val fenceMatch = Regex("^ {0,3}(`{3,}|~{3,}).*$").matchEntire(line)
+            if (fenceMatch != null) {
+                val marker = fenceMatch.groupValues[1]
+                val markerChar = marker.first()
+                if (fenceCharacter == null) {
+                    fenceCharacter = markerChar
+                    fenceLength = marker.length
+                } else if (markerChar == fenceCharacter && marker.length >= fenceLength) {
+                    fenceCharacter = null
+                    fenceLength = 0
+                }
+                continue
+            }
+            if (fenceCharacter != null) continue
+
+            // Markdown blockquote content is explanatory text, never an active command.
+            if (line.startsWith(">")) continue
+            if (line.startsWith("//Shouter-")) commands += line
+        }
+        return commands
     }
 
     private fun parseNotification(
