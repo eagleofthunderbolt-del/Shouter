@@ -58,6 +58,22 @@ class BoundedConversationSnapshotBuilderTest {
         )
     }
 
+    @Test fun oversizedCharSequenceIsRejectedBeforeCharactersAreRead() {
+        val oversized = object : CharSequence {
+            override val length: Int = Int.MAX_VALUE
+            override fun get(index: Int): Char = throw AssertionError("Characters must not be read")
+            override fun subSequence(startIndex: Int, endIndex: Int): CharSequence =
+                throw AssertionError("Sequence must not be materialized")
+            override fun toString(): String =
+                throw AssertionError("Sequence must not be converted to String")
+        }
+        assertEquals(
+            ConversationCaptureResult.Incomplete("text character limit reached"),
+            BoundedConversationSnapshotBuilder(maxTextCharacters = 10)
+                .capture(Node(oversized))
+        )
+    }
+
     @Test fun nodeLimitRejectsWhenChildrenRemain() {
         val root = Node("root", listOf(Node("one"), Node("two")))
         assertEquals(
