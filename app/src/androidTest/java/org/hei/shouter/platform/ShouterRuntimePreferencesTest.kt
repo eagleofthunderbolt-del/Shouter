@@ -47,6 +47,16 @@ class ShouterRuntimePreferencesTest {
         assertFalse(preferences.masterEnabled())
     }
 
+    @Test fun corruptWrongTypedLegacyStateFailsClosedAndPersistsMasterOff() {
+        clearStores()
+        context.getSharedPreferences("shouter_owner_control", Context.MODE_PRIVATE)
+            .edit().putString("owner_pause_active", "not-a-boolean").commit()
+        val preferences = ShouterRuntimePreferences(context)
+        preferences.migrateLegacyStateIfNeeded()
+        assertFalse(preferences.masterEnabled())
+        assertFalse(ShouterRuntimePreferences(context).masterEnabled())
+    }
+
     @Test fun masterStatePersistsAcrossRuntimeRecreation() {
         clearStores()
         val preferences = ShouterRuntimePreferences(context)

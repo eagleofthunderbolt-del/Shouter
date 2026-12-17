@@ -23,10 +23,11 @@ class ShouterRuntimePreferences(context: Context) {
     @Synchronized fun migrateLegacyStateIfNeeded() {
         if (prefs.contains(KEY_MASTER)) return
         val legacy = app.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
-        val migratedMaster = if (!legacy.contains(LEGACY_PAUSED)) {
+        // A corrupt or wrong-typed legacy value is not permission to activate the runtime.
+        val migratedMaster = try {
+            if (!legacy.contains(LEGACY_PAUSED)) false else !legacy.getBoolean(LEGACY_PAUSED, true)
+        } catch (_: ClassCastException) {
             false
-        } else {
-            !legacy.getBoolean(LEGACY_PAUSED, true)
         }
         check(prefs.edit()
             .putBoolean(KEY_MASTER, migratedMaster)

@@ -5,12 +5,17 @@ import android.os.Build
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import org.hei.shouter.core.AutoFollowController
+import org.hei.shouter.core.ConversationMessageSnapshots
+import org.hei.shouter.core.ConversationViewportCandidate
+import org.hei.shouter.core.ConversationViewportSelector
 
 /** Opt-in ChatGPT Android adapter. It does not send messages or persist captured conversation text. */
 class ChatGptAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
     private lateinit var notifications: OwnerNotificationDelivery
-    private var previousSnapshot: String? = null
+    private val autoFollowController = AutoFollowController()
+    private var previousMessages: List<String>? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -22,59 +27,102 @@ class ChatGptAccessibilityService : AccessibilityService() {
         event ?: return
         if (event.packageName?.toString() != CHATGPT_PACKAGE) return
         if (!::preferences.isInitialized || !preferences.masterEnabled()) {
-            previousSnapshot = null
+            previousMessages = null
             return
         }
         val root = rootInActiveWindow ?: return
         if (root.packageName?.toString() != CHATGPT_PACKAGE) return
-        val snapshot = readVisibleText(root)
-        if (snapshot.isBlank()) return
-        val previous = previousSnapshot
-        if (snapshot == previous) return
-        if (previous == null) {
-            previousSnapshot = snapshot
-            return
-        }
-        previousSnapshot = snapshot
 
-        when (val parsed = OwnerApprovedCommandParser.parse(snapshot)) {
-            OwnerCommandParse.None -> Unit
-            is OwnerCommandParse.Rejected -> Unit
-            is OwnerCommandParse.Accepted -> {
-                if (previous != null && previous.lineSequence().any { it == parsed.value.activeLine }) return
-                when (parsed.value.command) {
-                    OwnerCommand.INSERT_ACTIVATION_TEXT -> insertActivationText(root)
-                    OwnerCommand.NOTIFY_OWNER -> {
-                        try {
-                            notifications.deliver(requireNotNull(parsed.value.payload))
-                        } finally {
-                            preferences.setMasterEnabled(false)
-                            previousSnapshot = null
+        val viewport = findConversationViewport(root)
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED && viewport != null) {
+            autoFollowController.onUserViewportChanged(isAtBottom(viewport))
+        }
+
+        val messages = viewport?.let(::readConversationMessages).orEmpty()
+        if (messages.isNotEmpty()) {
+            val previous = previousMessages
+            if (previous == null) {
+                // Initial window contents are a baseline, never a command trigger.
+                previousMessages = messages
+            } else {
+                messages.forEachIndexed { index, message ->
+                    if (!preferences.masterEnabled()) return@forEachIndexed
+                    if (previous.getOrNull(index) == message) return@forEachIndexed
+                    when (val parsed = OwnerApprovedCommandParser.parse(message)) {
+                        OwnerCommandParse.None, is OwnerCommandParse.Rejected -> Unit
+                        is OwnerCommandParse.Accepted -> when (parsed.value.command) {
+                            OwnerCommand.INSERT_ACTIVATION_TEXT -> insertActivationText(root)
+                            OwnerCommand.NOTIFY_OWNER -> {
+                                try {
+                                    notifications.deliver()
+                                } finally {
+                                    preferences.setMasterEnabled(false)
+                                    previousMessages = null
+                                }
+                            }
+                            OwnerCommand.NOTIFY_BUT_CONTINUE -> notifications.deliver()
                         }
                     }
-                    OwnerCommand.NOTIFY_BUT_CONTINUE ->
-                        notifications.deliver(requireNotNull(parsed.value.payload))
                 }
+                if (preferences.masterEnabled()) previousMessages = messages
             }
         }
 
         if (preferences.masterEnabled() && preferences.autoFollowEnabled() &&
-            event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-        ) followLatestContent(root)
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+            autoFollowController.shouldFollowOutputUpdate()
+        ) {
+            viewport?.let(::followLatestContent)
+        }
     }
 
     override fun onInterrupt() = Unit
 
-    private fun readVisibleText(root: AccessibilityNodeInfo): String {
-        val lines = linkedSetOf<String>()
+    private fun findConversationViewport(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        data class Candidate(val node: AccessibilityNodeInfo, val model: ConversationViewportCandidate)
+        val candidates = mutableListOf<Candidate>()
+        fun visit(node: AccessibilityNodeInfo, depth: Int) {
+            if (depth > MAX_DEPTH) return
+            if (node.isScrollable) {
+                var messageChildren = 0
+                for (i in 0 until node.childCount) {
+                    val child = node.getChild(i) ?: continue
+                    if (readVisibleText(child).isNotBlank()) messageChildren++
+                }
+                candidates += Candidate(
+                    node,
+                    ConversationViewportCandidate(node.viewIdResourceName, depth, true, messageChildren)
+                )
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let { visit(it, depth + 1) }
+        }
+        visit(root, 0)
+        val selected = ConversationViewportSelector.select(candidates.map { it.model }) ?: return null
+        return candidates.firstOrNull { it.model == selected }?.node
+    }
+
+    private fun readConversationMessages(viewport: AccessibilityNodeInfo): List<String> {
+        val childFragments = mutableListOf<List<String>>()
+        for (i in 0 until viewport.childCount) {
+            val child = viewport.getChild(i) ?: continue
+            val fragments = readVisibleTextFragments(child)
+            if (fragments.isNotEmpty()) childFragments += fragments
+        }
+        return ConversationMessageSnapshots.fromDirectChildTextFragments(childFragments).map { it.text }
+    }
+
+    private fun readVisibleText(node: AccessibilityNodeInfo): String =
+        readVisibleTextFragments(node).joinToString("\n")
+
+    private fun readVisibleTextFragments(root: AccessibilityNodeInfo): List<String> {
+        val fragments = linkedSetOf<String>()
         var visited = 0
         fun visit(node: AccessibilityNodeInfo, depth: Int) {
-            if (depth > 20 || visited >= MAX_NODES || lines.sumOf { it.length } > MAX_TEXT_CHARS) return
+            if (depth > MAX_DEPTH || visited >= MAX_NODES || fragments.sumOf { it.length } > MAX_TEXT_CHARS) return
             visited++
-            // Never interpret text being typed in the user's composer as conversation content.
             if (node.isVisibleToUser && !node.isPassword && !node.isEditable) {
-                node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let(lines::add)
-                node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let(lines::add)
+                node.text?.toString()?.trim()?.takeIf(String::isNotEmpty)?.let(fragments::add)
+                node.contentDescription?.toString()?.trim()?.takeIf(String::isNotEmpty)?.let(fragments::add)
             }
             for (i in 0 until node.childCount) {
                 if (visited >= MAX_NODES) break
@@ -82,7 +130,16 @@ class ChatGptAccessibilityService : AccessibilityService() {
             }
         }
         visit(root, 0)
-        return lines.joinToString("\n").take(MAX_TEXT_CHARS)
+        return fragments.toList()
+    }
+
+    private fun isAtBottom(viewport: AccessibilityNodeInfo): Boolean =
+        viewport.maxScrollY <= 0 || viewport.scrollY >= viewport.maxScrollY - SCROLL_BOTTOM_TOLERANCE
+
+    private fun followLatestContent(viewport: AccessibilityNodeInfo) {
+        repeat(MAX_FOLLOW_SCROLLS) {
+            if (!viewport.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) return
+        }
     }
 
     private fun insertActivationText(root: AccessibilityNodeInfo) {
@@ -105,24 +162,13 @@ class ChatGptAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun followLatestContent(root: AccessibilityNodeInfo) {
-        findScrollable(root, 0)?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-    }
-
-    private fun findScrollable(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
-        if (depth > 18) return null
-        if (node.isScrollable) return node
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            findScrollable(child, depth + 1)?.let { return it }
-        }
-        return null
-    }
-
     companion object {
         const val CHATGPT_PACKAGE = "com.openai.chatgpt"
         private const val ACTIVATION_TEXT = "Wake up and read"
         private const val MAX_NODES = 600
         private const val MAX_TEXT_CHARS = 24_000
+        private const val MAX_DEPTH = 20
+        private const val MAX_FOLLOW_SCROLLS = 12
+        private const val SCROLL_BOTTOM_TOLERANCE = 24
     }
 }

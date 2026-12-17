@@ -15,12 +15,12 @@ sealed class OwnerNotificationDeliveryResult {
     data class Failed(val reason: String) : OwnerNotificationDeliveryResult()
 }
 
-/** Private local Owner alert carrying the exact command payload. */
+/** Delivers a generic Owner alert. Conversation and command content never enters notification data. */
 class OwnerNotificationDelivery(context: Context) {
     private val appContext = context.applicationContext
     private val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-    fun deliver(body: String): OwnerNotificationDeliveryResult {
+    fun deliver(): OwnerNotificationDeliveryResult {
         return try {
             ensureChannel()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -33,8 +33,7 @@ class OwnerNotificationDelivery(context: Context) {
                 val notification = Notification.Builder(appContext, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.ic_dialog_info)
                     .setContentTitle("Shouter needs your attention")
-                    .setContentText(body)
-                    .setStyle(Notification.BigTextStyle().bigText(body))
+                    .setContentText(GENERIC_NOTIFICATION_TEXT)
                     .setCategory(Notification.CATEGORY_STATUS)
                     .setVisibility(Notification.VISIBILITY_PRIVATE)
                     .setAutoCancel(true)
@@ -62,6 +61,7 @@ class OwnerNotificationDelivery(context: Context) {
 
     companion object {
         const val CHANNEL_ID = "shouter_owner_alerts"
-        private const val NOTIFICATION_ID = 4101
+        const val NOTIFICATION_ID = 4101
+        const val GENERIC_NOTIFICATION_TEXT = "A Shouter event is ready for review."
     }
 }
