@@ -98,13 +98,13 @@ class ShouterCommandParserTest {
 
     @Test fun topLevelUnorderedListTerminatesQuotedParagraphBeforeActiveCommand() {
         val result = parser.parse(
-            "> quoted paragraph\\n- a new top-level list item\\n> //$notifyOwner (active command)"
+            "> quoted paragraph\n- a new top-level list item\n> //$notifyOwner (active command)"
         )
         assertEquals(
             CommandParseResult.Recognized(
                 ShouterAction.NOTIFY_OWNER,
                 notifyOwner,
-                "> quoted paragraph\\n- a new top-level list item",
+                "> quoted paragraph\n- a new top-level list item",
                 "active command"
             ),
             result
@@ -113,13 +113,13 @@ class ShouterCommandParserTest {
 
     @Test fun topLevelOrderedListTerminatesQuotedParagraphBeforeActiveCommand() {
         val result = parser.parse(
-            "> quoted paragraph\\n1. a new top-level list item\\n> //$notifyOwner (active command)"
+            "> quoted paragraph\n1. a new top-level list item\n> //$notifyOwner (active command)"
         )
         assertEquals(
             CommandParseResult.Recognized(
                 ShouterAction.NOTIFY_OWNER,
                 notifyOwner,
-                "> quoted paragraph\\n1. a new top-level list item",
+                "> quoted paragraph\n1. a new top-level list item",
                 "active command"
             ),
             result
