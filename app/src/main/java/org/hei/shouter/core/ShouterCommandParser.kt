@@ -3,7 +3,7 @@ package org.hei.shouter.core
 /**
  * Parses the Owner-approved command grammar from a supplied conversation-text snapshot.
  * A command must be a standalone, column-zero line beginning exactly with > //Shouter-.
- * Ordinary blockquotes and fenced code are ignored. No generation-completion gate or platform effects.
+ * Nested blockquotes and fenced code are ignored; the reserved single-prefix command line is always active. No generation-completion gate or platform effects.
  */
 enum class ShouterAction { INSERT_ACTIVATION_TEXT, NOTIFY_OWNER, NOTIFY_BUT_CONTINUE }
 
@@ -82,13 +82,12 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
     }
 
     /**
-     * The reserved command marker is itself a blockquote-looking prefix.
-     * A top-level fenced block terminates an ordinary quoted paragraph.
+     * The reserved single-prefix command marker takes precedence over ordinary quote context.
+     * Nested blockquotes and fenced code are not active command lines.
      * CRLF input is normalized per line before fence matching.
      */
     private fun collectActiveCommandLines(lines: List<String>): List<ActiveCommandLine> {
         val active = mutableListOf<ActiveCommandLine>()
-        var ordinaryBlockquoteParagraphActive = false
         var fenceCharacter: Char? = null
         var fenceLength = 0
 
@@ -106,7 +105,6 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
                     if (marker.first() == fenceCharacter && marker.length >= fenceLength) {
                         fenceCharacter = null
                         fenceLength = 0
-                        ordinaryBlockquoteParagraphActive = false
                     }
                 }
                 continue
@@ -117,8 +115,6 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
                 val marker = openingMatch.groupValues[1]
                 val infoString = openingMatch.groupValues[2]
                 if (marker.first().code != 96 || 96.toChar() !in infoString) {
-                    // A fenced block is a block boundary, not a lazy continuation.
-                    ordinaryBlockquoteParagraphActive = false
                     fenceCharacter = marker.first()
                     fenceLength = marker.length
                 }
@@ -126,21 +122,13 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
             }
 
             if (line.startsWith("> //Shouter-")) {
-                if (!ordinaryBlockquoteParagraphActive) {
-                    active += ActiveCommandLine(index, line)
-                }
+                // This exact single-prefix form is reserved command syntax, not ordinary quote prose.
+                active += ActiveCommandLine(index, line)
                 continue
             }
 
-            if (line.startsWith(">")) {
-                ordinaryBlockquoteParagraphActive = true
-                continue
-            }
-            if (line.isBlank()) {
-                ordinaryBlockquoteParagraphActive = false
-                continue
-            }
-            if (ordinaryBlockquoteParagraphActive) continue
+            // All other blockquote-looking lines, including nested > > commands, are ordinary text.
+            if (line.startsWith(">")) continue
         }
         return active
     }
