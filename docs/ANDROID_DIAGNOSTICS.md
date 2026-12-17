@@ -9,18 +9,21 @@ The diagnostic AccessibilityService uses a narrow, single-node text path:
 - For `TYPE_WINDOW_CONTENT_CHANGED`, it proceeds only when `CONTENT_CHANGE_TYPE_TEXT` is present.
 - After master and disclosure gates pass, it first reads only `event.source.text`. If that source is unavailable or has null text on a `TYPE_VIEW_TEXT_CHANGED` event, it may use exactly one item from that event's own `text` list.
 - Multiple event text items are treated as ambiguous and rejected; Shouter never joins fragments. This avoids reading composer/input text from editable fields.
-- It does not call `getRootInActiveWindow()`, inspect sibling or child nodes, walk a hierarchy, inspect window titles, or combine text across events.
+- For command recognition it does not inspect sibling or child nodes, walk a hierarchy, inspect window titles, or combine text across events. The `ImDeactivating` effect separately obtains the active window root only to locate the currently focused input with `findFocus(FOCUS_INPUT)`; it does not traverse children or siblings.
 - Source-node handles are released immediately after reading.
 - A process-local monotonic rate limiter permits at most one eligible event every 500 ms (two per second), checked before `event.source` is obtained. Events inside the interval are dropped and counted; throttling therefore reduces node reads and parser work, but can miss a command during rapid UI updates.
 - Android's `notificationTimeout` is also set to 500 ms. The application limiter is a separate hard cap, not a guarantee that Android will deliver one event per interval.
 - Source text is bounded to 100,000 characters and passed directly to the shared `ShouterCommandParser`.
+- Recognized `ImDeactivating` commands are passed with their `CommandOrigin` to the effect coordinator. The Android composer adapter targets only the focused input in the same package as the command event.
+- The adapter requires the target to be editable, focused, and empty. It reads only `target.text.length` to avoid overwriting an existing draft; it never converts, logs, or retains the existing input text. A null/unreadable text value is rejected.
+- For an empty target it requests `ACTION_SET_TEXT` with exactly `Wake up and read`. This is a text insertion request only; it never invokes a send/submit action. If no eligible focused input exists, the insertion is rejected.
 - The latest 100 eligible observations are retained in a process-local in-memory ring buffer.
 - Each observation includes app package, event type, content-change flags, timestamp, observed event/source text (first 100,000 characters maximum), whether that text was truncated, and parser outcome (`NO_COMMAND`, `REJECTED`, `RECOGNIZED`, or a source/rate-limit status).
 - Rate-limited events are recorded with an explicit skipped status; their source text is not read.
 - Copy diagnostics includes the observed text. It can therefore contain private page or conversation content and should be shared carefully.
 - Clear history erases both observations and counters. The log is not written to disk or transmitted.
 
-Master Shouter and affirmative Accessibility disclosure consent must both be enabled before the service inspects event metadata or obtains a source node. Fresh-install master and consent defaults remain OFF. The observed-text diagnostic disclosure is versioned; acceptance of older disclosures is invalidated whenever the observation scope changes. On upgrade, Master becomes effectively OFF until the Owner accepts the revised disclosure and separately turns Master ON. Accepting the revised disclosure itself always writes Master OFF. The service is never enabled automatically; the Owner must manually enable it in Android Accessibility Settings.
+Master Shouter and affirmative Accessibility disclosure consent must both be enabled before the service inspects event metadata or obtains a source node. Fresh-install master and consent defaults remain OFF. The accessibility disclosure is versioned; acceptance of older disclosures is invalidated whenever the observation or composer-access scope changes. On upgrade, Master becomes effectively OFF until the Owner accepts the revised disclosure and separately turns Master ON. Accepting the revised disclosure itself always writes Master OFF. The service is never enabled automatically; the Owner must manually enable it in Android Accessibility Settings.
 
 The diagnostic report is now an observation record, not merely a counter dump. Each retained entry says what app/event was received, what text was exposed by that one source node, and what the parser concluded. Entries are bounded to the most recent 100, with source text capped at 100,000 characters each. A truncated entry is explicitly marked. Events skipped by the rate limiter show that source text was not read. Copying diagnostics deliberately exports the observed text to the clipboard, so the report may contain private page or conversation content. Clear history removes all entries and counters.
 
@@ -42,7 +45,7 @@ The instrumentation suite verifies:
 - Event subscription includes `TYPE_WINDOW_CONTENT_CHANGED` and `TYPE_VIEW_TEXT_CHANGED`.
 - `canRetrieveWindowContent=true` is required only to read the event's single source node.
 - `canRequestFilterKeyEvents=false`.
-- The package filter is exactly `com.openai.chatgpt`.
+- The package allowlist contains exactly `com.openai.chatgpt` and `com.android.chrome`.
 - The Owner controls Activity launches in the emulator.
 - The service manifest allowlist contains exactly ChatGPT and Chrome.
 - The Clear history control resets all process-local diagnostic counters and observation entries.
@@ -52,7 +55,7 @@ The instrumentation suite verifies:
 - Old counters-only consent is invalidated; accepting the revised disclosure does not reactivate Master.
 - Auto Follow requires an explicit ON/OFF choice and persists both values.
 
-JVM tests verify the single-source-text bridge, package/event/content-change filtering, master/consent gating, the additional view-text event type, missing and oversized source text, exact parser behavior, and no-action cases. They use synthetic text values, not the live ChatGPT app.
+JVM tests verify the single-source-text bridge, package/event/content-change filtering, master/consent gating, the additional view-text event type, missing and oversized source text, exact parser behavior, origin propagation, origin-aware composer dispatch, and fail-closed composer eligibility for app identity, focus, editability, and empty text. They use synthetic text values, not the live ChatGPT app.
 
 ## Run locally
 
@@ -89,7 +92,7 @@ Only on a dedicated test emulator/device, and only with the Owner's explicit cho
 4. Accept the disclosure and enable master.
 5. Manually enable the service in Android Accessibility Settings.
 6. Open ChatGPT and observe whether text-change events expose a complete command line in one source node.
-7. Copy diagnostics and inspect the actual source-node text and parser result; no notification or composer action is connected.
+7. Copy diagnostics and inspect the actual source-node text and parser result. On a dedicated test device, verify that `ImDeactivating` inserts `Wake up and read` only into an empty, focused input in the same app; verify a non-empty draft is left untouched and no send occurs.
 8. Turn master OFF and verify that further source/event text is not read.
 9. Disable the service in Android Settings after the test.
 
@@ -101,7 +104,7 @@ Do not enable the service on a personal device as part of unattended CI.
 - It does not prove message rendering triggers `CONTENT_CHANGE_TYPE_TEXT` rather than subtree-only changes.
 - It does not identify author/message boundaries or reconstruct content across nodes/events.
 - It does not establish duplicate-event behavior or event timing on a real ChatGPT build. The 500 ms application cap can drop a command-bearing event if it arrives inside the previous event's interval.
-- It does not connect real notification delivery, composer insertion, or Auto Follow.
+- It does not connect real notification delivery or Auto Follow. Composer insertion is implemented but has not yet been validated against the live ChatGPT or Chrome apps.
 - It does not prove physical-device, split-screen, or background-process acceptance.
 
-The next validation question is deliberately small: does ChatGPT expose the complete column-zero `//Shouter-...` command line as the text of one changed source node? If not, stop and reassess the narrowest source; do not silently broaden to whole-window traversal.
+The next validation questions are deliberately small: does ChatGPT expose the complete column-zero `//Shouter-...` command line as the text of one changed source node, and does its focused composer expose a usable empty editable input? If not, stop and reassess; do not silently broaden command recognition to whole-window traversal.
