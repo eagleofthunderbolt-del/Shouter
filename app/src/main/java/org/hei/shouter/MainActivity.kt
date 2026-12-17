@@ -1,12 +1,15 @@
 package org.hei.shouter
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.Toast
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
@@ -133,6 +136,16 @@ class MainActivity : Activity() {
             setPadding(0, 22, 0, 0)
         }
         content.addView(integrationStatus)
+        content.addView(Button(this).apply {
+            id = R.id.copy_diagnostics_button
+            text = "Copy diagnostics"
+            setOnClickListener {
+                val report = buildDiagnosticsReport()
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Shouter diagnostics", report))
+                Toast.makeText(this@MainActivity, "Diagnostics copied", Toast.LENGTH_SHORT).show()
+            }
+        })
 
         setContentView(ScrollView(this).apply { addView(content) })
         renderControls()
