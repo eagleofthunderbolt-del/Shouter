@@ -119,7 +119,7 @@ class ShouterEffectCoordinatorTest {
     @Test fun activationCommandRequestsExactComposerTextWithoutSending() {
         val fixture = Fixture()
         val result = fixture.coordinator.process {
-            ConversationCaptureResult.Complete("//Shouter-ImDeactivating")
+            ConversationCaptureResult.Complete("> //Shouter-ImDeactivating")
         }
         assertEquals(
             ShouterEffectResult.ComposerInsertionRequested(ComposerRequestOutcome.ACCEPTED),
@@ -133,7 +133,7 @@ class ShouterEffectCoordinatorTest {
     @Test fun notifyOwnerDisablesMasterAfterSuccessfulPost() {
         val fixture = Fixture()
         val result = fixture.coordinator.process {
-            ConversationCaptureResult.Complete("//Shouter-NotifyOwner (Need your input)")
+            ConversationCaptureResult.Complete("> //Shouter-NotifyOwner (Need your input)")
         }
         assertEquals(
             ShouterEffectResult.OwnerNotifiedAndDisabled(NotificationOutcome.POSTED, true),
@@ -148,7 +148,7 @@ class ShouterEffectCoordinatorTest {
         val notifications = FakeNotifications().apply { throwOnPost = true }
         val fixture = Fixture(notifications = notifications)
         val result = fixture.coordinator.process {
-            ConversationCaptureResult.Complete("//Shouter-NotifyOwner (Need your input)")
+            ConversationCaptureResult.Complete("> //Shouter-NotifyOwner (Need your input)")
         }
         assertEquals(
             ShouterEffectResult.OwnerNotifiedAndDisabled(NotificationOutcome.FAILED, true),
@@ -162,7 +162,7 @@ class ShouterEffectCoordinatorTest {
         val master = FakeMaster().apply { disableResult = false }
         val fixture = Fixture(master = master)
         val result = fixture.coordinator.process {
-            ConversationCaptureResult.Complete("//Shouter-NotifyOwner (Need your input)")
+            ConversationCaptureResult.Complete("> //Shouter-NotifyOwner (Need your input)")
         }
         assertEquals(
             ShouterEffectResult.OwnerNotifiedAndDisabled(NotificationOutcome.POSTED, false),
@@ -175,7 +175,7 @@ class ShouterEffectCoordinatorTest {
         val master = FakeMaster().apply { disableResult = false }
         val fixture = Fixture(master = master)
         val first = fixture.coordinator.process {
-            ConversationCaptureResult.Complete("//Shouter-NotifyOwner (Need your input)")
+            ConversationCaptureResult.Complete("> //Shouter-NotifyOwner (Need your input)")
         }
         assertTrue(first is ShouterEffectResult.OwnerNotifiedAndDisabled)
 
@@ -191,7 +191,7 @@ class ShouterEffectCoordinatorTest {
             val notifications = FakeNotifications().apply { this.outcome = outcome }
             val fixture = Fixture(notifications = notifications)
             val result = fixture.coordinator.process {
-                ConversationCaptureResult.Complete("//Shouter-NotifyOwner (Need your input)")
+                ConversationCaptureResult.Complete("> //Shouter-NotifyOwner (Need your input)")
             }
             assertEquals(
                 ShouterEffectResult.OwnerNotifiedAndDisabled(outcome, true),
@@ -206,7 +206,7 @@ class ShouterEffectCoordinatorTest {
         val master = FakeMaster().apply { throwOnDisable = true }
         val fixture = Fixture(master = master)
         val result = fixture.coordinator.process {
-            ConversationCaptureResult.Complete("//Shouter-NotifyOwner (Need your input)")
+            ConversationCaptureResult.Complete("> //Shouter-NotifyOwner (Need your input)")
         }
         assertEquals(
             ShouterEffectResult.OwnerNotifiedAndDisabled(NotificationOutcome.POSTED, false),
@@ -219,7 +219,7 @@ class ShouterEffectCoordinatorTest {
         val composer = FakeComposer().apply { throwOnRequest = true }
         val fixture = Fixture(composer = composer)
         val result = fixture.coordinator.process {
-            ConversationCaptureResult.Complete("//Shouter-ImDeactivating")
+            ConversationCaptureResult.Complete("> //Shouter-ImDeactivating")
         }
         assertEquals(
             ShouterEffectResult.ComposerInsertionRequested(ComposerRequestOutcome.FAILED),
@@ -231,7 +231,7 @@ class ShouterEffectCoordinatorTest {
     @Test fun notifyButContinueLeavesMasterEnabled() {
         val fixture = Fixture()
         val result = fixture.coordinator.process {
-            ConversationCaptureResult.Complete("//Shouter-NotifyButContinue (Repeated output)")
+            ConversationCaptureResult.Complete("> //Shouter-NotifyButContinue (Repeated output)")
         }
         assertEquals(
             ShouterEffectResult.NotificationAttempted(NotificationOutcome.POSTED),
@@ -245,7 +245,7 @@ class ShouterEffectCoordinatorTest {
         val fixture = Fixture()
         val result = fixture.coordinator.process {
             ConversationCaptureResult.Complete(
-                "//Shouter-NotifyOwner (First)\n//Shouter-NotifyButContinue (Second)"
+                "> //Shouter-NotifyOwner (First)\n> //Shouter-NotifyButContinue (Second)"
             )
         }
         assertTrue(result is ShouterEffectResult.Rejected)
@@ -269,7 +269,7 @@ class ShouterEffectCoordinatorTest {
             fixture.composer
         )
         val result = coordinator.process {
-            ConversationCaptureResult.Complete("//Shouter-ImDeactivating")
+            ConversationCaptureResult.Complete("> //Shouter-ImDeactivating")
         }
         assertEquals(ShouterEffectResult.MasterOff, result)
         assertTrue(fixture.composer.requests.isEmpty())
