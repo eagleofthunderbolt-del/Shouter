@@ -1,68 +1,52 @@
 package org.hei.shouter.core
 
 /**
- * One current text snapshot from a single candidate assistant message.
+ * Text snapshot supplied by a platform adapter.
  *
- * The platform adapter is responsible for establishing that this is one
- * designated assistant-authored message and whether all of that message's
- * currently available text was captured. This snapshot deliberately carries
- * no platform identity: the platform-specific result type supplies it.
- *
- * This is a contract type, not a ChatGPT Web or Android observer.
+ * Owner policy deliberately requires no author-role, source-surface,
+ * message-ID, designated-message, capture-completeness, authenticity or
+ * integrity classification. The supplied text is passed directly to the
+ * platform-neutral command ingress. This remains a contract, not a live
+ * GPT Web or ChatGPT Android observer.
  */
 data class AssistantMessageTextSnapshot(
-    val text: String,
-    val observationDisposition: ShouterObservationDisposition,
-    val messageScope: ShouterMessageScope,
-    val textCaptureDisposition: ShouterTextCaptureDisposition
+    val text: String
 )
 
-/** A GPT Web observation whose source identity cannot be supplied by its caller. */
+/** GPT Web adapter result; source identity is bound by this result type. */
 class GptWebCommandObservation internal constructor(
     private val snapshot: AssistantMessageTextSnapshot
 ) {
     fun toTerminalCommandObservation(): TerminalCommandObservation =
-        snapshot.toTerminalCommandObservation(ShouterObservationSource.GPT_WEB)
+        TerminalCommandObservation(
+            source = ShouterObservationSource.GPT_WEB,
+            assistantMessageText = snapshot.text
+        )
 }
 
-/** A ChatGPT Android observation whose source identity cannot be supplied by its caller. */
+/** ChatGPT Android adapter result; source identity is bound by this result type. */
 class ChatGptAndroidCommandObservation internal constructor(
     private val snapshot: AssistantMessageTextSnapshot
 ) {
     fun toTerminalCommandObservation(): TerminalCommandObservation =
-        snapshot.toTerminalCommandObservation(ShouterObservationSource.CHATGPT_ANDROID)
+        TerminalCommandObservation(
+            source = ShouterObservationSource.CHATGPT_ANDROID,
+            assistantMessageText = snapshot.text
+        )
 }
 
-private fun AssistantMessageTextSnapshot.toTerminalCommandObservation(
-    source: ShouterObservationSource
-) = TerminalCommandObservation(
-    source = source,
-    assistantMessageText = text,
-    observationDisposition = observationDisposition,
-    messageScope = messageScope,
-    textCaptureDisposition = textCaptureDisposition
-)
-
 /**
- * Contract for a future GPT Web producer.
- *
- * Implementations must not upgrade unknown, mixed, clipped, truncated or
- * ambiguous source evidence to CONFIRMED/FULLY_CAPTURED. The typed result binds
- * the source identity to GPT_WEB. T-002 supplies only this interface and test
- * fakes; it does not implement browser observation.
+ * Contract for a future GPT Web producer. T-002 provides this interface and
+ * test fakes only; it does not implement browser observation.
  */
 fun interface GptWebCommandObservationAdapter {
     fun adapt(snapshot: AssistantMessageTextSnapshot): GptWebCommandObservation
 }
 
 /**
- * Contract for a future ChatGPT Android producer.
- *
- * Implementations must not upgrade unknown, mixed, clipped, truncated or
- * ambiguous source evidence to CONFIRMED/FULLY_CAPTURED. The typed result binds
- * the source identity to CHATGPT_ANDROID. T-002 supplies only this interface
- * and test fakes; it does not implement AccessibilityService observation or
- * interact with the target application.
+ * Contract for a future ChatGPT Android producer. T-002 provides this
+ * interface and test fakes only; it does not implement AccessibilityService
+ * observation or interact with the target application.
  */
 fun interface ChatGptAndroidCommandObservationAdapter {
     fun adapt(snapshot: AssistantMessageTextSnapshot): ChatGptAndroidCommandObservation
