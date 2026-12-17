@@ -28,6 +28,25 @@ class ShouterStateCoreCandidateTest {
         )
     }
 
+    @Test fun reservedCommandSyntaxInsideFencedAndNestedQuotedContentIsIgnored() {
+        assertEquals(
+            ShouterParseResult.NoCommand,
+            ShouterCommandParserCandidate.parse(
+                "~~~kotlin\\n> //Shouter-NotifyOwner (quoted fenced example)\\n~~~"
+            )
+        )
+        assertEquals(
+            ShouterParseResult.NoCommand,
+            ShouterCommandParserCandidate.parse(
+                "> quoted paragraph\\n> > //Shouter-NotifyOwner (nested quoted example)\\n"
+            )
+        )
+        assertEquals(
+            ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "active")),
+            ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner (active)")
+        )
+    }
+
     @Test fun greaterThanPrefixedCommandsAreRecognizedAndOrdinaryBlockquotesAreIgnored() {
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "txt")),
@@ -156,8 +175,10 @@ class ShouterStateCoreCandidateTest {
         assertTrue(restored.autoFollowActive)
     }
 
-    @Test fun freshInstallDefaultsMasterOff() {
-        assertFalse(ShouterRuntimeState().masterEnabled)
+    @Test fun autoFollowPreferenceMustBeSuppliedExplicitlyAtInitialization() {
+        assertTrue(ShouterRuntimeState::class.java.constructors.none { it.parameterCount == 0 })
+        assertFalse(ShouterRuntimeState(masterEnabled = false, autoFollowEnabled = false).masterEnabled)
+        assertTrue(ShouterRuntimeState(masterEnabled = false, autoFollowEnabled = true).autoFollowEnabled)
     }
 
     @Test fun legacyPauseMigrationUsesOwnerMapping() {
