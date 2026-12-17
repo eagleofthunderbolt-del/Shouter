@@ -63,7 +63,7 @@ class ShouterCommandParserTest {
                 "> quoted paragraph",
                 "active payload"
             ),
-            parser.parse("> quoted paragraph\\n> //$notifyOwner (active payload)")
+            parser.parse("> quoted paragraph\n> //$notifyOwner (active payload)")
         )
     }
 
@@ -154,10 +154,10 @@ class ShouterCommandParserTest {
             CommandParseResult.Recognized(
                 ShouterAction.NOTIFY_OWNER,
                 notifyOwner,
-                "> quoted paragraph\\nlazy continuation text",
+                "> quoted paragraph\nlazy continuation text",
                 "active payload"
             ),
-            parser.parse("> quoted paragraph\\nlazy continuation text\\n> //$notifyOwner (active payload)")
+            parser.parse("> quoted paragraph\nlazy continuation text\n> //$notifyOwner (active payload)")
         )
     }
 
