@@ -16,6 +16,8 @@ import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import java.text.DateFormat
+import java.util.Date
 import org.hei.shouter.platform.DiagnosticObserverStatus
 import org.hei.shouter.platform.ShouterRuntimePreferences
 
@@ -104,7 +106,7 @@ class MainActivity : Activity() {
             setPadding(0, 22, 0, 6)
         })
         content.addView(TextView(this).apply {
-            text = "Shouter recognises explicit commands in text exposed by ChatGPT's Android accessibility events. It reads only the text of the single changed source node, with a 100,000-character limit, while master is ON and this consent remains accepted. It does not retrieve the window root, traverse child nodes, reconstruct the conversation, combine separate events, store conversation text, or transmit it. A command is recognised only if its complete command line is present in that one node.\n\nCurrent diagnostic build: the service listens for ChatGPT window-content-changed events marked as text changes. It processes at most one eligible event every 500 ms (two per second), before obtaining the source node. Events inside that interval are dropped and counted; a command may therefore be missed during rapid interface updates. Android also applies a 500 ms event notification timeout. Source-node text is read transiently and passed directly to the shared command parser. Only diagnostic counters are retained. The Clear history button resets these counters; no command or conversation history is stored. Notifications, composer insertion, and Auto Follow are not connected."
+            text = "Shouter observes text exposed by ChatGPT and Chrome Android accessibility events. It reads only the text of the single changed source node, with a 100,000-character processing limit, while master is ON and this consent remains accepted. It does not retrieve the window root, traverse child nodes, reconstruct the conversation, or combine separate events.\n\nDiagnostics now retain the latest 25 eligible observations in memory, up to 4,000 characters of source-node text per observation. The Copy diagnostics report includes that text, which may contain private page or conversation content. Anyone you share the copied report with can read it. Clear history erases the observation log and counters. Shouter does not write this log to disk or transmit it. Events dropped by the 500 ms rate limit are recorded as skipped, and their source text is not read. A command is recognised only if its complete command line is present in one source node. Notifications, composer insertion, and Auto Follow are not connected."
             textSize = 14f
         })
         consent = CheckBox(this).apply {
@@ -197,26 +199,14 @@ class MainActivity : Activity() {
         integrationStatus.text = buildString {
             append("Diagnostic service: ")
             append(if (DiagnosticObserverStatus.serviceConnected) "connected" else "not connected")
-            append("\nMatching ChatGPT events this process: ")
-            append(DiagnosticObserverStatus.matchingEvents)
-            append("\nMatching Chrome events this process: ")
-            append(DiagnosticObserverStatus.matchingChromeEvents)
-            append("\nIgnored events this process: ")
-            append(DiagnosticObserverStatus.ignoredEvents)
-            append("\nRate-limited events this process: ")
-            append(DiagnosticObserverStatus.throttledEvents)
-            append("\nRecognized ImDeactivating: ")
-            append(DiagnosticObserverStatus.activationCommandsRecognized)
-            append("\nRecognized NotifyOwner: ")
-            append(DiagnosticObserverStatus.notifyOwnerCommandsRecognized)
-            append("\nRecognized NotifyButContinue: ")
-            append(DiagnosticObserverStatus.notifyButContinueCommandsRecognized)
-            append("\nEvent text is transient; no conversation text is stored or transmitted.")
+            append("\\nRecent source-node observations: ")
+            append(DiagnosticObserverStatus.observationsSnapshot().size)
+            append("\\nSee Copy diagnostics for the actual observed text and parser result.")
         }
         rendering = false
     }
 
-    /** Shareable settings and counters only. Captured conversation text is never included. */
+    /** Copies a bounded in-memory observation log; entries can contain private page text. */
     private fun buildDiagnosticsReport(): String = buildString {
         appendLine("Shouter diagnostics")
         appendLine("Android: " + android.os.Build.VERSION.RELEASE + " (API " + android.os.Build.VERSION.SDK_INT + ")")
@@ -226,6 +216,22 @@ class MainActivity : Activity() {
         val autoFollowState = if (!preferences.autoFollowConfigured()) "not chosen" else if (preferences.autoFollowEnabled()) "ON" else "OFF"
         appendLine("Auto Follow: " + autoFollowState)
         appendLine("Diagnostic service connected: " + DiagnosticObserverStatus.serviceConnected)
+        appendLine()
+        appendLine("OBSERVATIONS (latest 25; source text capped at 4,000 characters each)")
+        val observations = DiagnosticObserverStatus.observationsSnapshot()
+        if (observations.isEmpty()) appendLine("No eligible accessibility observations recorded.")
+        observations.forEachIndexed { index, observation ->
+            appendLine()
+            appendLine("#${index + 1} " + DateFormat.getDateTimeInstance().format(Date(observation.observedAtMillis)))
+            appendLine("App package: " + observation.packageName)
+            appendLine("Event type: " + observation.eventType)
+            appendLine("Content-change flags: " + observation.contentChangeTypes)
+            appendLine("Parser result: " + observation.outcome)
+            appendLine("Source text" + if (observation.textTruncated) " (first 4,000 chars; TRUNCATED)" else "" + ":")
+            appendLine(observation.sourceText ?: "<not available or not read>")
+        }
+        appendLine()
+        appendLine("OBSERVATION SUMMARY")
         appendLine("Matching ChatGPT events: " + DiagnosticObserverStatus.matchingEvents)
         appendLine("Matching Chrome events: " + DiagnosticObserverStatus.matchingChromeEvents)
         appendLine("Ignored events: " + DiagnosticObserverStatus.ignoredEvents)
@@ -233,7 +239,9 @@ class MainActivity : Activity() {
         appendLine("Recognized ImDeactivating: " + DiagnosticObserverStatus.activationCommandsRecognized)
         appendLine("Recognized NotifyOwner: " + DiagnosticObserverStatus.notifyOwnerCommandsRecognized)
         appendLine("Recognized NotifyButContinue: " + DiagnosticObserverStatus.notifyButContinueCommandsRecognized)
-        appendLine("Captured conversation text is not included.")
+        appendLine()
+        appendLine("Privacy: this copied report contains observed source-node text and may include private content.")
+        appendLine("The in-app observation log is memory-only, bounded to 25 entries, and cleared by Clear history.")
     }
 
     private fun showError(message: String?) {
