@@ -12,7 +12,7 @@ class ShouterAutoFollowBoundaryTest {
 
     private fun shell(state: ShouterRuntimeState, follow: FollowPort) =
         ShouterQualificationShell(
-            observation = MessageSnapshotPort { null },
+            observation = ConversationContentPort { null },
             notifications = NotificationRequestPort { NotificationPostResult.POSTED },
             composer = ComposerInsertionRequestPort { true },
             autoFollow = follow,
