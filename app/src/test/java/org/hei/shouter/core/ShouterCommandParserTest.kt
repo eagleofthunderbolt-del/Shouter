@@ -18,7 +18,7 @@ class ShouterCommandParserTest {
 
     @Test fun recognizesExactColumnZeroPrefixAnywhereInMessage() {
         assertEquals(
-            CommandParseResult.Recognized(ShouterAction.NOTIFY_OWNER, notifyOwner, "Earlier text", "Need input"),
+            CommandParseResult.Recognized(ShouterAction.NOTIFY_OWNER, notifyOwner, "Earlier text\nTrailing text", "Need input"),
             parser.parse("Earlier text\n//$notifyOwner (Need input)\nTrailing text")
         )
     }
