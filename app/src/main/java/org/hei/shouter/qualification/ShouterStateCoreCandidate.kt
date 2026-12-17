@@ -27,10 +27,10 @@ sealed interface ShouterParseResult {
 /**
  * Parses one Shouter command occupying a complete line anywhere in the
  * conversation-content snapshot. Other conversation text may precede or
- * follow that line. A complete line beginning `> //Shouter-` is also an
- * explicit command form; the `> ` prefix is reserved as a command introducer.
- * Other blockquote content (including lazy continuation lines) and fenced
- * code blocks are ignored. The literal // directly precedes the command name.
+ * follow that line. The mandatory command introducer is `> //Shouter-` at
+ * column zero. A plain `//Shouter-` line is not a command. Ordinary quoted
+ * blockquote content (including lazy continuation lines) and fenced code
+ * blocks are ignored. The literal // directly precedes the command name.
  *
  * Notification payload is the exact text inside the outer parenthesized pair.
  * No generation-finality or response-completion prerequisite is part of this
@@ -125,7 +125,6 @@ object ShouterCommandParserCandidate {
                 continue
             }
             if (blockquoteParagraphActive) continue
-            if (line.startsWith("//Shouter-")) commands += line
         }
         return commands
     }
