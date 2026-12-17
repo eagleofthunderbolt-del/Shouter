@@ -280,6 +280,15 @@ class ShouterStateCoreCandidateTest {
         assertFalse(failedWrite.masterEnabled)
         assertFalse(failedWrite.completed)
         assertFalse(failedWrite.wroteAndVerified)
+
+        val throwingWrite = ShouterMasterStateMigrationCandidate.migrate(
+            legacy = LegacyPauseState.ACTIVE,
+            existingMasterState = null,
+            persistAndVerify = { throw IllegalStateException("simulated storage failure") }
+        )
+        assertFalse(throwingWrite.masterEnabled)
+        assertFalse(throwingWrite.completed)
+        assertFalse(throwingWrite.wroteAndVerified)
     }
 
     @Test fun imDeactivatingInsertsExactTextAndFollowsComposerOnlyWhenAutoFollowOn() {
