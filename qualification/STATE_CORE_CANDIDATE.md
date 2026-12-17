@@ -7,11 +7,11 @@ Status: **QUALIFICATION EVIDENCE ONLY**. This candidate is not wired into the ap
 - Fresh installation defaults master Shouter OFF. No observation or effects begin before manual activation.
 - Master OFF short-circuits before the observation port is read and suppresses notifications, composer insertion and Auto Follow.
 - Auto Follow has an independent ON/OFF preference. The Owner has not selected a fresh-install Auto Follow default; the state constructor requires an explicit Auto Follow value, and app-shell initialization must supply a persisted preference or deliberate explicit value. No implicit ON default is permitted. Master OFF overrides it.
-- Commands require the mandatory column-zero introducer `> //Shouter-` immediately before the command name. A plain `//Shouter-` line is not a command.
+- Commands require the column-zero introducer `//Shouter-` immediately before the command name.
 - Shouter inspects the supplied conversation-content snapshot directly; there is no author/source classification layer.
-- A command occupies one complete standalone line at column zero anywhere in the snapshot, and must begin with the mandatory `> //Shouter-` introducer. Other conversation text may appear before or after it.
-- A plain `//Shouter-` line is not a command. The exact `> ` prefix is reserved as the command introducer only when immediately followed by `//Shouter-`.
-- Fenced-code contents and nested blockquotes are ignored. The exact reserved single-prefix `> //Shouter-` line is active even after ordinary quoted text.
+- A command occupies one complete standalone line at column zero anywhere in the snapshot, and must begin with the mandatory `//Shouter-` introducer. Other conversation text may appear before or after it.
+- No Markdown blockquote prefix is required; the old `> //Shouter-` form is ordinary quoted text and is inactive.
+- Fenced-code contents and nested blockquotes are ignored. A column-zero `//Shouter-` line is active even after ordinary quoted text.
 - Inline mentions and indented lines are ignored.
 - Multiple active command lines in one snapshot are rejected as ambiguous.
 - Notification payloads are validated, nonblank, parenthesized and balanced.
@@ -47,7 +47,7 @@ Migration is idempotent when a new-format master state already exists. The new s
 2. Master OFF produces zero observation reads and zero notification/composer/Auto Follow effects.
 3. All five legacy migration states map exactly as above.
 4. Migration is idempotent and only completes after persistence verification.
-5. The explicit `> //Shouter-NotifyOwner (txt)` form parses as a command. The exact reserved single-prefix form remains active even after ordinary quoted text. Nested blockquotes and fenced-code command examples remain ignored. A fence-like line with trailing non-whitespace text does not close an open fence; a valid matching closer (same marker, at least opener length, optional trailing whitespace only) does.
+5. The explicit `//Shouter-NotifyOwner (txt)` form parses as a command. A column-zero `//Shouter-` line remains active even after ordinary quoted text. Nested blockquotes and fenced-code command examples remain ignored. A fence-like line with trailing non-whitespace text does not close an open fence; a valid matching closer (same marker, at least opener length, optional trailing whitespace only) does.
 6. Parse all three exact examples only with the mandatory `> //` introducer; verify otherwise-identical plain `//` lines are ignored.
 7. Recognize command lines with other conversation text before and after the command.
 8. Preserve nested parentheses in payload text.
@@ -71,4 +71,4 @@ Migration is idempotent when a new-format master state already exists. The new s
 
 ## Parser alignment activity
 
-The qualification parser delegates to the production-core `ShouterCommandParser` so the qualification harness shares the exact reserved single-prefix rule and cannot drift independently. The reserved `> //Shouter-` line is active even after ordinary quoted text; nested blockquotes and fenced code remain inactive. This branch is qualification-only and does not authorize TC-010 implementation.
+The qualification parser delegates to the production-core `ShouterCommandParser` so the qualification harness shares the column-zero double-slash rule and cannot drift independently. A column-zero `//Shouter-` line is active even after ordinary quoted text; nested blockquotes and fenced code remain inactive. This branch is qualification-only and does not authorize TC-010 implementation.
