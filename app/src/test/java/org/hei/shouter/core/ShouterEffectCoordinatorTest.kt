@@ -171,6 +171,48 @@ class ShouterEffectCoordinatorTest {
         assertEquals(1, master.disables)
     }
 
+    @Test fun notifyOwnerDisablesMasterAfterDeniedAndFailedPost() {
+        for (outcome in listOf(NotificationOutcome.DENIED, NotificationOutcome.FAILED)) {
+            val notifications = FakeNotifications().apply { this.outcome = outcome }
+            val fixture = Fixture(notifications = notifications)
+            val result = fixture.coordinator.process {
+                ConversationCaptureResult.Complete("> //Shouter-NotifyOwner (Need your input)")
+            }
+            assertEquals(
+                ShouterExecutionResult.OwnerNotifiedAndDisabled(outcome, true),
+                result
+            )
+            assertEquals(1, fixture.master.disables)
+            assertFalse(fixture.master.enabled)
+        }
+    }
+
+    @Test fun notifyOwnerReportsThrownMasterDisableAsNotPersisted() {
+        val master = FakeMaster().apply { throwOnDisable = true }
+        val fixture = Fixture(master = master)
+        val result = fixture.coordinator.process {
+            ConversationCaptureResult.Complete("> //Shouter-NotifyOwner (Need your input)")
+        }
+        assertEquals(
+            ShouterExecutionResult.OwnerNotifiedAndDisabled(NotificationOutcome.POSTED, false),
+            result
+        )
+        assertEquals(1, master.disables)
+    }
+
+    @Test fun composerExceptionBecomesFailedInsertionOutcome() {
+        val composer = FakeComposer().apply { throwOnRequest = true }
+        val fixture = Fixture(composer = composer)
+        val result = fixture.coordinator.process {
+            ConversationCaptureResult.Complete("> //Shouter-ImDeactivating")
+        }
+        assertEquals(
+            ShouterExecutionResult.ComposerInsertionRequested(ComposerRequestOutcome.FAILED),
+            result
+        )
+        assertEquals(listOf("Wake up and read"), composer.requests)
+    }
+
     @Test fun notifyButContinueLeavesMasterEnabled() {
         val fixture = Fixture()
         val result = fixture.coordinator.process {
