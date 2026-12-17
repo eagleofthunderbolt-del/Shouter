@@ -80,6 +80,39 @@ class ShouterStateCoreCandidateTest {
         )
     }
 
+    @Test fun topLevelFenceTerminatesQuotedParagraphBeforeActiveCommand() {
+        val snapshot = "> quoted paragraph\\n" +
+            "```text\\n" +
+            "code example\\n" +
+            "```\\n" +
+            "> //Shouter-NotifyOwner (active after fence)"
+        assertEquals(
+            ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "active after fence")),
+            ShouterCommandParserCandidate.parse(snapshot)
+        )
+    }
+
+    @Test fun topLevelHeadingsThematicBreaksAndListsTerminateQuotedParagraphs() {
+        val boundaryLines = listOf(
+            "# New section",
+            "---",
+            "- new list item",
+            "1. new ordered item"
+        )
+        boundaryLines.forEach { boundary ->
+            val snapshot = "> quoted paragraph\\n" +
+                boundary + "\\n" +
+                "> //Shouter-NotifyOwner (active after boundary)"
+            assertEquals(
+                boundary,
+                ShouterParseResult.Command(
+                    ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "active after boundary")
+                ),
+                ShouterCommandParserCandidate.parse(snapshot)
+            )
+        }
+    }
+
     @Test fun fenceLikeLineWithTrailingTextDoesNotCloseAnOpenFence() {
         val snapshot = "~~~kotlin\n" +
             "//Shouter-NotifyOwner (inside code)\n" +
