@@ -28,9 +28,8 @@ sealed interface ShouterParseResult {
  * Parses one Shouter command occupying a complete line anywhere in the
  * conversation-content snapshot. Other conversation text may precede or
  * follow that line. The mandatory command introducer is `> //Shouter-` at
- * column zero. A plain `//Shouter-` line is not a command. Ordinary quoted
- * blockquote content (including lazy continuation lines) and fenced code
- * blocks are ignored. The literal // directly precedes the command name.
+ * column zero. A plain `//Shouter-` line is not a command. Fenced code and nested blockquotes are ignored. The exact reserved single-prefix
+ * command remains active even after ordinary quoted text. The literal // directly precedes the command name.
  *
  * Notification payload is the exact text inside the outer parenthesized pair.
  * No generation-finality or response-completion prerequisite is part of this
