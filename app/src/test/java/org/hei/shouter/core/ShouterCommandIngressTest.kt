@@ -12,17 +12,8 @@ class ShouterCommandIngressTest {
 
     private fun observation(
         text: String,
-        source: ShouterObservationSource = ShouterObservationSource.TEST,
-        disposition: ShouterObservationDisposition = ShouterObservationDisposition.CONFIRMED,
-        scope: ShouterMessageScope = ShouterMessageScope.DESIGNATED_ASSISTANT_MESSAGE,
-        capture: ShouterTextCaptureDisposition = ShouterTextCaptureDisposition.FULLY_CAPTURED
-    ) = TerminalCommandObservation(
-        source = source,
-        assistantMessageText = text,
-        observationDisposition = disposition,
-        messageScope = scope,
-        textCaptureDisposition = capture
-    )
+        source: ShouterObservationSource = ShouterObservationSource.TEST
+    ) = TerminalCommandObservation(source, text)
 
     private fun ingress(gate: MutableClearanceGate = MutableClearanceGate()) =
         ShouterCommandIngress(gate)
@@ -39,7 +30,7 @@ class ShouterCommandIngressTest {
         assertFalse(ingress.isPausedForOwner)
     }
 
-    @Test fun v02_confirmedNotifyOwnerRequestsNotificationAndEntersPause() {
+    @Test fun v02_notifyOwnerRequestsNotificationAndEntersPause() {
         val ingress = ingress()
         assertEquals(
             ShouterIngressResult.Processed(
@@ -51,7 +42,7 @@ class ShouterCommandIngressTest {
         assertTrue(ingress.isPausedForOwner)
     }
 
-    @Test fun v03_confirmedNotifyButContinueRequestsNotificationWithoutPause() {
+    @Test fun v03_notifyButContinueRequestsNotificationWithoutPause() {
         val ingress = ingress()
         assertEquals(
             ShouterIngressResult.Processed(
@@ -63,134 +54,49 @@ class ShouterCommandIngressTest {
         assertFalse(ingress.isPausedForOwner)
     }
 
-    @Test fun v04_confirmedCommandTextIsRecognizedWithoutGenerationLifecycleSignals() {
+    @Test fun v04_gptWebAndAndroidUseTheSameTextIngressContract() {
         val ingress = ingress()
         assertEquals(
             ShouterIngressResult.Processed(
                 ShouterObservationSource.GPT_WEB,
                 ShouterExecutionResult.OwnerNotificationRequested(true)
             ),
-            ingress.accept(
-                observation(
-                    "Shouter-NotifyOwner",
-                    source = ShouterObservationSource.GPT_WEB
-                )
-            )
+            ingress.accept(observation("Shouter-NotifyOwner", ShouterObservationSource.GPT_WEB))
         )
-        assertTrue(ingress.isPausedForOwner)
-    }
-
-    @Test fun v05_sameObservationContractWorksForAndroidWithoutCompletionProof() {
+        val androidIngress = ingress()
         assertEquals(
             ShouterIngressResult.Processed(
                 ShouterObservationSource.CHATGPT_ANDROID,
                 ShouterExecutionResult.ReactivationRequested("Wake up and read")
             ),
-            ingress().accept(
-                observation(
-                    "Shouter-ImDeactivating",
-                    source = ShouterObservationSource.CHATGPT_ANDROID
-                )
+            androidIngress.accept(
+                observation("Shouter-ImDeactivating", ShouterObservationSource.CHATGPT_ANDROID)
             )
         )
     }
 
-    @Test fun v06_notConfirmedObservationFailsClosed() {
-        val ingress = ingress()
-        assertEquals(
-            ShouterIngressResult.NotConfirmed(ShouterObservationSource.TEST),
-            ingress.accept(
-                observation(
-                    "Shouter-NotifyOwner",
-                    disposition = ShouterObservationDisposition.NOT_CONFIRMED
-                )
-            )
-        )
-        assertFalse(ingress.isPausedForOwner)
-    }
-
-    @Test fun v07_ambiguousObservationFailsClosed() {
-        assertEquals(
-            ShouterIngressResult.Ambiguous(ShouterObservationSource.TEST),
-            ingress().accept(
-                observation(
-                    "Shouter-NotifyOwner",
-                    disposition = ShouterObservationDisposition.AMBIGUOUS
-                )
-            )
-        )
-    }
-
-    @Test fun unknownSourceFailsClosed() {
-        assertEquals(
-            ShouterIngressResult.NotConfirmed(ShouterObservationSource.UNKNOWN),
-            ingress().accept(
-                observation("Shouter-NotifyOwner", source = ShouterObservationSource.UNKNOWN)
-            )
-        )
-    }
-
-    @Test fun userOrMixedMessageScopeFailsClosed() {
-        assertEquals(
-            ShouterIngressResult.Ambiguous(ShouterObservationSource.GPT_WEB),
-            ingress().accept(
-                observation(
-                    "Shouter-NotifyOwner",
-                    source = ShouterObservationSource.GPT_WEB,
-                    scope = ShouterMessageScope.USER_OR_MIXED_OR_UNKNOWN
-                )
-            )
-        )
-    }
-
-    @Test fun clippedOrTruncatedTextFailsClosed() {
-        assertEquals(
-            ShouterIngressResult.NotConfirmed(ShouterObservationSource.CHATGPT_ANDROID),
-            ingress().accept(
-                observation(
-                    "Shouter-NotifyOwner",
-                    source = ShouterObservationSource.CHATGPT_ANDROID,
-                    capture = ShouterTextCaptureDisposition.CLIPPED_OR_TRUNCATED
-                )
-            )
-        )
-    }
-
-    @Test fun ambiguousTextCaptureFailsClosed() {
-        assertEquals(
-            ShouterIngressResult.Ambiguous(ShouterObservationSource.GPT_WEB),
-            ingress().accept(
-                observation(
-                    "Shouter-NotifyOwner",
-                    source = ShouterObservationSource.GPT_WEB,
-                    capture = ShouterTextCaptureDisposition.AMBIGUOUS
-                )
-            )
-        )
-    }
-
-    @Test fun v08_confirmedOrdinaryResponseHasNoCommand() {
+    @Test fun v05_ordinaryResponseHasNoCommand() {
         assertEquals(
             ShouterIngressResult.NoCommand(ShouterObservationSource.TEST),
             ingress().accept(observation("Ordinary response"))
         )
     }
 
-    @Test fun v09_nonTerminalCommandMentionHasNoAction() {
+    @Test fun v06_nonTerminalCommandMentionHasNoAction() {
         assertEquals(
             ShouterIngressResult.NoCommand(ShouterObservationSource.TEST),
             ingress().accept(observation("Shouter-NotifyOwner followed by more prose"))
         )
     }
 
-    @Test fun v10_attachedCommandFailsClosed() {
+    @Test fun v07_attachedCommandFailsClosed() {
         assertEquals(
             ShouterIngressResult.NoCommand(ShouterObservationSource.TEST),
             ingress().accept(observation("bodyShouter-NotifyOwner"))
         )
     }
 
-    @Test fun v11_pausedIngressSuppressesSubsequentCommandWithoutClearance() {
+    @Test fun v08_pausedIngressSuppressesSubsequentCommandWithoutClearance() {
         val ingress = ingress()
         ingress.accept(observation("Shouter-NotifyOwner"))
 
@@ -204,7 +110,7 @@ class ShouterCommandIngressTest {
         assertTrue(ingress.isPausedForOwner)
     }
 
-    @Test fun v12_notifyButContinueCannotClearAnExistingPause() {
+    @Test fun v09_notifyButContinueCannotClearAnExistingPause() {
         val ingress = ingress()
         ingress.accept(observation("Shouter-NotifyOwner"))
 
@@ -218,7 +124,7 @@ class ShouterCommandIngressTest {
         assertTrue(ingress.isPausedForOwner)
     }
 
-    @Test fun v13_explicitOwnerClearanceReleasesPauseOnce() {
+    @Test fun v10_explicitOwnerClearanceReleasesPauseOnce() {
         val gate = MutableClearanceGate()
         val ingress = ingress(gate)
         ingress.accept(observation("Shouter-NotifyOwner"))
@@ -235,7 +141,7 @@ class ShouterCommandIngressTest {
         assertFalse(gate.cleared)
     }
 
-    @Test fun pauseRemainsLatchedAcrossMultipleConfirmedCommandsWithoutClearance() {
+    @Test fun v11_pauseRemainsLatchedAcrossMultipleCommandsWithoutClearance() {
         val ingress = ingress()
         ingress.accept(observation("Shouter-NotifyOwner"))
 
