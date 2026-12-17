@@ -28,13 +28,7 @@ class BoundedConversationSnapshotBuilderTest {
     }
 
     @Test fun capturesTextInDeterministicDepthFirstOrder() {
-        val root = Node(
-            "root",
-            listOf(
-                Node("first", listOf(Node("nested"))),
-                Node("second")
-            )
-        )
+        val root = Node("root", listOf(Node("first", listOf(Node("nested"))), Node("second")))
         assertEquals(
             ConversationCaptureResult.Complete("root\nfirst\nnested\nsecond"),
             BoundedConversationSnapshotBuilder().capture(root)
@@ -42,25 +36,20 @@ class BoundedConversationSnapshotBuilderTest {
     }
 
     @Test fun nullRootIsUnavailable() {
-        assertEquals(
-            ConversationCaptureResult.Unavailable,
-            BoundedConversationSnapshotBuilder().capture(null)
-        )
+        assertEquals(ConversationCaptureResult.Unavailable, BoundedConversationSnapshotBuilder().capture(null))
     }
 
     @Test fun exactTextLimitIsAcceptedWhenNothingIsTruncated() {
         assertEquals(
             ConversationCaptureResult.Complete("abc"),
-            BoundedConversationSnapshotBuilder(maxTextCharacters = 3)
-                .capture(Node("abc"))
+            BoundedConversationSnapshotBuilder(maxTextCharacters = 3).capture(Node("abc"))
         )
     }
 
     @Test fun textOverflowRejectsEntireSnapshotInsteadOfReturningPrefix() {
         assertEquals(
             ConversationCaptureResult.Incomplete("text character limit reached"),
-            BoundedConversationSnapshotBuilder(maxTextCharacters = 3)
-                .capture(Node("abcd"))
+            BoundedConversationSnapshotBuilder(maxTextCharacters = 3).capture(Node("abcd"))
         )
     }
 
@@ -70,13 +59,19 @@ class BoundedConversationSnapshotBuilderTest {
             override fun get(index: Int): Char = throw AssertionError("Characters must not be read")
             override fun subSequence(startIndex: Int, endIndex: Int): CharSequence =
                 throw AssertionError("Sequence must not be materialized")
-            override fun toString(): String =
-                throw AssertionError("Sequence must not be converted to String")
+            override fun toString(): String = throw AssertionError("Sequence must not be converted to String")
         }
         assertEquals(
             ConversationCaptureResult.Incomplete("text character limit reached"),
-            BoundedConversationSnapshotBuilder(maxTextCharacters = 10)
-                .capture(Node(oversized))
+            BoundedConversationSnapshotBuilder(maxTextCharacters = 10).capture(Node(oversized))
+        )
+    }
+
+    @Test fun ignoredWhitespaceDoesNotConsumeASeparatorCharacter() {
+        val root = Node("root", listOf(Node("   ")))
+        assertEquals(
+            ConversationCaptureResult.Complete("root"),
+            BoundedConversationSnapshotBuilder(maxTextCharacters = 4).capture(root)
         )
     }
 
@@ -131,7 +126,6 @@ class BoundedConversationSnapshotBuilderTest {
     @Test fun allAcquiredNodesAreReleasedAfterSuccessfulCapture() {
         var releases = 0
         val root = Node("root", listOf(Node("child", onRelease = { releases++ })), onRelease = { releases++ })
-
         assertEquals(
             ConversationCaptureResult.Complete("root\nchild"),
             BoundedConversationSnapshotBuilder().capture(root)
@@ -143,7 +137,6 @@ class BoundedConversationSnapshotBuilderTest {
         var releases = 0
         val child = Node("too long", onRelease = { releases++ })
         val root = Node("root", listOf(child), onRelease = { releases++ })
-
         assertEquals(
             ConversationCaptureResult.Incomplete("text character limit reached"),
             BoundedConversationSnapshotBuilder(maxTextCharacters = 4).capture(root)
@@ -155,7 +148,6 @@ class BoundedConversationSnapshotBuilderTest {
         var rootReleased = false
         val child = Node("child", onRelease = { throw IllegalStateException("release failed") })
         val root = Node("root", listOf(child), onRelease = { rootReleased = true })
-
         val result = BoundedConversationSnapshotBuilder().capture(root)
         assertTrue(result is ConversationCaptureResult.Incomplete)
         assertTrue(rootReleased)
