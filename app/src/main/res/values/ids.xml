@@ -5,4 +5,5 @@
     <item name="auto_follow_on" type="id" />
     <item name="auto_follow_off" type="id" />
     <item name="accessibility_consent" type="id" />
+    <item name="copy_diagnostics_button" type="id" />
 </resources>
