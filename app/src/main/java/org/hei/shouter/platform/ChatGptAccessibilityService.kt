@@ -7,6 +7,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import org.hei.shouter.core.AutoFollowController
 import org.hei.shouter.core.ConversationMessageSnapshots
+import org.hei.shouter.core.ConversationMessageDelta
 import org.hei.shouter.core.ConversationViewportCandidate
 import org.hei.shouter.core.ConversationViewportSelector
 
@@ -50,9 +51,8 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 // Initial window contents are a baseline, never a command trigger.
                 previousMessages = messages
             } else {
-                messages.forEachIndexed { index, message ->
-                    if (!preferences.masterEnabled()) return@forEachIndexed
-                    if (previous.getOrNull(index) == message) return@forEachIndexed
+                ConversationMessageDelta.newOrUpdatedTail(previous, messages).forEach { message ->
+                    if (!preferences.masterEnabled()) return@forEach
                     when (val parsed = OwnerApprovedCommandParser.parse(message)) {
                         OwnerCommandParse.None, is OwnerCommandParse.Rejected -> Unit
                         is OwnerCommandParse.Accepted -> when (parsed.value.command) {

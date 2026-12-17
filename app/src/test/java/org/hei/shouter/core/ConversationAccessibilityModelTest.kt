@@ -21,6 +21,29 @@ class ConversationAccessibilityModelTest {
     }
 
     @Test
+    fun appendedMessagesAreNewScopesButScrolledHistoryIsNotReplayed() {
+        val previous = listOf("old visible message")
+        val appended = listOf("old visible message", "> //Shouter-NotifyOwner (new)")
+        assertEquals(
+            listOf("> //Shouter-NotifyOwner (new)"),
+            ConversationMessageDelta.newOrUpdatedTail(previous, appended)
+        )
+        val scrolledHistory = listOf("older history", "old visible message")
+        assertEquals(emptyList<String>(), ConversationMessageDelta.newOrUpdatedTail(previous, scrolledHistory))
+    }
+
+    @Test
+    fun anEditToTheCurrentTailCanCompleteItsCommand() {
+        assertEquals(
+            listOf("> //Shouter-NotifyOwner (complete)"),
+            ConversationMessageDelta.newOrUpdatedTail(
+                listOf("> //Shouter-NotifyOwner (incomplete"),
+                listOf("> //Shouter-NotifyOwner (complete)")
+            )
+        )
+    }
+
+    @Test
     fun multipleActiveCommandsInsideOneMessageRemainRejected() {
         val messages = ConversationMessageSnapshots.fromDirectChildTextFragments(
             listOf(listOf("> //Shouter-NotifyOwner (one)", "> //Shouter-ImDeactivating"))

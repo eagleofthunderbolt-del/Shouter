@@ -36,3 +36,23 @@ object ConversationViewportSelector {
 
     private fun String.containsAny(vararg values: String): Boolean = values.any { lowercase().contains(it) }
 }
+
+/** Detects appended messages and edits to the current tail without replaying older scrolled-in messages. */
+object ConversationMessageDelta {
+    fun newOrUpdatedTail(previous: List<String>, current: List<String>): List<String> {
+        if (current.isEmpty() || current.size < previous.size) return emptyList()
+        var commonPrefix = 0
+        while (commonPrefix < previous.size && commonPrefix < current.size &&
+            previous[commonPrefix] == current[commonPrefix]
+        ) {
+            commonPrefix++
+        }
+        if (commonPrefix == current.size && current.size <= previous.size) return emptyList()
+        return when {
+            commonPrefix == previous.size -> current.drop(previous.size)
+            previous.isNotEmpty() && commonPrefix == previous.size - 1 && current.size == previous.size ->
+                listOf(current.last())
+            else -> emptyList()
+        }
+    }
+}
