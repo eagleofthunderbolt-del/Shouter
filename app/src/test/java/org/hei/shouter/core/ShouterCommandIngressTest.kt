@@ -104,12 +104,22 @@ class ShouterCommandIngressTest {
         )
     }
 
-    @Test fun ordinaryQuotedCommandHasNoEffect() {
+    @Test fun reservedCommandAfterQuotedTextReachesTypedIngress() {
+        assertEquals(
+            ShouterIngressResult.Processed(
+                ShouterObservationSource.TEST,
+                ShouterExecutionResult.OwnerNotificationRequested("active payload", true)
+            ),
+            ingress().accept(
+                observation("> quoted text\\n> //Shouter-NotifyOwner (active payload)")
+            )
+        )
+    }
+
+    @Test fun nestedQuotedCommandHasNoEffect() {
         assertEquals(
             ShouterIngressResult.NoCommand(ShouterObservationSource.TEST),
-            ingress().accept(
-                observation("> quoted text\n> //Shouter-NotifyOwner (quoted)")
-            )
+            ingress().accept(observation("> > //Shouter-NotifyOwner (nested quote)"))
         )
     }
 }
