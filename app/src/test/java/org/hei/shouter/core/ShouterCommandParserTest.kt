@@ -43,8 +43,8 @@ class ShouterCommandParserTest {
         assertEquals("Done", (result as CommandParseResult.Recognized).payload)
     }
 
-    @Test fun ignoresPlainDoubleSlashCommandWithoutRequiredBlockPrefix() {
-        assertEquals(CommandParseResult.NoCommand, parser.parse("//$notifyOwner (not active)"))
+    @Test fun recognizesColumnZeroDoubleSlashCommand() {
+        assertTrue(parser.parse("//$notifyOwner (valid payload)") is CommandParseResult.Recognized)
     }
 
     @Test fun ignoresInlineCommandMention() {
@@ -146,7 +146,7 @@ class ShouterCommandParserTest {
     }
 
     @Test fun rejectsUnknownReservedCommand() {
-        assertTrue(parser.parse("> //Shouter-Unknown") is CommandParseResult.Rejected)
+        assertTrue(parser.parse("//Shouter-Unknown") is CommandParseResult.Rejected)
     }
 
     @Test fun recognizesReservedCommandAfterQuotedLazyContinuationLine() {
