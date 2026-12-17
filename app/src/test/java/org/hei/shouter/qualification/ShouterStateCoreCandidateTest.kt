@@ -35,11 +35,11 @@ class ShouterStateCoreCandidateTest {
         )
         assertEquals(
             ShouterParseResult.NoCommand,
-            ShouterCommandParserCandidate.parse("```kotlin\\n//Shouter-NotifyOwner (code example)\\n```")
+            ShouterCommandParserCandidate.parse("```kotlin\n//Shouter-NotifyOwner (code example)\n```")
         )
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "active")),
-            ShouterCommandParserCandidate.parse("```text\\n//Shouter-ImDeactivating\\n```\\n//Shouter-NotifyOwner (active)")
+            ShouterCommandParserCandidate.parse("```text\n//Shouter-ImDeactivating\n```\n//Shouter-NotifyOwner (active)")
         )
     }
 
