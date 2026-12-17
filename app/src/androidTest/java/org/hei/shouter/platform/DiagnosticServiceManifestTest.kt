@@ -191,6 +191,7 @@ class DiagnosticServiceManifestTest {
 
         try {
             val node = android.view.accessibility.AccessibilityNodeInfo.obtain(sourceView)
+                ?: throw AssertionError("Could not create accessibility node info")
             try {
                 assertEquals(expectedText, node.text.toString())
                 assertEquals(0, node.childCount)
