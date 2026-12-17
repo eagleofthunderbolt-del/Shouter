@@ -87,7 +87,7 @@ Only on a dedicated test emulator/device, and only with the Owner's explicit cho
 4. Accept the disclosure and enable master.
 5. Manually enable the service in Android Accessibility Settings.
 6. Open ChatGPT and observe whether text-change events expose a complete command line in one source node.
-7. Verify that only command-type counters change; no notification or composer action is connected.
+7. Copy diagnostics and inspect the actual source-node text and parser result; no notification or composer action is connected.
 8. Turn master OFF and verify that further source-node text is not read.
 9. Disable the service in Android Settings after the test.
 
