@@ -154,15 +154,15 @@ Each original vector receives exactly one disposition. "Transferred" means the o
 
 | Original vector | Disposition | Replacement or destination |
 | --- | --- | --- |
-| T01 — valid GPT Web ResponseFinished | TRANSFERRED | TC-005 owns Chrome producer evidence for intended source identity, isolation of one designated assistant message and complete available text capture. Generation completion/finality proof is not required. Core command semantics are covered by V01–V02. No response/event identity ledger. |
-| T02 — valid ChatGPT Android ResponseFinished | TRANSFERRED | TC-006 owns Android producer evidence for intended source identity, isolation of one designated assistant message and complete available text capture. Generation completion/finality proof is not required. Core command semantics are covered by V01–V02. No response/event identity ledger. |
+| T01 — valid GPT Web ResponseFinished | TRANSFERRED | TC-005 owns Chrome producer completion/finality evidence. Core command semantics are covered by V01–V02. No response/event identity ledger. |
+| T02 — valid ChatGPT Android ResponseFinished | TRANSFERRED | TC-006 owns Android producer completion/finality evidence. Core command semantics are covered by V01–V02. No response/event identity ledger. |
 | T03 — replay same participant/event ID | SUPERSEDED | Event-ID deduplication is removed; no replacement identity store. |
 | T04 — same response ID across participants | SUPERSEDED | Participant-scoped response identity is removed with the ledger. |
 | T05 — two distinct consecutive response IDs | SUPERSEDED | Response-ID cardinality is not part of the command protocol. Each completed response is independently evaluated for a terminal command. |
 | T06 — empty/whitespace event ID | SUPERSEDED | Event IDs are not part of the command wire contract. Malformed command text remains covered by V09–V10. |
 | T07 — oversized/control-character event ID | SUPERSEDED | Event-ID validation is removed. Exact command parsing and malformed-input no-op behavior remain covered by V09–V10. |
 | T08 — unsupported schema version | SUPERSEDED | The normalized event schema/version subsystem is not part of T-002. |
-| T09 — missing response correlation | TRANSFERRED | TC-005 and TC-006 must establish intended source identity, one designated assistant-message scope and complete available text capture from their respective producers. Response completion and terminal finality are not required. Stable response IDs are not required by the Owner command protocol. |
+| T09 — missing response correlation | TRANSFERRED | TC-005 and TC-006 must establish response completion and terminal finality from their respective producers. Stable response IDs are not required by the Owner command protocol. |
 | T10 — concurrent duplicate reservation | SUPERSEDED | No durable reservation or deduplication transaction exists in the corrected core. |
 | T11 — repository/process recreation preserves identity key | TRANSFERRED | Only the production pause guarantee transfers to TC-004: NotifyOwner pause must survive process death/restart until explicit Owner clearance. Ledger-key persistence is superseded. |
 | T12 — unresolved RESERVED/ACTION_ATTEMPTED recovery | TRANSFERRED | TC-004 owns crash-safe durable pause/clearance behavior. Ledger reservation uncertainty is superseded; notification transport uncertainty remains in TC-003. |
@@ -195,7 +195,7 @@ Historical vector definitions, earlier results and review comments remain unchan
 Included and retained in T-002:
 - Exact parsing of the three literal terminal commands, with whitespace separation and trailing-whitespace handling.
 - Exact mapping: Shouter-ImDeactivating → Wake up and read; Shouter-NotifyOwner → local Owner-notification request plus command pause; Shouter-NotifyButContinue → local Owner-notification request without entering or clearing pause.
-- A platform-neutral terminal observation contract using the five fields specified in the controlling Owner-correction amendment below: source identity, designated assistant-message text snapshot, observation disposition, designated assistant-message scope and text-capture disposition. Command admission requires confirmed observation, known intended source, designated assistant-message scope and fully captured current message text. It does not require generation completion or whole-response finality.
+- A platform-neutral terminal observation contract carrying source, response text, completion disposition and terminal-finality disposition. Both completion and finality must be independently CONFIRMED before a command action is accepted.
 - Fail-closed handling for incomplete, ambiguous, malformed, attached, ordinary and non-terminal command-like inputs.
 - Explicit one-shot Owner-clearance gate at core level; NotifyButContinue never clears pause.
 - Deterministic JVM tests V01–V13. V14–V16 remain future platform acceptance vectors, not completed T-002 tests.
@@ -219,8 +219,8 @@ The current in-memory pause is acceptable only as a platform-neutral core behavi
 ### 4. Retained non-ledger correctness obligations
 
 The following obligations remain mandatory:
-- Only the exact three Owner-defined literal commands are recognized at the terminal position of the fully captured designated assistant-message text snapshot; terminal position is evaluated within that observed message text and is not proof that generation has ended. No sentinel, wrapper, Markdown fence, resume token or alternate wire syntax.
-- Command admission requires a CONFIRMED observation, known intended source identity, designated assistant-message scope and FULLY_CAPTURED text snapshot. NOT_CONFIRMED or AMBIGUOUS observation, unknown/wrong source, user/mixed/unknown scope, or missing/clipped/truncated/ambiguous capture produces no action.
+- Only the exact three Owner-defined literal commands are recognized at the end of a completed response; no sentinel, wrapper, Markdown fence, resume token or alternate wire syntax.
+- Completion and terminal finality must each be independently CONFIRMED. NOT_CONFIRMED or AMBIGUOUS produces no action.
 - Malformed, attached, ordinary, non-terminal or ambiguous command-like text produces no action.
 - Shouter-ImDeactivating returns exactly Wake up and read, with no inferred shutdown or lifecycle behavior.
 - Shouter-NotifyOwner enters pause and suppresses subsequent command actions until explicit one-shot Owner clearance.
