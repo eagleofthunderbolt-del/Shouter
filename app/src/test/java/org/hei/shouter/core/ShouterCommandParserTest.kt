@@ -68,13 +68,13 @@ class ShouterCommandParserTest {
 
     @Test fun topLevelHeadingTerminatesQuotedParagraphBeforeActiveCommand() {
         val result = parser.parse(
-            "> quoted paragraph\\n# A new top-level section\\n> //${notifyOwner} (active command)"
+            "> quoted paragraph\n# A new top-level section\n> //${notifyOwner} (active command)"
         )
         assertEquals(
             CommandParseResult.Recognized(
                 ShouterAction.NOTIFY_OWNER,
                 notifyOwner,
-                "> quoted paragraph\\n# A new top-level section",
+                "> quoted paragraph\n# A new top-level section",
                 "active command"
             ),
             result
@@ -83,13 +83,13 @@ class ShouterCommandParserTest {
 
     @Test fun topLevelThematicBreakTerminatesQuotedParagraphBeforeActiveCommand() {
         val result = parser.parse(
-            "> quoted paragraph\\n---\\n> //${notifyOwner} (active command)"
+            "> quoted paragraph\n---\n> //${notifyOwner} (active command)"
         )
         assertEquals(
             CommandParseResult.Recognized(
                 ShouterAction.NOTIFY_OWNER,
                 notifyOwner,
-                "> quoted paragraph\\n---",
+                "> quoted paragraph\n---",
                 "active command"
             ),
             result
