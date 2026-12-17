@@ -192,6 +192,25 @@ class MainActivity : Activity() {
         rendering = false
     }
 
+    /** Shareable settings and counters only. Captured conversation text is never included. */
+    private fun buildDiagnosticsReport(): String = buildString {
+        appendLine("Shouter diagnostics")
+        appendLine("Android: " + android.os.Build.VERSION.RELEASE + " (API " + android.os.Build.VERSION.SDK_INT + ")")
+        appendLine("Device: " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
+        appendLine("Master: " + if (preferences.masterEnabled()) "ON" else "OFF")
+        appendLine("Accessibility consent: " + if (preferences.accessibilityDisclosureAccepted()) "accepted" else "not accepted")
+        val autoFollowState = if (!preferences.autoFollowConfigured()) "not chosen" else if (preferences.autoFollowEnabled()) "ON" else "OFF"
+        appendLine("Auto Follow: " + autoFollowState)
+        appendLine("Diagnostic service connected: " + DiagnosticObserverStatus.serviceConnected)
+        appendLine("Matching ChatGPT events: " + DiagnosticObserverStatus.matchingEvents)
+        appendLine("Ignored events: " + DiagnosticObserverStatus.ignoredEvents)
+        appendLine("Rate-limited events: " + DiagnosticObserverStatus.throttledEvents)
+        appendLine("Recognized ImDeactivating: " + DiagnosticObserverStatus.activationCommandsRecognized)
+        appendLine("Recognized NotifyOwner: " + DiagnosticObserverStatus.notifyOwnerCommandsRecognized)
+        appendLine("Recognized NotifyButContinue: " + DiagnosticObserverStatus.notifyButContinueCommandsRecognized)
+        appendLine("Captured conversation text is not included.")
+    }
+
     private fun showError(message: String?) {
         if (::status.isInitialized) status.text = "Could not save setting: ${message ?: "unknown error"}"
     }
