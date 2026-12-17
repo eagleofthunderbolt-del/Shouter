@@ -58,7 +58,7 @@ class ChatGptCommandEventBridgeTest {
     @Test fun parserStillIgnoresQuotedFencedAndOrdinaryText() {
         assertEquals(
             CommandParseResult.NoCommand,
-            bridge.recognize("com.openai.chatgpt", 2048, 2, "> //Shouter-NotifyOwner (quoted)", true, true)
+            bridge.recognize("com.openai.chatgpt", 2048, 2, "> > //Shouter-NotifyOwner (quoted)", true, true)
         )
         assertEquals(
             CommandParseResult.NoCommand,
