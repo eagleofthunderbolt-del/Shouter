@@ -1,0 +1,138 @@
+package org.hei.shouter.qualification
+
+/**
+ * Qualification-only model of the 2026-12-17 Owner contract.
+ *
+ * This file is deliberately not wired to Android, Chrome, notifications, or a composer.
+ * It contains no platform side effects and accepts text snapshots without any
+ * response-completion or generation-finality signal.
+ */
+enum class ShouterCommandKind {
+    NOTIFY_BUT_CONTINUE,
+    NOTIFY_OWNER,
+    IM_DEACTIVATING
+}
+
+data class ParsedShouterCommand(
+    val kind: ShouterCommandKind,
+    val notificationText: String? = null
+)
+
+sealed interface ShouterParseResult {
+    data class Command(val value: ParsedShouterCommand) : ShouterParseResult
+    data object NoCommand : ShouterParseResult
+    data class Rejected(val reason: String) : ShouterParseResult
+}
+
+/**
+ * Parses a command on its own final nonblank line.
+ *
+ * The literal // must directly precede the command name. Notification payload
+ * is the exact text inside the final parenthesized pair. No generation-finality
+ * or response-completion prerequisite is part of this parser contract.
+ */
+object ShouterCommandParserCandidate {
+    private const val CONTINUE = "//Shouter-NotifyButContinue"
+    private const val OWNER = "//Shouter-NotifyOwner"
+    private const val DEACTIVATING = "//Shouter-ImDeactivating"
+
+    fun parse(snapshot: String): ShouterParseResult {
+        val text = snapshot.trimEnd()
+        if (text.isEmpty()) return ShouterParseResult.NoCommand
+
+        val lineStart = text.lastIndexOf('\n') + 1
+        val commandLine = text.substring(lineStart).removeSuffix("\r")
+        if (!commandLine.startsWith("//Shouter-")) return ShouterParseResult.NoCommand
+
+        return when {
+            commandLine == DEACTIVATING ->
+                ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.IM_DEACTIVATING))
+            commandLine.startsWith("$CONTINUE ") ->
+                parseNotification(commandLine, CONTINUE, ShouterCommandKind.NOTIFY_BUT_CONTINUE)
+            commandLine.startsWith("$OWNER ") ->
+                parseNotification(commandLine, OWNER, ShouterCommandKind.NOTIFY_OWNER)
+            commandLine == CONTINUE || commandLine == OWNER ->
+                ShouterParseResult.Rejected("Notification command requires a parenthesized payload")
+            else -> ShouterParseResult.Rejected("Unknown or malformed Shouter command")
+        }
+    }
+
+    private fun parseNotification(
+        line: String,
+        token: String,
+        kind: ShouterCommandKind
+    ): ShouterParseResult {
+        val suffix = line.removePrefix(token)
+        if (!suffix.startsWith(" (") || !suffix.endsWith(")")) {
+            return ShouterParseResult.Rejected("Notification payload must be parenthesized")
+        }
+        val payload = suffix.substring(2, suffix.length - 1)
+        if (payload.isBlank()) return ShouterParseResult.Rejected("Notification payload must not be blank")
+        return ShouterParseResult.Command(ParsedShouterCommand(kind, payload))
+    }
+}
+
+data class ShouterRuntimeState(
+    val masterEnabled: Boolean = true,
+    val autoFollowEnabled: Boolean = true
+) {
+    val autoFollowActive: Boolean get() = masterEnabled && autoFollowEnabled
+}
+
+sealed interface ShouterEffect {
+    data class NotifyOwner(val text: String) : ShouterEffect
+    data class InsertComposerText(val text: String) : ShouterEffect
+    data object FollowNewConversationContent : ShouterEffect
+    data object FollowComposerAfterInsertion : ShouterEffect
+    data class MasterStateChanged(val enabled: Boolean) : ShouterEffect
+}
+
+data class ShouterTransition(
+    val state: ShouterRuntimeState,
+    val effects: List<ShouterEffect>,
+    val suppressedBecauseMasterOff: Boolean = false
+)
+
+/** Pure state transition model. Callers perform effects in returned list order. */
+object ShouterStateMachineCandidate {
+    const val IM_DEACTIVATING_TEXT = "Wake up and read"
+
+    fun setMaster(state: ShouterRuntimeState, enabled: Boolean): ShouterTransition =
+        ShouterTransition(
+            state = state.copy(masterEnabled = enabled),
+            effects = if (state.masterEnabled == enabled) emptyList()
+                else listOf(ShouterEffect.MasterStateChanged(enabled))
+        )
+
+    fun setAutoFollow(state: ShouterRuntimeState, enabled: Boolean): ShouterTransition =
+        ShouterTransition(state.copy(autoFollowEnabled = enabled), emptyList())
+
+    fun onNewConversationContent(state: ShouterRuntimeState): ShouterTransition =
+        if (state.autoFollowActive) ShouterTransition(state, listOf(ShouterEffect.FollowNewConversationContent))
+        else ShouterTransition(state, emptyList())
+
+    fun execute(state: ShouterRuntimeState, command: ParsedShouterCommand): ShouterTransition {
+        if (!state.masterEnabled) return ShouterTransition(state, emptyList(), suppressedBecauseMasterOff = true)
+
+        return when (command.kind) {
+            ShouterCommandKind.NOTIFY_BUT_CONTINUE -> ShouterTransition(
+                state,
+                listOf(ShouterEffect.NotifyOwner(requireNotNull(command.notificationText)))
+            )
+            ShouterCommandKind.NOTIFY_OWNER -> ShouterTransition(
+                state = state.copy(masterEnabled = false),
+                effects = listOf(
+                    ShouterEffect.NotifyOwner(requireNotNull(command.notificationText)),
+                    ShouterEffect.MasterStateChanged(false)
+                )
+            )
+            ShouterCommandKind.IM_DEACTIVATING -> ShouterTransition(
+                state,
+                buildList {
+                    add(ShouterEffect.InsertComposerText(IM_DEACTIVATING_TEXT))
+                    if (state.autoFollowActive) add(ShouterEffect.FollowComposerAfterInsertion)
+                }
+            )
+        }
+    }
+}
