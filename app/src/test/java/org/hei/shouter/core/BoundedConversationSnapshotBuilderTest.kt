@@ -5,7 +5,7 @@ import org.junit.Test
 
 class BoundedConversationSnapshotBuilderTest {
     private class Node(
-        override val text: CharSequence? = null,
+        private val textValue: CharSequence? = null,
         private val children: List<ConversationNode> = emptyList(),
         private val onReadChildCount: (() -> Int)? = null,
         private val onReadText: (() -> CharSequence?)? = null,
@@ -15,12 +15,10 @@ class BoundedConversationSnapshotBuilderTest {
             get() = onReadChildCount?.invoke() ?: children.size
 
         override val text: CharSequence?
-            get() = onReadText?.invoke() ?: fieldValue
-
-        private val fieldValue: CharSequence? = text
+            get() = if (onReadText != null) onReadText.invoke() else textValue
 
         override fun childAt(index: Int): ConversationNode? =
-            onReadChild?.invoke(index) ?: children.getOrNull(index)
+            if (onReadChild != null) onReadChild.invoke(index) else children.getOrNull(index)
     }
 
     @Test fun capturesTextInDeterministicDepthFirstOrder() {
