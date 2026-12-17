@@ -5,25 +5,26 @@
 The diagnostic AccessibilityService uses a narrow, single-node text path:
 
 - It is package-filtered to exactly `com.openai.chatgpt` and `com.android.chrome`.
-- It subscribes only to `TYPE_WINDOW_CONTENT_CHANGED` events.
-- It proceeds only when `CONTENT_CHANGE_TYPE_TEXT` is present.
-- After master and disclosure gates pass, it obtains only `event.source` and reads that node's `text` property.
+- It subscribes to `TYPE_WINDOW_CONTENT_CHANGED` and `TYPE_VIEW_TEXT_CHANGED` events.
+- For `TYPE_WINDOW_CONTENT_CHANGED`, it proceeds only when `CONTENT_CHANGE_TYPE_TEXT` is present.
+- After master and disclosure gates pass, it first reads only `event.source.text`. If that source is unavailable or has null text on a `TYPE_VIEW_TEXT_CHANGED` event, it may use exactly one item from that event's own `text` list.
+- Multiple event text items are treated as ambiguous and rejected; Shouter never joins fragments.
 - It does not call `getRootInActiveWindow()`, inspect sibling or child nodes, walk a hierarchy, inspect window titles, or combine text across events.
 - Source-node handles are released immediately after reading.
 - A process-local monotonic rate limiter permits at most one eligible event every 500 ms (two per second), checked before `event.source` is obtained. Events inside the interval are dropped and counted; throttling therefore reduces node reads and parser work, but can miss a command during rapid UI updates.
 - Android's `notificationTimeout` is also set to 500 ms. The application limiter is a separate hard cap, not a guarantee that Android will deliver one event per interval.
 - Source text is bounded to 100,000 characters and passed directly to the shared `ShouterCommandParser`.
 - The latest 100 eligible observations are retained in a process-local in-memory ring buffer.
-- Each observation includes app package, event type, content-change flags, timestamp, source-node text (first 100,000 characters maximum), whether that text was truncated, and parser outcome (`NO_COMMAND`, `REJECTED`, `RECOGNIZED`, or a source/rate-limit status).
+- Each observation includes app package, event type, content-change flags, timestamp, observed event/source text (first 100,000 characters maximum), whether that text was truncated, and parser outcome (`NO_COMMAND`, `REJECTED`, `RECOGNIZED`, or a source/rate-limit status).
 - Rate-limited events are recorded with an explicit skipped status; their source text is not read.
 - Copy diagnostics includes the observed text. It can therefore contain private page or conversation content and should be shared carefully.
 - Clear history erases both observations and counters. The log is not written to disk or transmitted.
 
-Master Shouter and affirmative Accessibility disclosure consent must both be enabled before the service inspects event metadata or obtains a source node. Fresh-install master and consent defaults remain OFF. The observed-text diagnostic disclosure is versioned; acceptance of the older counters-only disclosure is invalidated. On upgrade, Master becomes effectively OFF until the Owner accepts the revised disclosure and separately turns Master ON. Accepting the revised disclosure itself always writes Master OFF. The service is never enabled automatically; the Owner must manually enable it in Android Accessibility Settings.
+Master Shouter and affirmative Accessibility disclosure consent must both be enabled before the service inspects event metadata or obtains a source node. Fresh-install master and consent defaults remain OFF. The observed-text diagnostic disclosure is versioned; acceptance of older disclosures is invalidated whenever the observation scope changes. On upgrade, Master becomes effectively OFF until the Owner accepts the revised disclosure and separately turns Master ON. Accepting the revised disclosure itself always writes Master OFF. The service is never enabled automatically; the Owner must manually enable it in Android Accessibility Settings.
 
 The diagnostic report is now an observation record, not merely a counter dump. Each retained entry says what app/event was received, what text was exposed by that one source node, and what the parser concluded. Entries are bounded to the most recent 100, with source text capped at 100,000 characters each. A truncated entry is explicitly marked. Events skipped by the rate limiter show that source text was not read. Copying diagnostics deliberately exports the observed text to the clipboard, so the report may contain private page or conversation content. Clear history removes all entries and counters.
 
-The Android platform distinguishes `TYPE_VIEW_TEXT_CHANGED` (text changes in an `EditText`) from `TYPE_WINDOW_CONTENT_CHANGED` (content changes in a source subtree). The latter can identify a text change on a non-editable message view. Shouter uses the event's source node only; it does not read the subtree.
+The Android platform distinguishes `TYPE_VIEW_TEXT_CHANGED` from `TYPE_WINDOW_CONTENT_CHANGED`. Shouter supports both but remains single-event: source-node text is preferred; only when source text is unavailable on `TYPE_VIEW_TEXT_CHANGED` may the service read exactly one event text item. It does not read a subtree or concatenate multiple event items.
 
 A command is recognized only if its complete `//Shouter-...` command line appears at column zero in the text of that one changed node. If the ChatGPT app emits a fragment, no source text, or a command split across nodes/events, Shouter will not reconstruct it. This is intentional.
 
@@ -38,20 +39,20 @@ gradle connectedDebugAndroidTest
 The instrumentation suite verifies:
 
 - AccessibilityService registration behind `android.permission.BIND_ACCESSIBILITY_SERVICE`.
-- Event subscription is exactly `TYPE_WINDOW_CONTENT_CHANGED`.
+- Event subscription includes `TYPE_WINDOW_CONTENT_CHANGED` and `TYPE_VIEW_TEXT_CHANGED`.
 - `canRetrieveWindowContent=true` is required only to read the event's single source node.
 - `canRequestFilterKeyEvents=false`.
 - The package filter is exactly `com.openai.chatgpt`.
 - The Owner controls Activity launches in the emulator.
 - The service manifest allowlist contains exactly ChatGPT and Chrome.
 - The Clear history control resets all process-local diagnostic counters and observation entries.
-- Observation logging retains the latest 100 source-node records, truncates text at 100,000 characters, and copies observed text into the diagnostics clipboard report.
+- Observation logging retains the latest 100 event/source text records, truncates text at 100,000 characters, and copies observed text into the diagnostics clipboard report.
 - Fresh-install master and disclosure consent are OFF; Auto Follow is unconfigured.
 - Master cannot be enabled before current-version consent; revoking consent turns master OFF.
 - Old counters-only consent is invalidated; accepting the revised disclosure does not reactivate Master.
 - Auto Follow requires an explicit ON/OFF choice and persists both values.
 
-JVM tests verify the single-source-text bridge, package/event/content-change filtering, master/consent gating, missing and oversized source text, exact parser behavior, and no-action cases. They use synthetic text values, not the live ChatGPT app.
+JVM tests verify the single-source-text bridge, package/event/content-change filtering, master/consent gating, the additional view-text event type, missing and oversized source text, exact parser behavior, and no-action cases. They use synthetic text values, not the live ChatGPT app.
 
 ## Run locally
 
@@ -89,7 +90,7 @@ Only on a dedicated test emulator/device, and only with the Owner's explicit cho
 5. Manually enable the service in Android Accessibility Settings.
 6. Open ChatGPT and observe whether text-change events expose a complete command line in one source node.
 7. Copy diagnostics and inspect the actual source-node text and parser result; no notification or composer action is connected.
-8. Turn master OFF and verify that further source-node text is not read.
+8. Turn master OFF and verify that further source/event text is not read.
 9. Disable the service in Android Settings after the test.
 
 Do not enable the service on a personal device as part of unattended CI.
