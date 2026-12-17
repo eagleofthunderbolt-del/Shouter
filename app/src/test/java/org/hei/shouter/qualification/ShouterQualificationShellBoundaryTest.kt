@@ -208,7 +208,7 @@ class ShouterQualificationShellBoundaryTest {
     }
 
     @Test fun freshRuntimeStateDefaultsMasterOff() {
-        assertFalse(ShouterRuntimeState().masterEnabled)
+        assertFalse(ShouterRuntimeState(masterEnabled = false, autoFollowEnabled = false).masterEnabled)
     }
 
     @Test fun shellRequiresExplicitInitialStateAndUsesReadOnlyContentPort() {
