@@ -13,7 +13,7 @@ The diagnostic AccessibilityService uses a narrow, single-node text path:
 - A process-local monotonic rate limiter permits at most one eligible event every 500 ms (two per second), checked before `event.source` is obtained. Events inside the interval are dropped and counted; throttling therefore reduces node reads and parser work, but can miss a command during rapid UI updates.
 - Android's `notificationTimeout` is also set to 500 ms. The application limiter is a separate hard cap, not a guarantee that Android will deliver one event per interval.
 - Source text is bounded to 100,000 characters and passed directly to the shared `ShouterCommandParser`.
-- The latest 25 eligible observations are retained in a process-local in-memory ring buffer.
+- The latest 100 eligible observations are retained in a process-local in-memory ring buffer.
 - Each observation includes app package, event type, content-change flags, timestamp, source-node text (first 100,000 characters maximum), whether that text was truncated, and parser outcome (`NO_COMMAND`, `REJECTED`, `RECOGNIZED`, or a source/rate-limit status).
 - Rate-limited events are recorded with an explicit skipped status; their source text is not read.
 - Copy diagnostics includes the observed text. It can therefore contain private page or conversation content and should be shared carefully.
@@ -21,7 +21,7 @@ The diagnostic AccessibilityService uses a narrow, single-node text path:
 
 Master Shouter and affirmative Accessibility disclosure consent must both be enabled before the service inspects event metadata or obtains a source node. Fresh-install master and consent defaults remain OFF. The observed-text diagnostic disclosure is versioned; acceptance of the older counters-only disclosure is invalidated. On upgrade, Master becomes effectively OFF until the Owner accepts the revised disclosure and separately turns Master ON. Accepting the revised disclosure itself always writes Master OFF. The service is never enabled automatically; the Owner must manually enable it in Android Accessibility Settings.
 
-The diagnostic report is now an observation record, not merely a counter dump. Each retained entry says what app/event was received, what text was exposed by that one source node, and what the parser concluded. Entries are bounded to the most recent 25, with source text capped at 100,000 characters each. A truncated entry is explicitly marked. Events skipped by the rate limiter show that source text was not read. Copying diagnostics deliberately exports the observed text to the clipboard, so the report may contain private page or conversation content. Clear history removes all entries and counters.
+The diagnostic report is now an observation record, not merely a counter dump. Each retained entry says what app/event was received, what text was exposed by that one source node, and what the parser concluded. Entries are bounded to the most recent 100, with source text capped at 100,000 characters each. A truncated entry is explicitly marked. Events skipped by the rate limiter show that source text was not read. Copying diagnostics deliberately exports the observed text to the clipboard, so the report may contain private page or conversation content. Clear history removes all entries and counters.
 
 The Android platform distinguishes `TYPE_VIEW_TEXT_CHANGED` (text changes in an `EditText`) from `TYPE_WINDOW_CONTENT_CHANGED` (content changes in a source subtree). The latter can identify a text change on a non-editable message view. Shouter uses the event's source node only; it does not read the subtree.
 
@@ -45,7 +45,7 @@ The instrumentation suite verifies:
 - The Owner controls Activity launches in the emulator.
 - The service manifest allowlist contains exactly ChatGPT and Chrome.
 - The Clear history control resets all process-local diagnostic counters and observation entries.
-- Observation logging retains the latest 25 source-node records, truncates text at 100,000 characters, and copies observed text into the diagnostics clipboard report.
+- Observation logging retains the latest 100 source-node records, truncates text at 100,000 characters, and copies observed text into the diagnostics clipboard report.
 - Fresh-install master and disclosure consent are OFF; Auto Follow is unconfigured.
 - Master cannot be enabled before current-version consent; revoking consent turns master OFF.
 - Old counters-only consent is invalidated; accepting the revised disclosure does not reactivate Master.
