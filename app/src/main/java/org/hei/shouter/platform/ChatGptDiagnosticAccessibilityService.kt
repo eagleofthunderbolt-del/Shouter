@@ -262,7 +262,7 @@ object DiagnosticObserverStatus {
     }
 
     private const val MAX_OBSERVATIONS = 25
-    private const val MAX_RECORDED_TEXT_CHARACTERS = 4_000
+    private const val MAX_RECORDED_TEXT_CHARACTERS = 100_000
 
     @Synchronized
     internal fun recordMatchingEvent(packageName: String?) {
