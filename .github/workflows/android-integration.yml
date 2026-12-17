@@ -130,14 +130,36 @@ jobs:
 
       - name: Capture emulator and instrumentation diagnostics
         if: always() && steps.detect.outputs.run_android == 'true'
+        timeout-minutes: 5
         continue-on-error: true
+        shell: bash
         run: |
           mkdir -p ci-diagnostics
-          adb devices -l > ci-diagnostics/adb-devices.txt 2>&1 || true
-          adb shell getprop > ci-diagnostics/emulator-getprop.txt 2>&1 || true
-          adb shell dumpsys activity > ci-diagnostics/activity-dumpsys.txt 2>&1 || true
-          adb logcat -d -v threadtime > ci-diagnostics/emulator-logcat.txt 2>&1 || true
-          gradle --status > ci-diagnostics/gradle-status.txt 2>&1 || true
+
+          # Bound each collector independently. Redirection preserves any
+          # partial output if timeout terminates a stuck adb/Gradle command.
+          run_bounded() {
+            local label="$1"
+            local output="$2"
+            shift 2
+            timeout --signal=TERM --kill-after=3s 15s "$@" > "$output" 2>&1
+            local status=$?
+            if [[ "$status" -eq 124 || "$status" -eq 137 ]]; then
+              printf '\\n[collector timed out after 15 seconds; partial output retained]\n' >> "$output"
+            elif [[ "$status" -ne 0 ]]; then
+              printf '\\n[collector exited with status %s]\n' "$status" >> "$output"
+            fi
+            printf '%s: exit=%s\\n' "$label" "$status" >> ci-diagnostics/collector-status.txt
+            return 0
+          }
+
+          run_bounded "adb devices" ci-diagnostics/adb-devices.txt adb devices -l
+          run_bounded "emulator getprop" ci-diagnostics/emulator-getprop.txt adb shell getprop
+          run_bounded "activity dumpsys" ci-diagnostics/activity-dumpsys.txt adb shell dumpsys activity
+          run_bounded "emulator logcat" ci-diagnostics/emulator-logcat.txt adb logcat -d -v threadtime
+          run_bounded "Gradle status" ci-diagnostics/gradle-status.txt gradle --status
+
+          # Preserve primary test output and any reports that were produced.
           if [ -f instrumentation-gradle.log ]; then cp instrumentation-gradle.log ci-diagnostics/; fi
           if [ -d app/build/reports ]; then cp -R app/build/reports ci-diagnostics/; fi
           if [ -d app/build/outputs/androidTest-results ]; then cp -R app/build/outputs/androidTest-results ci-diagnostics/; fi
