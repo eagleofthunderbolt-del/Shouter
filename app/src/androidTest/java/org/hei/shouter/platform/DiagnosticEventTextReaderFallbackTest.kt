@@ -11,7 +11,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class DiagnosticEventTextReaderFallbackTest {
     @Test
-    fun windowContentChangedAllowsExactlyOneItemOnlyForConfirmedNonEditableSource() {
+    fun windowContentChangedReadsOneEventTextItemWithoutSourceMetadata() {
         val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
         try {
             event.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT
@@ -19,42 +19,43 @@ class DiagnosticEventTextReaderFallbackTest {
             assertTrue(DiagnosticEventTextReader.acceptsEvent(event.eventType, event.contentChangeTypes))
             assertEquals(
                 "//Shouter-NotifyButContinue (single item)",
-                DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = true, sourceIsEditable = false).toString()
+                DiagnosticEventTextReader.singleTextPayload(event).toString()
             )
-            assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = true, sourceIsEditable = true))
-            assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = false, sourceIsEditable = false))
             event.text.add("second item")
-            assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = true, sourceIsEditable = false))
+            assertNull(DiagnosticEventTextReader.singleTextPayload(event))
         } finally {
             event.recycle()
         }
     }
 
     @Test
-    fun viewTextChangedStillAllowsExactlyOneItemAndRejectsFragments() {
+    fun viewTextChangedReadsOneEventTextItemAndRejectsFragments() {
         val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)
         try {
             event.text.add("//Shouter-NotifyOwner (view event)")
             assertEquals(
                 "//Shouter-NotifyOwner (view event)",
-                DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = true, sourceIsEditable = false).toString()
+                DiagnosticEventTextReader.singleTextPayload(event).toString()
             )
             event.text.add("fragment")
-            assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = true, sourceIsEditable = false))
+            assertNull(DiagnosticEventTextReader.singleTextPayload(event))
         } finally {
             event.recycle()
         }
     }
 
     @Test
-    fun unsupportedEventTypeAndEditableSourceAreRejected() {
-        val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+    fun unsupportedEventTypeAndWindowEventsWithoutTextFlagAreRejected() {
+        val unsupported = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+        val windowWithoutTextFlag = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
         try {
-            event.text.add("//Shouter-ImDeactivating")
-            assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = true, sourceIsEditable = false))
-            assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = true, sourceIsEditable = true))
+            unsupported.text.add("//Shouter-ImDeactivating")
+            windowWithoutTextFlag.text.add("//Shouter-ImDeactivating")
+            assertNull(DiagnosticEventTextReader.singleTextPayload(unsupported))
+            assertNull(DiagnosticEventTextReader.singleTextPayload(windowWithoutTextFlag))
         } finally {
-            event.recycle()
+            unsupported.recycle()
+            windowWithoutTextFlag.recycle()
         }
     }
 }
