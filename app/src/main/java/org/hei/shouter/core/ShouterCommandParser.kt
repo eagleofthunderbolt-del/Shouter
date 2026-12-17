@@ -140,9 +140,21 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
                 ordinaryBlockquoteParagraphActive = false
                 continue
             }
+            if (isTopLevelBlockBoundary(line)) {
+                // Top-level block constructs end a blockquote paragraph's lazy continuation.
+                ordinaryBlockquoteParagraphActive = false
+                continue
+            }
             if (ordinaryBlockquoteParagraphActive) continue
         }
         return active
+    }
+
+    /** Top-level Markdown blocks that terminate a preceding blockquote paragraph. */
+    private fun isTopLevelBlockBoundary(line: String): Boolean {
+        val heading = Regex("^ {0,3}#{1,6}(?:[ \\t]+.*)?$")
+        val thematicBreak = Regex("^ {0,3}(?:(?:\\*[ \\t]*){3,}|(?:-[ \\t]*){3,}|(?:_[ \\t]*){3,})$")
+        return heading.matches(line) || thematicBreak.matches(line)
     }
 
     /** Returns the payload only when the entire suffix is one balanced (...) value. */
