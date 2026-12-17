@@ -8,7 +8,7 @@ The diagnostic AccessibilityService uses a narrow, single-node text path:
 - It subscribes to `TYPE_WINDOW_CONTENT_CHANGED` and `TYPE_VIEW_TEXT_CHANGED` events.
 - For `TYPE_WINDOW_CONTENT_CHANGED`, it proceeds only when `CONTENT_CHANGE_TYPE_TEXT` is present.
 - After master and disclosure gates pass, it first reads only `event.source.text`. If that source is unavailable or has null text on a `TYPE_VIEW_TEXT_CHANGED` event, it may use exactly one item from that event's own `text` list.
-- Multiple event text items are treated as ambiguous and rejected; Shouter never joins fragments.
+- Multiple event text items are treated as ambiguous and rejected; Shouter never joins fragments. This avoids reading composer/input text from editable fields.
 - It does not call `getRootInActiveWindow()`, inspect sibling or child nodes, walk a hierarchy, inspect window titles, or combine text across events.
 - Source-node handles are released immediately after reading.
 - A process-local monotonic rate limiter permits at most one eligible event every 500 ms (two per second), checked before `event.source` is obtained. Events inside the interval are dropped and counted; throttling therefore reduces node reads and parser work, but can miss a command during rapid UI updates.
