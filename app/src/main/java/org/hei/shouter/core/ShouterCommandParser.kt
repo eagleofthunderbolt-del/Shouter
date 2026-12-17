@@ -43,7 +43,7 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
     }
 
     fun parse(response: String): CommandParseResult {
-        val lines = response.split("\\n")
+        val lines = response.split('\n')
         val activeLines = collectActiveCommandLines(lines)
         if (activeLines.isEmpty()) return CommandParseResult.NoCommand
         if (activeLines.size > 1) {
@@ -52,11 +52,12 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
 
         val active = activeLines.single()
         val commandText = active.text.removePrefix("> //").trimEnd()
-        val matches = commands.filter { commandText == it.token ||
-            commandText.startsWith(it.token + " ") || commandText.startsWith(it.token + "\\t") }
-        if (matches.isEmpty()) {
-            return CommandParseResult.Rejected("Unknown Shouter command")
+        val matches = commands.filter { candidate ->
+            commandText == candidate.token ||
+                (commandText.startsWith(candidate.token) &&
+                    commandText.getOrNull(candidate.token.length)?.isWhitespace() == true)
         }
+        if (matches.isEmpty()) return CommandParseResult.Rejected("Unknown Shouter command")
         if (matches.size != 1) {
             return CommandParseResult.Rejected("Command line matches multiple configured tokens")
         }
@@ -78,7 +79,7 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
         }
 
         val responseText = lines.filterIndexed { index, _ -> index != active.index }
-            .joinToString("\\n").trim()
+            .joinToString("\n").trim()
         return CommandParseResult.Recognized(
             action = command.action,
             commandToken = command.token,
@@ -101,14 +102,14 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
 
         lines.forEachIndexed { index, line ->
             val trimmedForFence = line.dropWhile { it == ' ' }
+            val leadingSpaces = line.length - trimmedForFence.length
             val fenceRun = trimmedForFence.takeWhile { it == '`' || it == '~' }
-            val isFenceOpening = line.length - trimmedForFence.length <= 3 &&
-                fenceRun.length >= 3 && (fenceRun.all { it == '`' } || fenceRun.all { it == '~' })
+            val isFenceOpening = leadingSpaces <= 3 && fenceRun.length >= 3 &&
+                (fenceRun.all { it == '`' } || fenceRun.all { it == '~' })
 
             if (fenceCharacter != null) {
                 val closingRun = trimmedForFence.takeWhile { it == fenceCharacter }
-                if (line.length - trimmedForFence.length <= 3 &&
-                    closingRun.length >= fenceLength &&
+                if (leadingSpaces <= 3 && closingRun.length >= fenceLength &&
                     trimmedForFence.drop(closingRun.length).isBlank()
                 ) {
                     fenceCharacter = null
@@ -154,28 +155,30 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
         var depth = 0
         var escaped = false
         var closingIndex = -1
-        value.forEachIndexed { index, character ->
+        for (index in value.indices) {
+            val character = value[index]
+            if (closingIndex >= 0) {
+                if (!character.isWhitespace()) return null
+                continue
+            }
             if (escaped) {
                 escaped = false
-                return@forEachIndexed
+                continue
             }
-            if (character == '\\\\') {
+            if (character == '\\') {
                 escaped = true
-                return@forEachIndexed
+                continue
             }
             when (character) {
                 '(' -> depth++
                 ')' -> {
                     depth--
                     if (depth < 0) return null
-                    if (depth == 0) {
-                        closingIndex = index
-                        return@forEachIndexed
-                    }
+                    if (depth == 0) closingIndex = index
                 }
             }
         }
-        if (closingIndex < 0 || depth != 0 || value.substring(closingIndex + 1).isNotBlank()) return null
+        if (closingIndex < 0 || depth != 0) return null
         val payload = value.substring(1, closingIndex)
         return payload.takeIf { it.isNotBlank() }
     }
