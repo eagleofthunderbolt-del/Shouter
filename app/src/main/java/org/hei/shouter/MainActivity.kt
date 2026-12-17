@@ -7,7 +7,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.view.Gravity
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
 import android.accessibilityservice.AccessibilityServiceInfo
@@ -30,54 +29,39 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         preferences = ShouterRuntimePreferences(this).also { it.migrateLegacyStateIfNeeded() }
-
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(28, 32, 28, 28)
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
+        content.addView(TextView(this).apply { text = "Shouter"; textSize = 30f })
         content.addView(TextView(this).apply {
-            text = "Shouter"
-            textSize = 30f
-        })
-        content.addView(TextView(this).apply {
-            text = "Control command handling and independent Auto Follow for ChatGPT Android."
+            text = "Command handling and independent Auto Follow for ChatGPT Android."
             textSize = 15f
             setPadding(0, 8, 0, 24)
         })
-
         masterSwitch = Switch(this).apply {
             text = "Shouter master"
             textSize = 19f
             setOnCheckedChangeListener { _, checked ->
-                if (!updatingControls) {
-                    preferences.setMasterEnabled(checked)
-                    refreshStatus()
-                }
+                if (!updatingControls) { preferences.setMasterEnabled(checked); refreshStatus() }
             }
         }
         autoFollowSwitch = Switch(this).apply {
             text = "Auto Follow"
             textSize = 19f
             setOnCheckedChangeListener { _, checked ->
-                if (!updatingControls) {
-                    preferences.setAutoFollowEnabled(checked)
-                    refreshStatus()
-                }
+                if (!updatingControls) { preferences.setAutoFollowEnabled(checked); refreshStatus() }
             }
         }
         content.addView(masterSwitch)
         content.addView(autoFollowSwitch)
         content.addView(TextView(this).apply {
-            text = "Auto Follow is stored independently. Master OFF suspends its actions without clearing the preference."
+            text = "Auto Follow is persisted independently. Master OFF suspends its actions without clearing the preference."
             textSize = 13f
             setPadding(0, 4, 0, 18)
         })
-
-        status = TextView(this).apply {
-            textSize = 15f
-            setPadding(0, 12, 0, 20)
-        }
+        status = TextView(this).apply { textSize = 15f; setPadding(0, 12, 0, 20) }
         content.addView(status)
         content.addView(Button(this).apply {
             text = "Enable ChatGPT accessibility service"
@@ -93,20 +77,15 @@ class MainActivity : Activity() {
             }
         })
         content.addView(TextView(this).apply {
-            text = "Shouter reads visible ChatGPT Android content only while master is ON. Commands must be standalone lines beginning exactly with > //Shouter-. A message with multiple active commands is rejected. Composer insertion never sends the message."
+            text = "Shouter reads visible ChatGPT Android content only while master is ON. Commands must be standalone lines beginning exactly with > //Shouter-. A snapshot containing multiple active commands is rejected. Composer insertion never sends the message."
             textSize = 13f
             setPadding(0, 20, 0, 0)
         })
-
-        val scroll = ScrollView(this).apply { addView(content) }
-        setContentView(scroll)
+        setContentView(ScrollView(this).apply { addView(content) })
         refreshStatus()
     }
 
-    override fun onResume() {
-        super.onResume()
-        refreshStatus()
-    }
+    override fun onResume() { super.onResume(); refreshStatus() }
 
     private fun refreshStatus() {
         updatingControls = true
@@ -117,14 +96,10 @@ class MainActivity : Activity() {
         val notificationsAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         status.text = buildString {
-            append("Master: ")
-            append(if (preferences.masterEnabled()) "ON" else "OFF")
-            append("\nAuto Follow preference: ")
-            append(if (preferences.autoFollowEnabled()) "ON" else "OFF")
-            append("\nChatGPT observer: ")
-            append(if (accessibilityOn) "enabled" else "not enabled")
-            append("\nNotifications: ")
-            append(if (notificationsAllowed) "permission granted" else "permission not granted")
+            append("Master: "); append(if (preferences.masterEnabled()) "ON" else "OFF")
+            append("\nAuto Follow: "); append(if (preferences.autoFollowEnabled()) "ON" else "OFF")
+            append("\nChatGPT observer: "); append(if (accessibilityOn) "enabled" else "not enabled")
+            append("\nNotifications: "); append(if (notificationsAllowed) "permission granted" else "permission not granted")
         }
     }
 
