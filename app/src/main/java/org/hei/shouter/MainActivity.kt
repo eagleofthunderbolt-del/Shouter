@@ -179,7 +179,7 @@ class MainActivity : Activity() {
             append(DiagnosticObserverStatus.matchingEvents)
             append("\nIgnored events this process: ")
             append(DiagnosticObserverStatus.ignoredEvents)
-            append("\\nRate-limited events this process: ")
+            append("\nRate-limited events this process: ")
             append(DiagnosticObserverStatus.throttledEvents)
             append("\nRecognized ImDeactivating: ")
             append(DiagnosticObserverStatus.activationCommandsRecognized)
