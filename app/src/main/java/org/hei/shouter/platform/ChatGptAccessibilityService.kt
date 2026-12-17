@@ -30,7 +30,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
         if (event.packageName?.toString() != CHATGPT_PACKAGE) return
         if (!::preferences.isInitialized) return
         // Master OFF is a hard privacy boundary: do not acquire or inspect the window tree.
-        if (!preferences.masterEnabled()) {
+        if (!preferences.accessibilityDisclosureAccepted() || !preferences.masterEnabled()) {
             previousMessages = null
             return
         }
