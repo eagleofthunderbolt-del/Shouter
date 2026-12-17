@@ -1,156 +1,125 @@
 package org.hei.shouter.core
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShouterCommandIngressTest {
-    private class MutableClearanceGate(var cleared: Boolean = false) : OwnerClearanceGate {
-        override fun consumeExplicitOwnerClearance(): Boolean = cleared.also { cleared = false }
-    }
-
     private fun observation(
         text: String,
         source: ShouterObservationSource = ShouterObservationSource.TEST
     ) = TerminalCommandObservation(source, text)
 
-    private fun ingress(gate: MutableClearanceGate = MutableClearanceGate()) =
-        ShouterCommandIngress(gate)
+    private fun ingress() = ShouterCommandIngress()
 
-    @Test fun v01_confirmedReactivationProducesExactPayloadWithoutPause() {
-        val ingress = ingress()
+    @Test fun imDeactivatingRequestsExactComposerText() {
         assertEquals(
             ShouterIngressResult.Processed(
                 ShouterObservationSource.TEST,
-                ShouterExecutionResult.ReactivationRequested("Wake up and read")
+                ShouterExecutionResult.ActivationTextRequested("Wake up and read")
             ),
-            ingress.accept(observation("Shouter-ImDeactivating"))
+            ingress().accept(observation("Assistant text\n> //Shouter-ImDeactivating"))
         )
-        assertFalse(ingress.isPausedForOwner)
     }
 
-    @Test fun v02_notifyOwnerRequestsNotificationAndEntersPause() {
-        val ingress = ingress()
+    @Test fun notifyOwnerRequestsExactPayloadAndMasterShutdownAfterAttempt() {
         assertEquals(
             ShouterIngressResult.Processed(
                 ShouterObservationSource.TEST,
-                ShouterExecutionResult.OwnerNotificationRequested(true)
+                ShouterExecutionResult.OwnerNotificationRequested(
+                    notificationBody = "App is complete",
+                    turnMasterOffAfterAttempt = true
+                )
             ),
-            ingress.accept(observation("Shouter-NotifyOwner"))
+            ingress().accept(observation("> //Shouter-NotifyOwner (App is complete)"))
         )
-        assertTrue(ingress.isPausedForOwner)
     }
 
-    @Test fun v03_notifyButContinueRequestsNotificationWithoutPause() {
-        val ingress = ingress()
+    @Test fun notifyButContinueRequestsPayloadWithoutMasterShutdown() {
         assertEquals(
             ShouterIngressResult.Processed(
                 ShouterObservationSource.TEST,
-                ShouterExecutionResult.OwnerNotificationRequested(false)
+                ShouterExecutionResult.OwnerNotificationRequested(
+                    notificationBody = "New task received",
+                    turnMasterOffAfterAttempt = false
+                )
             ),
-            ingress.accept(observation("Shouter-NotifyButContinue"))
+            ingress().accept(observation("> //Shouter-NotifyButContinue (New task received)"))
         )
-        assertFalse(ingress.isPausedForOwner)
     }
 
-    @Test fun v04_gptWebAndAndroidUseTheSameTextIngressContract() {
-        val ingress = ingress()
+    @Test fun gptWebAndAndroidUseTheSameTextIngressContract() {
         assertEquals(
             ShouterIngressResult.Processed(
                 ShouterObservationSource.GPT_WEB,
-                ShouterExecutionResult.OwnerNotificationRequested(true)
+                ShouterExecutionResult.OwnerNotificationRequested("Task complete", true)
             ),
-            ingress.accept(observation("Shouter-NotifyOwner", ShouterObservationSource.GPT_WEB))
+            ingress().accept(
+                observation("> //Shouter-NotifyOwner (Task complete)", ShouterObservationSource.GPT_WEB)
+            )
         )
-        val androidIngress = ingress()
         assertEquals(
             ShouterIngressResult.Processed(
                 ShouterObservationSource.CHATGPT_ANDROID,
-                ShouterExecutionResult.ReactivationRequested("Wake up and read")
+                ShouterExecutionResult.ActivationTextRequested("Wake up and read")
             ),
-            androidIngress.accept(
-                observation("Shouter-ImDeactivating", ShouterObservationSource.CHATGPT_ANDROID)
+            ingress().accept(
+                observation("> //Shouter-ImDeactivating", ShouterObservationSource.CHATGPT_ANDROID)
             )
         )
     }
 
-    @Test fun v05_ordinaryResponseHasNoCommand() {
+    @Test fun ordinaryResponseHasNoCommand() {
         assertEquals(
             ShouterIngressResult.NoCommand(ShouterObservationSource.TEST),
             ingress().accept(observation("Ordinary response"))
         )
     }
 
-    @Test fun v06_nonTerminalCommandMentionHasNoAction() {
+    @Test fun plainDoubleSlashCommandHasNoEffect() {
         assertEquals(
             ShouterIngressResult.NoCommand(ShouterObservationSource.TEST),
-            ingress().accept(observation("Shouter-NotifyOwner followed by more prose"))
+            ingress().accept(observation("//Shouter-NotifyOwner (not active)"))
         )
     }
 
-    @Test fun v07_attachedCommandFailsClosed() {
+    @Test fun invalidNotificationPayloadHasNoEffect() {
         assertEquals(
-            ShouterIngressResult.NoCommand(ShouterObservationSource.TEST),
-            ingress().accept(observation("bodyShouter-NotifyOwner"))
-        )
-    }
-
-    @Test fun v08_pausedIngressSuppressesSubsequentCommandWithoutClearance() {
-        val ingress = ingress()
-        ingress.accept(observation("Shouter-NotifyOwner"))
-
-        assertEquals(
-            ShouterIngressResult.Processed(
+            ShouterIngressResult.Rejected(
                 ShouterObservationSource.TEST,
-                ShouterExecutionResult.CommandSuppressedWhilePaused(ShouterAction.REACTIVATE)
+                "Notification command requires one balanced, non-empty parenthesized payload"
             ),
-            ingress.accept(observation("Shouter-ImDeactivating"))
+            ingress().accept(observation("> //Shouter-NotifyOwner missing parentheses"))
         )
-        assertTrue(ingress.isPausedForOwner)
     }
 
-    @Test fun v09_notifyButContinueCannotClearAnExistingPause() {
-        val ingress = ingress()
-        ingress.accept(observation("Shouter-NotifyOwner"))
-
+    @Test fun multipleActiveCommandsHaveNoEffect() {
         assertEquals(
-            ShouterIngressResult.Processed(
+            ShouterIngressResult.Rejected(
                 ShouterObservationSource.TEST,
-                ShouterExecutionResult.CommandSuppressedWhilePaused(ShouterAction.NOTIFY_OWNER_CONTINUE)
+                "Message contains multiple active command lines"
             ),
-            ingress.accept(observation("Shouter-NotifyButContinue"))
-        )
-        assertTrue(ingress.isPausedForOwner)
-    }
-
-    @Test fun v10_explicitOwnerClearanceReleasesPauseOnce() {
-        val gate = MutableClearanceGate()
-        val ingress = ingress(gate)
-        ingress.accept(observation("Shouter-NotifyOwner"))
-        gate.cleared = true
-
-        assertEquals(
-            ShouterIngressResult.Processed(
-                ShouterObservationSource.TEST,
-                ShouterExecutionResult.ReactivationRequested("Wake up and read")
-            ),
-            ingress.accept(observation("Shouter-ImDeactivating"))
-        )
-        assertFalse(ingress.isPausedForOwner)
-        assertFalse(gate.cleared)
-    }
-
-    @Test fun v11_pauseRemainsLatchedAcrossMultipleCommandsWithoutClearance() {
-        val ingress = ingress()
-        ingress.accept(observation("Shouter-NotifyOwner"))
-
-        repeat(3) {
-            assertTrue(
-                (ingress.accept(observation("Shouter-ImDeactivating")) as ShouterIngressResult.Processed)
-                    .result is ShouterExecutionResult.CommandSuppressedWhilePaused
+            ingress().accept(
+                observation("> //Shouter-ImDeactivating\n> //Shouter-NotifyOwner (ambiguous)")
             )
-        }
-        assertTrue(ingress.isPausedForOwner)
+        )
+    }
+
+    @Test fun reservedCommandAfterQuotedTextReachesTypedIngress() {
+        assertEquals(
+            ShouterIngressResult.Processed(
+                ShouterObservationSource.TEST,
+                ShouterExecutionResult.OwnerNotificationRequested("active payload", true)
+            ),
+            ingress().accept(
+                observation("> quoted text\n> //Shouter-NotifyOwner (active payload)")
+            )
+        )
+    }
+
+    @Test fun nestedQuotedCommandHasNoEffect() {
+        assertEquals(
+            ShouterIngressResult.NoCommand(ShouterObservationSource.TEST),
+            ingress().accept(observation("> > //Shouter-NotifyOwner (nested quote)"))
+        )
     }
 }

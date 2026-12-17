@@ -12,13 +12,15 @@ import org.hei.shouter.core.CommandParseResult
 import org.hei.shouter.core.ShouterAction
 import org.hei.shouter.core.ShouterCommandParser
 
-/** Synthetic parser harness. Fixture tokens are not product command syntax. */
+/** Synthetic parser harness. It does not observe or control ChatGPT. */
 class MainActivity : Activity() {
-    private val parser = ShouterCommandParser(listOf(
-        CommandDefinition("[[TEST_REACTIVATE]]", ShouterAction.REACTIVATE),
-        CommandDefinition("[[TEST_OWNER_ATTENTION]]", ShouterAction.NOTIFY_OWNER_PAUSE),
-        CommandDefinition("[[TEST_NOTIFY_BUT_CONTINUE]]", ShouterAction.NOTIFY_OWNER_CONTINUE)
-    ))
+    private val parser = ShouterCommandParser(
+        listOf(
+            CommandDefinition("Shouter-ImDeactivating", ShouterAction.INSERT_ACTIVATION_TEXT),
+            CommandDefinition("Shouter-NotifyOwner", ShouterAction.NOTIFY_OWNER),
+            CommandDefinition("Shouter-NotifyButContinue", ShouterAction.NOTIFY_BUT_CONTINUE)
+        )
+    )
     private lateinit var status: TextView
     private lateinit var output: TextView
 
@@ -49,9 +51,9 @@ class MainActivity : Activity() {
         }
         root.addView(status)
         root.addView(output)
-        root.addView(testButton("Test reactivation command", "A completed response [[TEST_REACTIVATE]]"))
-        root.addView(testButton("Test Owner attention command", "I need input [[TEST_OWNER_ATTENTION]]"))
-        root.addView(testButton("Test Notify but continue command", "I am stuck [[TEST_NOTIFY_BUT_CONTINUE]]"))
+        root.addView(testButton("Test activation command", "A response with a command:\n> //Shouter-ImDeactivating"))
+        root.addView(testButton("Test NotifyOwner command", "> //Shouter-NotifyOwner (I need input)"))
+        root.addView(testButton("Test NotifyButContinue command", "> //Shouter-NotifyButContinue (Repeated output detected)"))
         root.addView(testButton("Test ordinary response", "This is an ordinary response with no command"))
         setContentView(root)
     }
@@ -63,7 +65,11 @@ class MainActivity : Activity() {
                 when (val parsed = parser.parse(response)) {
                     is CommandParseResult.Recognized -> {
                         status.text = "PASS · ${parsed.action}"
-                        output.text = "Recognized: ${parsed.commandToken}\nResponse: ${parsed.responseText}"
+                        output.text = buildString {
+                            append("Recognized: ${parsed.commandToken}")
+                            parsed.payload?.let { append("\nNotification: ").append(it) }
+                            append("\nOther text: ").append(parsed.responseText)
+                        }
                     }
                     CommandParseResult.NoCommand -> {
                         status.text = "PASS · no command"
