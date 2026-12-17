@@ -201,9 +201,10 @@ class DiagnosticServiceManifestTest {
         try {
             event.text.add("//Shouter-NotifyOwner (single event)")
             assertTrue(DiagnosticEventTextReader.acceptsEvent(event.eventType, event.contentChangeTypes))
-            assertEquals("//Shouter-NotifyOwner (single event)", DiagnosticEventTextReader.singleTextPayload(event).toString())
+            assertEquals("//Shouter-NotifyOwner (single event)", DiagnosticEventTextReader.singleTextPayload(event, sourceIsEditable = false).toString())
             event.text.add("second fragment")
-            assertEquals(null, DiagnosticEventTextReader.singleTextPayload(event))
+            assertEquals(null, DiagnosticEventTextReader.singleTextPayload(event, sourceIsEditable = false))
+            assertEquals(null, DiagnosticEventTextReader.singleTextPayload(event, sourceIsEditable = true))
         } finally {
             event.recycle()
         }
