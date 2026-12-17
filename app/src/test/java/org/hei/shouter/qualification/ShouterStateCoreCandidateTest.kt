@@ -28,6 +28,21 @@ class ShouterStateCoreCandidateTest {
         )
     }
 
+    @Test fun quotedAndFencedCodeCommandsAreIgnored() {
+        assertEquals(
+            ShouterParseResult.NoCommand,
+            ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner (quoted example)")
+        )
+        assertEquals(
+            ShouterParseResult.NoCommand,
+            ShouterCommandParserCandidate.parse("```kotlin\\n//Shouter-NotifyOwner (code example)\\n```")
+        )
+        assertEquals(
+            ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "active")),
+            ShouterCommandParserCandidate.parse("```text\\n//Shouter-ImDeactivating\\n```\\n//Shouter-NotifyOwner (active)")
+        )
+    }
+
     @Test fun ordinaryTextAndInlineMentionsDoNothing() {
         assertEquals(ShouterParseResult.NoCommand, ShouterCommandParserCandidate.parse("ordinary response"))
         assertEquals(
@@ -72,7 +87,7 @@ class ShouterStateCoreCandidateTest {
 
     @Test fun notifyOwnerOrdersNotificationBeforeTurningMasterOff() {
         val result = ShouterStateMachineCandidate.execute(
-            ShouterRuntimeState(),
+            ShouterRuntimeState(masterEnabled = true, autoFollowEnabled = true),
             ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "App is complete")
         )
         assertFalse(result.state.masterEnabled)
@@ -116,6 +131,61 @@ class ShouterStateCoreCandidateTest {
         assertTrue(restored.autoFollowActive)
     }
 
+    @Test fun freshInstallDefaultsMasterOff() {
+        assertFalse(ShouterRuntimeState().masterEnabled)
+    }
+
+    @Test fun legacyPauseMigrationUsesOwnerMapping() {
+        val expected = mapOf(
+            LegacyPauseState.ABSENT to false,
+            LegacyPauseState.PAUSED to false,
+            LegacyPauseState.ACTIVE to true,
+            LegacyPauseState.CLEARED_OR_RESUMED to true,
+            LegacyPauseState.CORRUPT_OR_UNREADABLE to false
+        )
+        expected.forEach { (legacy, master) ->
+            var persisted: Boolean? = null
+            val result = ShouterMasterStateMigrationCandidate.migrate(
+                legacy = legacy,
+                existingMasterState = null,
+                persistAndVerify = { value -> persisted = value; true }
+            )
+            assertEquals(master, result.masterEnabled)
+            assertEquals(master, persisted)
+            assertTrue(result.completed)
+            assertTrue(result.wroteAndVerified)
+        }
+    }
+
+    @Test fun legacyPauseMigrationIsIdempotentAndRequiresVerifiedPersistence() {
+        var writes = 0
+        val first = ShouterMasterStateMigrationCandidate.migrate(
+            legacy = LegacyPauseState.ACTIVE,
+            existingMasterState = null,
+            persistAndVerify = { value -> writes++; value }
+        )
+        assertTrue(first.completed)
+        assertEquals(1, writes)
+
+        val second = ShouterMasterStateMigrationCandidate.migrate(
+            legacy = LegacyPauseState.PAUSED,
+            existingMasterState = first.masterEnabled,
+            persistAndVerify = { writes++; true }
+        )
+        assertTrue(second.masterEnabled)
+        assertTrue(second.completed)
+        assertFalse(second.wroteAndVerified)
+        assertEquals(1, writes)
+
+        val failedWrite = ShouterMasterStateMigrationCandidate.migrate(
+            legacy = LegacyPauseState.CLEARED_OR_RESUMED,
+            existingMasterState = null,
+            persistAndVerify = { false }
+        )
+        assertTrue(failedWrite.masterEnabled)
+        assertFalse(failedWrite.completed)
+        assertFalse(failedWrite.wroteAndVerified)
+    }
     @Test fun imDeactivatingInsertsExactTextAndFollowsComposerOnlyWhenAutoFollowOn() {
         val enabled = ShouterStateMachineCandidate.execute(
             ShouterRuntimeState(masterEnabled = true, autoFollowEnabled = true),
