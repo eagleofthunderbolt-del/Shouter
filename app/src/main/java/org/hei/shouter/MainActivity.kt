@@ -46,9 +46,12 @@ class MainActivity : Activity() {
             textSize = 18f
             setOnCheckedChangeListener { _, enabled ->
                 if (!rendering) {
-                    runCatching { preferences.setMasterEnabled(enabled) }
-                        .onFailure { renderControls(); showError(it.message) }
-                    renderControls()
+                    val result = runCatching { preferences.setMasterEnabled(enabled) }
+                    if (result.isSuccess) renderControls()
+                    else {
+                        renderControls()
+                        showError(result.exceptionOrNull()?.message)
+                    }
                 }
             }
         }
@@ -69,11 +72,17 @@ class MainActivity : Activity() {
             addView(RadioButton(this@MainActivity).apply { id = ID_AUTO_FOLLOW_OFF; text = "Auto Follow OFF" })
             setOnCheckedChangeListener { _, checkedId ->
                 if (!rendering) {
-                    when (checkedId) {
-                        ID_AUTO_FOLLOW_ON -> preferences.setAutoFollowEnabled(true)
-                        ID_AUTO_FOLLOW_OFF -> preferences.setAutoFollowEnabled(false)
+                    val result = runCatching {
+                        when (checkedId) {
+                            ID_AUTO_FOLLOW_ON -> preferences.setAutoFollowEnabled(true)
+                            ID_AUTO_FOLLOW_OFF -> preferences.setAutoFollowEnabled(false)
+                        }
                     }
-                    renderControls()
+                    if (result.isSuccess) renderControls()
+                    else {
+                        renderControls()
+                        showError(result.exceptionOrNull()?.message)
+                    }
                 }
             }
         }
@@ -92,9 +101,12 @@ class MainActivity : Activity() {
             text = "I have read and consent to this Accessibility use."
             setOnCheckedChangeListener { _, accepted ->
                 if (!rendering) {
-                    runCatching { preferences.setAccessibilityDisclosureAccepted(accepted) }
-                        .onFailure { showError(it.message) }
-                    renderControls()
+                    val result = runCatching { preferences.setAccessibilityDisclosureAccepted(accepted) }
+                    if (result.isSuccess) renderControls()
+                    else {
+                        renderControls()
+                        showError(result.exceptionOrNull()?.message)
+                    }
                 }
             }
         }
