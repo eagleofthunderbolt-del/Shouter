@@ -55,14 +55,19 @@ class ShouterCommandParserTest {
         assertEquals(CommandParseResult.NoCommand, parser.parse("  > //$notifyOwner (not column zero)"))
     }
 
-    @Test fun ignoresOrdinaryQuotedCommandLikeContent() {
+    @Test fun recognizesReservedCommandAfterQuotedParagraphWithoutBlankBoundary() {
         assertEquals(
-            CommandParseResult.NoCommand,
-            parser.parse("> quoted paragraph\n> //$notifyOwner (quoted payload)")
+            CommandParseResult.Recognized(
+                ShouterAction.NOTIFY_OWNER,
+                notifyOwner,
+                "> quoted paragraph",
+                "active payload"
+            ),
+            parser.parse("> quoted paragraph\\n> //$notifyOwner (active payload)")
         )
     }
 
-    @Test fun acceptsReservedCommandAfterQuotedParagraphBoundary() {
+    @Test fun recognizesReservedCommandAfterQuotedParagraphBoundary() {
         assertTrue(parser.parse("> quoted paragraph\n\n> //$notifyOwner (active payload)") is CommandParseResult.Recognized)
     }
 
@@ -144,10 +149,15 @@ class ShouterCommandParserTest {
         assertTrue(parser.parse("> //Shouter-Unknown") is CommandParseResult.Rejected)
     }
 
-    @Test fun ignoresCommandAfterQuotedLazyContinuationLine() {
+    @Test fun recognizesReservedCommandAfterQuotedLazyContinuationLine() {
         assertEquals(
-            CommandParseResult.NoCommand,
-            parser.parse("> quoted paragraph\nlazy continuation text\n> //$notifyOwner (still quoted)")
+            CommandParseResult.Recognized(
+                ShouterAction.NOTIFY_OWNER,
+                notifyOwner,
+                "> quoted paragraph\\nlazy continuation text",
+                "active payload"
+            ),
+            parser.parse("> quoted paragraph\\nlazy continuation text\\n> //$notifyOwner (active payload)")
         )
     }
 
