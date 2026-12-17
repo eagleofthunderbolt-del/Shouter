@@ -1,4 +1,20 @@
-# Android diagnostics and emulator validation
+# Android command observation and emulator verification
+
+## Current implementation
+
+The diagnostic AccessibilityService is deliberately narrow:
+
+- It is package-filtered to `com.openai.chatgpt`.
+- It subscribes only to `TYPE_VIEW_TEXT_CHANGED`.
+- It reads only the single text value attached to an eligible event.
+- The value is bounded to 100,000 characters and passed directly to the shared `ShouterCommandParser`.
+- The parser recognises the current reserved command syntax and rejects malformed or ambiguous commands.
+- The service does not call `getRootInActiveWindow()`, inspect `event.source`, obtain `AccessibilityNodeInfo`, walk a view tree, combine text across events, or persist/transmit text.
+- The service records only process-local counts by recognized command type. Payload and response text are not retained.
+
+Master Shouter and affirmative Accessibility disclosure consent must both be enabled before the service inspects event metadata or text. Fresh-install master and consent defaults remain OFF. The service is never enabled automatically; the Owner must manually enable it in Android Accessibility Settings.
+
+This is a minimal event-text integration, not proof that ChatGPT emits a suitable complete text value for assistant messages. If the command is split across events, absent from the event payload, or exposed through another event type, this implementation will not recognize it. It intentionally does not reconstruct the conversation or inspect the UI tree to compensate.
 
 ## Automated coverage
 
@@ -10,19 +26,16 @@ gradle connectedDebugAndroidTest
 
 The instrumentation suite verifies:
 
-- The diagnostic AccessibilityService is declared in the installed APK.
-- The service is protected by `android.permission.BIND_ACCESSIBILITY_SERVICE`.
-- Its metadata XML restricts events to `typeWindowStateChanged`.
-- Its package filter is exactly `com.openai.chatgpt`.
-- `canRetrieveWindowContent` and `canRequestFilterKeyEvents` are both false.
-- The Owner controls Activity can launch in the emulator.
-- The bounded capture adapter can read a synthetic Android accessibility node supplied directly by a test.
-- The adapter releases its owned node idempotently; bounded traversal and child ownership remain covered by platform-neutral unit tests.
-- The master switch cannot enable observation before consent is accepted.
-- Revoking consent disables the master switch.
-- Auto Follow remains unconfigured until an explicit ON or OFF selection, and both choices persist.
+- AccessibilityService registration behind `android.permission.BIND_ACCESSIBILITY_SERVICE`.
+- Event subscription is exactly `TYPE_VIEW_TEXT_CHANGED`.
+- `canRetrieveWindowContent=false` and `canRequestFilterKeyEvents=false`.
+- The package filter is exactly `com.openai.chatgpt`.
+- The Owner controls Activity launches in the emulator.
+- Fresh-install master and disclosure consent are OFF; Auto Follow is unconfigured.
+- Master cannot be enabled before consent; revoking consent turns master OFF.
+- Auto Follow requires an explicit ON/OFF choice and persists both values.
 
-The adapter tests use only synthetic views created inside the Shouter test process. They do not inspect another app's UI or any real conversation. The tests do not enable the AccessibilityService or change Android settings. The adapter is not connected to the diagnostic service.
+JVM tests verify the text-only event bridge, package/event filtering, master/consent gating, single-value and size bounds, exact parser behavior, and no-action cases. They use synthetic text values, not the live ChatGPT app.
 
 ## Run locally
 
@@ -39,7 +52,7 @@ gradle testDebugUnitTest assembleDebug
 gradle connectedDebugAndroidTest
 ```
 
-To inspect app process and service lifecycle diagnostics without collecting UI content:
+For service lifecycle diagnostics without printing conversation content:
 
 ```bash
 adb logcat -c
@@ -47,28 +60,31 @@ adb shell am start -n org.hei.shouter/.MainActivity
 adb logcat -d -s AndroidRuntime ActivityTaskManager
 ```
 
-The current application intentionally does not emit conversation content to Logcat. Do not add event text, node text, window titles, or screenshots to diagnostic logs or CI artifacts.
+Never add event text, node text, window titles, screenshots, or notification payloads to Logcat or CI artifacts.
 
-## Manual service check (separate from automated tests)
+## Manual service check
 
 Only on a dedicated test emulator/device, and only with the Owner's explicit choice:
 
 1. Install the debug APK.
-2. Launch Shouter and inspect the disclosure and master controls.
-3. Keep the master OFF and verify that the service does not count matching events.
-4. If testing the metadata observer, explicitly accept the disclosure, enable the master, and manually enable the service in Android Accessibility Settings.
-5. Open ChatGPT and verify only the process-local matching-event counter changes.
-6. Turn the master OFF, return to Shouter, and verify observation is gated again.
-7. Disable the service in Android Settings after the test.
+2. Launch Shouter and read the updated disclosure.
+3. Keep master OFF and verify that matching text events are ignored.
+4. Accept the disclosure and enable master.
+5. Manually enable the service in Android Accessibility Settings.
+6. Open ChatGPT and observe whether text-change events carry a single complete command-bearing text value.
+7. Verify that only command-type counters change; no notification or composer action is connected.
+8. Turn master OFF and verify that further event text is ignored.
+9. Disable the service in Android Settings after the test.
 
-Never enable the service on a personal device as part of unattended CI. No automated test should toggle this protected system setting.
+Do not enable the service on a personal device as part of unattended CI.
 
 ## What this does not prove
 
-- It does not validate the AccessibilityService on a physical device or OEM-modified Android build.
-- It does not prove that ChatGPT emits a useful or stable event stream.
-- It does not inspect or identify the ChatGPT conversation subtree. The Android node adapter is tested only with synthetic in-process views and has no target-app selector.
-- It does not establish message boundaries, event deduplication, or command provenance.
-- It does not enable conversation capture, command parsing, notifications, or composer interaction.
+- It does not prove ChatGPT emits assistant-message text through `TYPE_VIEW_TEXT_CHANGED`.
+- It does not prove that an event's text value is complete rather than a fragment.
+- It does not identify author/message boundaries or reconstruct content across events.
+- It does not establish duplicate-event behavior on a real ChatGPT build.
+- It does not connect real notification delivery, composer insertion, or Auto Follow.
+- It does not prove physical-device, split-screen, or background-process acceptance.
 
-Those capabilities remain disconnected until a controlled, explicitly authorized test establishes the actual accessibility-tree behavior and safe message-boundary strategy.
+The next validation question is deliberately small: does the ChatGPT Android app expose the command line in one text-change event value? If not, stop and reassess the narrowest source; do not silently broaden to whole-window traversal.
