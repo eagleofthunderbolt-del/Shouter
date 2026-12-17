@@ -10,7 +10,9 @@ Status: **QUALIFICATION EVIDENCE ONLY**. This candidate is not wired into the ap
 - Commands use the literal // prefix immediately before the command name.
 - Shouter inspects the supplied conversation-content snapshot directly; there is no author/source classification layer.
 - A command occupies one complete standalone line at column zero anywhere in the snapshot. Other conversation text may appear before or after it.
-- Inline mentions, indented lines, Markdown blockquote lines and fenced-code contents are ignored.
+- The explicit alternate command form `> //Shouter-...` is supported. The exact `> ` prefix is reserved as a command introducer, not treated as Markdown quotation.
+- Ordinary Markdown blockquote lines and their unmarked lazy-continuation lines are ignored until the blockquote paragraph ends; fenced-code contents are ignored.
+- Inline mentions and indented lines are ignored.
 - Multiple active command lines in one snapshot are rejected as ambiguous.
 - Notification payloads are validated, nonblank, parenthesized and balanced.
 - //Shouter-NotifyButContinue (text) requests a notification containing exactly the parenthesized payload and leaves master ON.
@@ -45,7 +47,7 @@ Migration is idempotent when a new-format master state already exists. The new s
 2. Master OFF produces zero observation reads and zero notification/composer/Auto Follow effects.
 3. All five legacy migration states map exactly as above.
 4. Migration is idempotent and only completes after persistence verification.
-5. Quoted blockquote and fenced-code command examples are ignored; active commands outside them remain parseable. A fence-like line with trailing non-whitespace text does not close an open fence; a valid matching closer (same marker, at least opener length, optional trailing whitespace only) does.
+5. The explicit `> //Shouter-NotifyOwner (txt)` form parses as a command. Ordinary blockquote content and lazy continuations remain ignored, while a command after the blockquote paragraph ends parses. Fenced-code command examples remain ignored. A fence-like line with trailing non-whitespace text does not close an open fence; a valid matching closer (same marker, at least opener length, optional trailing whitespace only) does.
 6. Parse all three exact examples and extract exact notification bodies.
 7. Recognize command lines with other conversation text before and after the command.
 8. Preserve nested parentheses in payload text.
