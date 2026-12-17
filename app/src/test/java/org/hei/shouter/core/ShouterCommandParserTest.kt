@@ -47,6 +47,10 @@ class ShouterCommandParserTest {
         assertTrue(parser.parse("//$notifyOwner (valid payload)") is CommandParseResult.Recognized)
     }
 
+    @Test fun oldMarkdownBlockquoteCommandPrefixIsNotActive() {
+        assertEquals(CommandParseResult.NoCommand, parser.parse("> //$notifyOwner (old syntax)"))
+    }
+
     @Test fun ignoresInlineCommandMention() {
         assertEquals(CommandParseResult.NoCommand, parser.parse("Some prose > //$notifyOwner (not standalone)"))
     }
