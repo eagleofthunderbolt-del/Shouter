@@ -12,24 +12,12 @@ import org.junit.Test
 class CommandObservationAdapterContractTest {
     private class FakeGptWebAdapter : GptWebCommandObservationAdapter {
         override fun adapt(snapshot: AssistantMessageTextSnapshot) =
-            TerminalCommandObservation(
-                source = ShouterObservationSource.GPT_WEB,
-                assistantMessageText = snapshot.text,
-                observationDisposition = snapshot.observationDisposition,
-                messageScope = snapshot.messageScope,
-                textCaptureDisposition = snapshot.textCaptureDisposition
-            )
+            GptWebCommandObservation(snapshot)
     }
 
     private class FakeChatGptAndroidAdapter : ChatGptAndroidCommandObservationAdapter {
         override fun adapt(snapshot: AssistantMessageTextSnapshot) =
-            TerminalCommandObservation(
-                source = ShouterObservationSource.CHATGPT_ANDROID,
-                assistantMessageText = snapshot.text,
-                observationDisposition = snapshot.observationDisposition,
-                messageScope = snapshot.messageScope,
-                textCaptureDisposition = snapshot.textCaptureDisposition
-            )
+            ChatGptAndroidCommandObservation(snapshot)
     }
 
     private fun snapshot(
@@ -42,8 +30,10 @@ class CommandObservationAdapterContractTest {
     private fun ingress() = ShouterCommandIngress(OwnerClearanceGate { false })
 
     @Test
-    fun gptWebContractSuppliesWebIdentityAndRoutesThroughIngress() {
-        val observation = FakeGptWebAdapter().adapt(snapshot("Shouter-NotifyOwner"))
+    fun gptWebContractBindsWebIdentityAndRoutesThroughIngress() {
+        val observation = FakeGptWebAdapter()
+            .adapt(snapshot("Shouter-NotifyOwner"))
+            .toTerminalCommandObservation()
 
         assertEquals(ShouterObservationSource.GPT_WEB, observation.source)
         assertEquals(
@@ -56,8 +46,10 @@ class CommandObservationAdapterContractTest {
     }
 
     @Test
-    fun androidContractSuppliesAndroidIdentityAndPreservesExactActivationPayload() {
-        val observation = FakeChatGptAndroidAdapter().adapt(snapshot("Shouter-ImDeactivating"))
+    fun androidContractBindsAndroidIdentityAndPreservesExactActivationPayload() {
+        val observation = FakeChatGptAndroidAdapter()
+            .adapt(snapshot("Shouter-ImDeactivating"))
+            .toTerminalCommandObservation()
 
         assertEquals(ShouterObservationSource.CHATGPT_ANDROID, observation.source)
         assertEquals(
@@ -76,7 +68,7 @@ class CommandObservationAdapterContractTest {
                 "Shouter-NotifyOwner",
                 disposition = ShouterObservationDisposition.NOT_CONFIRMED
             )
-        )
+        ).toTerminalCommandObservation()
 
         assertEquals(
             ShouterIngressResult.NotConfirmed(ShouterObservationSource.GPT_WEB),
@@ -94,13 +86,13 @@ class CommandObservationAdapterContractTest {
                 "Shouter-NotifyOwner",
                 scope = ShouterMessageScope.USER_OR_MIXED_OR_UNKNOWN
             )
-        )
+        ).toTerminalCommandObservation()
         val truncated = adapter.adapt(
             snapshot(
                 "Shouter-NotifyOwner",
                 capture = ShouterTextCaptureDisposition.CLIPPED_OR_TRUNCATED
             )
-        )
+        ).toTerminalCommandObservation()
 
         assertTrue(ingress.accept(mixed) is ShouterIngressResult.Ambiguous)
         assertEquals(
@@ -120,13 +112,13 @@ class CommandObservationAdapterContractTest {
                 "Shouter-NotifyOwner",
                 disposition = ShouterObservationDisposition.AMBIGUOUS
             )
-        )
+        ).toTerminalCommandObservation()
         val ambiguousCapture = adapter.adapt(
             snapshot(
                 "Shouter-NotifyOwner",
                 capture = ShouterTextCaptureDisposition.AMBIGUOUS
             )
-        )
+        ).toTerminalCommandObservation()
 
         assertTrue(ingress.accept(ambiguousObservation) is ShouterIngressResult.Ambiguous)
         assertTrue(ingress.accept(ambiguousCapture) is ShouterIngressResult.Ambiguous)
