@@ -125,7 +125,7 @@ object OwnerApprovedCommandParser {
                 continue
             }
             if (escaped) { escaped = false; continue }
-            if (c == '\\\\') { escaped = true; continue }
+            if (c == '\\') { escaped = true; continue }
             when (c) {
                 '(' -> depth++
                 ')' -> {
