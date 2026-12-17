@@ -16,84 +16,176 @@ class ShouterCommandParserTest {
         )
     )
 
-    @Test fun recognizesExactColumnZeroPrefixAnywhereInMessage() {
-        val result = parser.parse("Earlier text\n//$notifyOwner (Need input)\nTrailing text")
-        val recognized = result as CommandParseResult.Recognized
-        assertEquals(ShouterAction.NOTIFY_OWNER, recognized.action)
-        assertEquals(notifyOwner, recognized.commandToken)
-        assertEquals("Need input", recognized.payload)
+    @Test fun recognizesRequiredStandaloneActivationLine() {
+        assertEquals(
+            CommandParseResult.Recognized(ShouterAction.INSERT_ACTIVATION_TEXT, reactivate, "Finished.", null),
+            parser.parse("Finished.\n> //$reactivate")
+        )
     }
 
-    @Test fun recognizesActivationCommandWithoutPayload() {
-        val result = parser.parse("Finished.\n//$reactivate")
-        val recognized = result as CommandParseResult.Recognized
-        assertEquals(ShouterAction.INSERT_ACTIVATION_TEXT, recognized.action)
-        assertEquals(null, recognized.payload)
+    @Test fun recognizesNotifyOwnerAndExtractsOnlyParenthesizedPayload() {
+        assertEquals(
+            CommandParseResult.Recognized(ShouterAction.NOTIFY_OWNER, notifyOwner, "The work is complete.", "App is complete"),
+            parser.parse("The work is complete.\n> //$notifyOwner (App is complete)")
+        )
     }
 
     @Test fun recognizesNotifyButContinueAndExtractsPayload() {
-        val result = parser.parse("//$notifyButContinue (New task received)")
-        val recognized = result as CommandParseResult.Recognized
-        assertEquals(ShouterAction.NOTIFY_BUT_CONTINUE, recognized.action)
-        assertEquals("New task received", recognized.payload)
+        assertEquals(
+            CommandParseResult.Recognized(ShouterAction.NOTIFY_BUT_CONTINUE, notifyButContinue, "", "New task received"),
+            parser.parse("> //$notifyButContinue (New task received)")
+        )
     }
 
-    @Test fun ignoresInlineAndIndentedCommandMentions() {
-        assertEquals(CommandParseResult.NoCommand, parser.parse("Some prose //$notifyOwner (not standalone)"))
-        assertEquals(CommandParseResult.NoCommand, parser.parse("  //$notifyOwner (not column zero)"))
+    @Test fun commandMayAppearBeforeAdditionalAssistantText() {
+        val result = parser.parse("> //$notifyOwner (Done)\nAdditional assistant text")
+        assertTrue(result is CommandParseResult.Recognized)
+        assertEquals("Done", (result as CommandParseResult.Recognized).payload)
     }
 
-    @Test fun ignoresQuotedAndNestedBlockquotedCommands() {
-        assertEquals(CommandParseResult.NoCommand, parser.parse("> //$notifyOwner (quoted)"))
+    @Test fun ignoresPlainDoubleSlashCommandWithoutRequiredBlockPrefix() {
+        assertEquals(CommandParseResult.NoCommand, parser.parse("//$notifyOwner (not active)"))
+    }
+
+    @Test fun ignoresInlineCommandMention() {
+        assertEquals(CommandParseResult.NoCommand, parser.parse("Some prose > //$notifyOwner (not standalone)"))
+    }
+
+    @Test fun ignoresIndentedCommandLine() {
+        assertEquals(CommandParseResult.NoCommand, parser.parse("  > //$notifyOwner (not column zero)"))
+    }
+
+    @Test fun recognizesReservedCommandAfterQuotedParagraphWithoutBlankBoundary() {
+        assertEquals(
+            CommandParseResult.Recognized(
+                ShouterAction.NOTIFY_OWNER,
+                notifyOwner,
+                "> quoted paragraph",
+                "active payload"
+            ),
+            parser.parse("> quoted paragraph\n> //$notifyOwner (active payload)")
+        )
+    }
+
+    @Test fun recognizesReservedCommandAfterQuotedParagraphBoundary() {
+        assertTrue(parser.parse("> quoted paragraph\n\n> //$notifyOwner (active payload)") is CommandParseResult.Recognized)
+    }
+
+    @Test fun ignoresNestedBlockquoteCommandLikeContent() {
         assertEquals(CommandParseResult.NoCommand, parser.parse("> > //$notifyOwner (nested quote)"))
-        assertEquals(CommandParseResult.NoCommand, parser.parse("> quoted paragraph\n//$notifyOwner (still quoted)"))
     }
 
-    @Test fun recognizesCommandAfterQuotedParagraphBoundary() {
-        assertTrue(parser.parse("> quoted paragraph\n\n//$notifyOwner (active)") is CommandParseResult.Recognized)
-    }
-
-    @Test fun ignoresCommandsInsideBacktickAndTildeFencedCode() {
+    @Test fun ignoresCommandInsideBacktickFencedCode() {
         val fence = 96.toChar().toString().repeat(3)
-        assertEquals(CommandParseResult.NoCommand, parser.parse("$fence\n//$notifyOwner (quoted)\n$fence"))
-        assertEquals(CommandParseResult.NoCommand, parser.parse("~~~text\n//$notifyOwner (quoted)\n~~~"))
+        assertEquals(
+            CommandParseResult.NoCommand,
+            parser.parse("Example:\n$fence" + "text\n> //$notifyOwner (not active)\n$fence")
+        )
     }
 
-    @Test fun rejectsMultipleActiveCommandsAsAmbiguous() {
-        assertTrue(parser.parse("//$reactivate\n\n//$notifyOwner (ambiguous)") is CommandParseResult.Rejected)
+    @Test fun ignoresCommandInsideTildeFencedCode() {
+        assertEquals(CommandParseResult.NoCommand, parser.parse("~~~text\n> //$notifyOwner (not active)\n~~~"))
+    }
+
+    @Test fun commandAfterTopLevelFenceDoesNotInheritQuotedParagraphState() {
+        val fence = 96.toChar().toString().repeat(3)
+        val result = parser.parse("> quoted paragraph\n$fence" + "text\ncode sample\n$fence\n> //$notifyOwner (active payload)")
+        assertEquals(
+            CommandParseResult.Recognized(
+                ShouterAction.NOTIFY_OWNER,
+                notifyOwner,
+                "> quoted paragraph\n$fence" + "text\ncode sample\n$fence",
+                "active payload"
+            ),
+            result
+        )
+    }
+
+    @Test fun recognizesCommandAfterCrLfFencedBlockAndIgnoresFenceContents() {
+        val fence = 96.toChar().toString().repeat(3)
+        val result = parser.parse("Intro\r\n$fence" + "text\r\n> //$notifyOwner (must stay ignored)\r\n$fence\r\n> //$notifyOwner (active payload)\r\n")
+        assertEquals(
+            CommandParseResult.Recognized(
+                ShouterAction.NOTIFY_OWNER,
+                notifyOwner,
+                "Intro\r\n$fence" + "text\r\n> //$notifyOwner (must stay ignored)\r\n$fence",
+                "active payload"
+            ),
+            result
+        )
+    }
+
+    @Test fun rejectsMultipleConsecutiveActiveCommandLines() {
+        assertTrue(parser.parse("> //$reactivate\n> //$notifyOwner (ambiguous)") is CommandParseResult.Rejected)
+    }
+
+    @Test fun rejectsMultipleCommandsSeparatedByParagraphBoundary() {
+        assertTrue(parser.parse("> //$reactivate\n\n> //$notifyOwner (ambiguous)") is CommandParseResult.Rejected)
     }
 
     @Test fun acceptsBalancedNestedParenthesesInNotificationPayload() {
-        val result = parser.parse("//$notifyOwner (outer (inner) text)")
+        val result = parser.parse("> //$notifyOwner (outer (inner) text)")
         assertEquals("outer (inner) text", (result as CommandParseResult.Recognized).payload)
     }
 
-    @Test fun rejectsMalformedNotificationPayloads() {
-        assertTrue(parser.parse("//$notifyOwner (unfinished") is CommandParseResult.Rejected)
-        assertTrue(parser.parse("//$notifyOwner unfinished)") is CommandParseResult.Rejected)
-        assertTrue(parser.parse("//$notifyOwner ()") is CommandParseResult.Rejected)
-        assertTrue(parser.parse("//$notifyOwner (valid) trailing") is CommandParseResult.Rejected)
-        assertTrue(parser.parse("//$notifyOwner") is CommandParseResult.Rejected)
+    @Test fun rejectsUnbalancedNotificationPayload() {
+        assertTrue(parser.parse("> //$notifyOwner (unfinished") is CommandParseResult.Rejected)
+        assertTrue(parser.parse("> //$notifyOwner unfinished)") is CommandParseResult.Rejected)
+    }
+
+    @Test fun rejectsEmptyNotificationPayload() {
+        assertTrue(parser.parse("> //$notifyOwner ()") is CommandParseResult.Rejected)
+    }
+
+    @Test fun rejectsTextAfterClosingPayloadParenthesis() {
+        assertTrue(parser.parse("> //$notifyOwner (valid) trailing") is CommandParseResult.Rejected)
     }
 
     @Test fun rejectsPayloadOnActivationCommand() {
-        assertTrue(parser.parse("//$reactivate (unexpected)") is CommandParseResult.Rejected)
+        assertTrue(parser.parse("> //$reactivate (unexpected)") is CommandParseResult.Rejected)
     }
 
     @Test fun rejectsUnknownReservedCommand() {
-        assertTrue(parser.parse("//Shouter-Unknown") is CommandParseResult.Rejected)
+        assertTrue(parser.parse("> //Shouter-Unknown") is CommandParseResult.Rejected)
     }
 
-    @Test fun rejectsDuplicateAndBlankTokenConfiguration() {
-        assertTrue(runCatching {
-            ShouterCommandParser(listOf(
-                CommandDefinition("same", ShouterAction.INSERT_ACTIVATION_TEXT),
-                CommandDefinition("same", ShouterAction.NOTIFY_OWNER)
-            ))
-        }.exceptionOrNull() is IllegalArgumentException)
-        assertTrue(runCatching {
+    @Test fun recognizesReservedCommandAfterQuotedLazyContinuationLine() {
+        assertEquals(
+            CommandParseResult.Recognized(
+                ShouterAction.NOTIFY_OWNER,
+                notifyOwner,
+                "> quoted paragraph\nlazy continuation text",
+                "active payload"
+            ),
+            parser.parse("> quoted paragraph\nlazy continuation text\n> //$notifyOwner (active payload)")
+        )
+    }
+
+    @Test fun rejectsNotificationCommandWithoutPayload() {
+        assertTrue(parser.parse("> //$notifyOwner") is CommandParseResult.Rejected)
+    }
+
+    @Test fun rejectsDuplicateTokenConfiguration() {
+        val thrown = runCatching {
+            ShouterCommandParser(
+                listOf(
+                    CommandDefinition("same", ShouterAction.INSERT_ACTIVATION_TEXT),
+                    CommandDefinition("same", ShouterAction.NOTIFY_OWNER)
+                )
+            )
+        }.exceptionOrNull()
+        assertTrue(thrown is IllegalArgumentException)
+    }
+
+    @Test fun rejectsBlankTokenConfiguration() {
+        val thrown = runCatching {
             ShouterCommandParser(listOf(CommandDefinition("  ", ShouterAction.INSERT_ACTIVATION_TEXT)))
-        }.exceptionOrNull() is IllegalArgumentException)
-        assertTrue(runCatching { ShouterCommandParser(emptyList()) }.exceptionOrNull() is IllegalArgumentException)
+        }.exceptionOrNull()
+        assertTrue(thrown is IllegalArgumentException)
+    }
+
+    @Test fun parserDoesNotInventDefaultCommandTokens() {
+        val thrown = runCatching { ShouterCommandParser(emptyList()) }.exceptionOrNull()
+        assertTrue(thrown is IllegalArgumentException)
     }
 }
