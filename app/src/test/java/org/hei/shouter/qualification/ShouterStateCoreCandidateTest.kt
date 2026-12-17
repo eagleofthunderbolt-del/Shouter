@@ -42,6 +42,12 @@ class ShouterStateCoreCandidateTest {
             )
         )
         assertEquals(
+            ShouterParseResult.NoCommand,
+            ShouterCommandParserCandidate.parse(
+                "> quoted paragraph\n> //Shouter-NotifyOwner (same-level quoted continuation)\n"
+            )
+        )
+        assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "active")),
             ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner (active)")
         )
