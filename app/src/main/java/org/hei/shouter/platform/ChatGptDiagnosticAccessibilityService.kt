@@ -32,7 +32,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                     CommandDefinition("Shouter-NotifyButContinue", ShouterAction.NOTIFY_BUT_CONTINUE)
                 )
             ),
-            expectedPackage = DiagnosticObservationGate.CHATGPT_PACKAGE,
+            expectedPackages = DiagnosticObservationGate.ALLOWED_PACKAGES,
             expectedEventType = AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
             requiredContentChangeType = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT
         )
@@ -89,7 +89,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             return
         }
 
-        DiagnosticObserverStatus.recordChatGptEvent()
+        DiagnosticObserverStatus.recordMatchingEvent(packageName)
         if (!eventRateLimiter.tryAcquire(android.os.SystemClock.elapsedRealtime())) {
             DiagnosticObserverStatus.recordThrottled()
             return
@@ -170,9 +170,15 @@ object DiagnosticObserverStatus {
     @Volatile var notifyButContinueCommandsRecognized: Long = 0
         private set
 
+    @Volatile var matchingChromeEvents: Long = 0
+        private set
+
     @Synchronized
-    internal fun recordChatGptEvent() {
-        matchingEvents++
+    internal fun recordMatchingEvent(packageName: String?) {
+        when (packageName) {
+            DiagnosticObservationGate.CHATGPT_PACKAGE -> matchingEvents++
+            DiagnosticObservationGate.CHROME_PACKAGE -> matchingChromeEvents++
+        }
     }
 
     @Synchronized
@@ -213,7 +219,9 @@ internal object DiagnosticObservationGate {
     ): Boolean =
         masterEnabled &&
             disclosureAccepted &&
-            eventPackageName == CHATGPT_PACKAGE
+            eventPackageName in ALLOWED_PACKAGES
 
     const val CHATGPT_PACKAGE = "com.openai.chatgpt"
+    const val CHROME_PACKAGE = "com.android.chrome"
+    val ALLOWED_PACKAGES = setOf(CHATGPT_PACKAGE, CHROME_PACKAGE)
 }
