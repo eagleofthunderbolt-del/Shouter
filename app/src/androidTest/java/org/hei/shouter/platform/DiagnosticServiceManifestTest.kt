@@ -154,6 +154,24 @@ class DiagnosticServiceManifestTest {
     }
 
     @Test
+    fun oldDisclosureConsentIsInvalidatedAndNewAcceptanceKeepsMasterOff() {
+        resetOwnerPreferences()
+        context.getSharedPreferences("shouter_runtime", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("accessibility_disclosure_accepted", true)
+            .putBoolean("master_enabled", true)
+            .commit()
+
+        val preferences = ShouterRuntimePreferences(context)
+        assertFalse(preferences.accessibilityDisclosureAccepted())
+        assertFalse(preferences.masterEnabled())
+
+        preferences.setAccessibilityDisclosureAccepted(true)
+        assertTrue(preferences.accessibilityDisclosureAccepted())
+        assertFalse(preferences.masterEnabled())
+    }
+
+    @Test
     fun autoFollowRequiresAnExplicitChoiceAndPersistsBothValues() {
         resetOwnerPreferences()
         val activity = instrumentation.startActivitySync(
@@ -183,21 +201,32 @@ class DiagnosticServiceManifestTest {
 
 
     @Test
-    fun copyDiagnosticsButtonCopiesCountersAndExcludesConversationContent() {
+    fun copyDiagnosticsButtonCopiesObservedSourceTextAndParserOutcome() {
         resetOwnerPreferences()
         val activity = instrumentation.startActivitySync(
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
         try {
+            DiagnosticObserverStatus.recordObservation(
+                DiagnosticObservationGate.CHATGPT_PACKAGE,
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT,
+                1_800_000_000_000L,
+                "Assistant message with //Shouter-NotifyOwner (diagnostic test)",
+                "RECOGNIZED: Shouter-NotifyOwner"
+            )
             val copyButton = activity.findViewById<Button>(R.id.copy_diagnostics_button)
             assertNotNull(copyButton)
             instrumentation.runOnMainSync { copyButton.performClick() }
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             val copied = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
             assertTrue(copied.contains("Shouter diagnostics"))
-            assertTrue(copied.contains("Rate-limited events:"))
-            assertTrue(copied.contains("Diagnostic service connected:"))
-            assertTrue(copied.contains("Captured conversation text is not included."))
+            assertTrue(copied.contains("OBSERVATIONS"))
+            assertTrue(copied.contains("com.openai.chatgpt"))
+            assertTrue(copied.contains("Assistant message"))
+            assertTrue(copied.contains("//Shouter-NotifyOwner (diagnostic test)"))
+            assertTrue(copied.contains("RECOGNIZED: Shouter-NotifyOwner"))
+            assertTrue(copied.contains("private content"))
         } finally {
             activity.finish()
         }
@@ -221,6 +250,7 @@ class DiagnosticServiceManifestTest {
             val clearButton = activity.findViewById<Button>(R.id.clear_history_button)
             assertNotNull(clearButton)
             instrumentation.runOnMainSync { clearButton.performClick() }
+            assertTrue(DiagnosticObserverStatus.observationsSnapshot().isEmpty())
             assertEquals(0L, DiagnosticObserverStatus.matchingEvents)
             assertEquals(0L, DiagnosticObserverStatus.matchingChromeEvents)
             assertEquals(0L, DiagnosticObserverStatus.ignoredEvents)
