@@ -1,11 +1,9 @@
 package org.hei.shouter.core
 
 /**
- * Recognizes Shouter commands in a supplied text snapshot.
- *
- * A command is one standalone, column-zero line beginning exactly with //Shouter-.
- * It may appear anywhere in the message. Quoted content and fenced code are ignored.
- * No response-completion signal, speaker classification, or conversation diagnosis is needed.
+ * Parses the Owner-approved command grammar from a supplied conversation-text snapshot.
+ * A command must be a standalone, column-zero line beginning exactly with > //Shouter-.
+ * Nested blockquotes and fenced code are ignored; the reserved single-prefix command line is always active. No generation-completion gate or platform effects.
  */
 enum class ShouterAction { INSERT_ACTIVATION_TEXT, NOTIFY_OWNER, NOTIFY_BUT_CONTINUE }
 
@@ -15,6 +13,7 @@ sealed class CommandParseResult {
     data class Recognized(
         val action: ShouterAction,
         val commandToken: String,
+        val responseText: String,
         val payload: String? = null
     ) : CommandParseResult()
     data object NoCommand : CommandParseResult()
@@ -22,6 +21,7 @@ sealed class CommandParseResult {
 }
 
 class ShouterCommandParser(definitions: List<CommandDefinition>) {
+    private data class ActiveCommandLine(val index: Int, val text: String)
     private val commands: List<CommandDefinition>
 
     init {
@@ -35,14 +35,16 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
         commands = definitions.toList()
     }
 
-    fun parse(text: String): CommandParseResult {
-        val activeLines = collectActiveCommandLines(text.split('\n'))
+    fun parse(response: String): CommandParseResult {
+        val lines = response.split('\n')
+        val activeLines = collectActiveCommandLines(lines)
         if (activeLines.isEmpty()) return CommandParseResult.NoCommand
         if (activeLines.size > 1) {
             return CommandParseResult.Rejected("Message contains multiple active command lines")
         }
 
-        val commandText = activeLines.single().removePrefix("//").trimEnd()
+        val active = activeLines.single()
+        val commandText = active.text.removePrefix("> //").trimEnd()
         val matches = commands.filter { candidate ->
             commandText == candidate.token ||
                 (commandText.startsWith(candidate.token) &&
@@ -68,23 +70,32 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
                     "Notification command requires one balanced, non-empty parenthesized payload"
                 )
         }
-        return CommandParseResult.Recognized(command.action, command.token, payload)
+
+        val responseText = lines.filterIndexed { index, _ -> index != active.index }
+            .joinToString("\n").trim()
+        return CommandParseResult.Recognized(
+            action = command.action,
+            commandToken = command.token,
+            responseText = responseText,
+            payload = payload
+        )
     }
 
     /**
-     * Quoted block lines (including lazy continuation lines) and fenced code are content,
-     * not commands. A blank line ends a blockquote paragraph; a new quote line starts one.
+     * The reserved single-prefix command marker takes precedence over ordinary quote context.
+     * Nested blockquotes and fenced code are not active command lines.
+     * CRLF input is normalized per line before fence matching.
      */
-    private fun collectActiveCommandLines(lines: List<String>): List<String> {
-        val active = mutableListOf<String>()
+    private fun collectActiveCommandLines(lines: List<String>): List<ActiveCommandLine> {
+        val active = mutableListOf<ActiveCommandLine>()
         var fenceCharacter: Char? = null
         var fenceLength = 0
-        var inBlockquoteParagraph = false
 
         val openingFence = Regex("^ {0,3}([\\x60]{3,}|~{3,})(.*)$")
         val closingFence = Regex("^ {0,3}([\\x60]{3,}|~{3,})[ \\t]*$")
 
-        for (rawLine in lines) {
+        for ((index, rawLine) in lines.withIndex()) {
+            // Remove the actual carriage-return character used by CRLF files.
             val line = rawLine.removeSuffix("\r")
 
             if (fenceCharacter != null) {
@@ -99,17 +110,6 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
                 continue
             }
 
-            if (line.isBlank()) {
-                inBlockquoteParagraph = false
-                continue
-            }
-
-            if (line.startsWith(">")) {
-                inBlockquoteParagraph = true
-                continue
-            }
-            if (inBlockquoteParagraph) continue
-
             val openingMatch = openingFence.matchEntire(line)
             if (openingMatch != null) {
                 val marker = openingMatch.groupValues[1]
@@ -121,7 +121,14 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
                 continue
             }
 
-            if (line.startsWith("//Shouter-")) active += line
+            if (line.startsWith("> //Shouter-")) {
+                // This exact single-prefix form is reserved command syntax, not ordinary quote prose.
+                active += ActiveCommandLine(index, line)
+                continue
+            }
+
+            // All other blockquote-looking lines, including nested > > commands, are ordinary text.
+            if (line.startsWith(">")) continue
         }
         return active
     }
