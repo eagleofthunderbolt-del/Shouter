@@ -1,0 +1,57 @@
+# Shouter CI split — trigger and required-check contract
+
+Status: implemented on the state-core qualification branch for independent review. This changes CI orchestration only; it does not change application behavior or qualify Android integration.
+
+## Workflows and stable checks
+
+- `.github/workflows/android.yml` is the fast core workflow. Its `verify` job runs `testDebugUnitTest assembleDebug`.
+- `.github/workflows/android-integration.yml` is the Android integration workflow. Its `android-integration` job is created for every supported push and pull request. It detects Android-affecting changes inside the job, then runs `connectedDebugAndroidTest` when required.
+- Neither workflow uses workflow-level `paths` filters. The Android integration job is never skipped because of a path filter: when no Android-affecting paths changed, a successful classification step records why emulator execution was not needed. If changed paths cannot be calculated, the detector fails closed and runs Android instrumentation.
+- Both workflows support `main` and `hei-pilot-002/**` as push branches and pull-request base/target branches. The latter is essential: GitHub's `pull_request.branches` filter matches the PR base branch, not its source branch.
+- Concurrency groups are deliberately distinct: `shouter-core-${{ github.ref }}` and `shouter-android-integration-${{ github.ref }}`. A run in one workflow cannot cancel a run in the other.
+
+## Android-affecting path boundary
+
+The integration detector runs Android instrumentation when a change touches any of these paths:
+
+- `app/src/main/**`: Android application implementation, shared app code, manifest, resources and assets.
+- `app/src/androidTest/**`: all Android instrumentation tests, including both existing `OwnerNotificationDeliveryTest.kt` cases.
+- Variant manifests/resources under `app/src/*/AndroidManifest.xml` and `app/src/*/res/**`.
+- App build configuration and Android rules: `app/*.gradle*`, `app/proguard-rules.pro`, `app/consumer-rules.pro`.
+- Root build configuration: `build.gradle*`, `settings.gradle*`, `gradle.properties`, `gradle/**`, `gradlew*`, `buildSrc/**`, and `build-logic/**`.
+- CI automation: `.github/workflows/**` and `.github/actions/**`.
+
+The detector compares the push's before/head commits or the PR's base/head commits. A new branch, missing SHA, or failed diff calculation triggers instrumentation rather than silently skipping it. Manual `workflow_dispatch` always runs instrumentation.
+
+## Trigger matrix
+
+| Event | Branch/base target | Changed paths | Core `verify` | Android `android-integration` check | Emulator |
+| --- | --- | --- | --- | --- | --- |
+| push | `main` or `hei-pilot-002/**` | state-core Kotlin/tests/docs only | Runs | Always present | No |
+| pull_request | base `main` or `hei-pilot-002/**` | state-core Kotlin/tests/docs only | Runs | Always present | No |
+| push | `main` or `hei-pilot-002/**` | `app/src/main/**`, `app/src/androidTest/**`, Gradle/build/manifest/resource/workflow paths | Runs | Always present | Yes |
+| pull_request | base `main` or `hei-pilot-002/**` | any Android-affecting path above | Runs | Always present | Yes |
+| workflow_dispatch | selected ref | any | Runs core workflow when manually dispatched | Always present | Yes |
+
+For path examples not in the Android boundary, the core check still runs and the Android check completes its explicit no-emulator classification. Any uncertainty in path detection runs the emulator suite.
+
+## Required-check and branch bootstrap
+
+Configure the repository's protected target branches to require both stable job checks:
+
+1. `verify` (Shouter Core CI)
+2. `android-integration` (Shouter Android Integration CI)
+
+The Android check must remain a required check even for platform-neutral PRs; its job is present and green after explicit path classification. For Android-affecting PRs, the same required job includes the instrumentation step, so a failed or missing instrumentation result fails the required check. Do not configure branch protection to require only a workflow-level check that may disappear.
+
+Important bootstrap constraint: GitHub evaluates `pull_request` workflow definitions from the PR's base branch. These revised workflow files therefore need to be present on each supported target branch before that branch can provide the new PR checks. Push-triggered checks run from the candidate branch immediately. Until the workflow split is present on a PR's base branch and the two job checks are configured as required, do not claim that PR branch protection enforces this contract. The current PR base is `hei-pilot-002/durable-owner-pause`; this PR cannot bootstrap its own pull-request workflow definition into that base branch.
+
+## Test preservation and exclusions
+
+- Keep both existing tests in `OwnerNotificationDeliveryTest.kt` in the Android instrumentation suite.
+- Keep the two legacy pause/one-shot-clearance tests untouched by this CI change. They are not evidence of the current Owner product contract; retirement or replacement requires a separate reviewed source/test change.
+- Android instrumentation remains required evidence for Android-specific integration and real-device qualification. This workflow does not claim that an emulator run proves real-device split-screen/background behavior.
+
+## Current-run preservation
+
+The existing run #222 (`50013902221`) was not cancelled, rerun or modified as part of this change. Its Android instrumentation failure remains a separate result with root cause undetermined.
