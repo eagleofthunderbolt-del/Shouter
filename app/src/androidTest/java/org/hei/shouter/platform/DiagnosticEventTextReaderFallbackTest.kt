@@ -19,9 +19,10 @@ class DiagnosticEventTextReaderFallbackTest {
             assertTrue(DiagnosticEventTextReader.acceptsEvent(event.eventType, event.contentChangeTypes))
             assertEquals(
                 "//Shouter-NotifyButContinue (single item)",
-                DiagnosticEventTextReader.singleTextPayload(event, sourceIsEditable = false).toString()
+                DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = true, sourceIsEditable = false).toString()
             )
-            assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceIsEditable = true))
+            assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = true, sourceIsEditable = true))
+            assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = false, sourceIsEditable = false))
             event.text.add("second item")
             assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceIsEditable = false))
         } finally {
