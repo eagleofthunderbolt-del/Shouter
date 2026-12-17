@@ -72,8 +72,9 @@
     if (!text || text === lastText) return;
     lastText = text;
 
-    // The background deliberately discards response text. The web DOM alone
-    // cannot prove generation completion or that a command is terminal.
+    // This legacy candidate aggregates multiple assistant nodes and may truncate.
+    // It does not yet provide designated-message scope or capture evidence.
+    // Generation completion/finality is not required by the amended command contract.
     chrome.runtime.sendMessage({
       type: "SHOUTER_WEB_OBSERVATION",
       text,
