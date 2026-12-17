@@ -8,7 +8,7 @@ This current-state section supersedes all earlier status statements in the retai
 - Original PR #7 remains OPEN / DRAFT / UNMERGED at `1f0f435c7c15fe314fb89e76cfa4a2843523bc79`. AI B's review of that original head remains **NOT ACCEPTED; changes required** because its public processor API bypassed ingress confirmation.
 - Corrective PR #8 remains OPEN / DRAFT / UNMERGED, mergeable=true, six changed files, stacked on PR #7. Its latest branch commit is a documentation-only traceability correction after the reviewed implementation commit; consult the PR for the live head SHA.
 - AI B submitted one GitHub review on PR #8 (state COMMENTED; review ID `6380830565`) with explicit disposition **ACCEPTED FOR T-002 IMPLEMENTATION** at implementation commit `a2328be9c07e3e356a7beef6b09a58dab2ed832d`. This is limited to the reconciled platform-neutral T-002 deliverable, not PR #7 standalone, downstream platform work or the Shouter product. There are zero inline review threads.
-- The review verified the processor execution class is file-private and ingress-owned; public execution is available only through `accept(TerminalCommandObservation)`, requiring both response completion and terminal finality to be CONFIRMED; V01–V13 remain covered plus repeated-pause regression; and `versionName` is restored to `0.1.0` with `versionCode = 1`.
+- The review verified the processor execution class is file-private and ingress-owned; public execution is available only through `accept(TerminalCommandObservation)`, requiring confirmed observation, known source identity, designated assistant-message scope and fully captured current message text under the later Owner correction and accepted PR #10 amendment; V01–V13 remain covered plus repeated-pause regression; and `versionName` is restored to `0.1.0` with `versionCode = 1`.
 - Workflow #141 / run `49910162246` completed SUCCESS on implementation commit `a2328be9c07e3e356a7beef6b09a58dab2ed832d`. Verify job `153820876950` passed setup, checkout, Java/Gradle setup, JVM unit tests, debug APK assembly and artifact upload. A subsequent documentation-only status correction was committed; its own workflow is separate and must not be conflated with #141.
 - Exact-head artifact `17049394895`, `shouter-debug-apk`, 820,597 bytes, SHA-256 `f655d3bb6e1dc8492585c9b26d7cf3bf6f7301bc31c14fbacbcb0dc0256f231e`, expires 2027-03-16. [Workflow #141](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49910162246) · [Artifact](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49910162246/artifacts/17049394895).
 - Earlier workflow #140 / run `49909517799` passed on code/test commit `2637b9e840d827f4e96f020881b383ac98cba81e`; its artifact is historical and is not substituted for exact-head workflow #141.
@@ -19,7 +19,7 @@ No merge, release or deployment occurred.
 ### T-002 acceptance boundary and evidence
 - **T-002 implementation is accepted by AI B at implementation commit `a2328be9c07e3e356a7beef6b09a58dab2ed832d`.** The subsequent change is documentation-only. The original PR #7 head remains not accepted as a standalone implementation.
 - CI establishes JVM unit tests, debug APK assembly and artifact upload only. It does not establish Android instrumentation, production notifications, durable pause/clearance, Chrome/Android producers, composer insertion, Auto Follow, background/split-screen behavior or real device/browser operation.
-- The `CONFIRMED` completion/finality values remain producer assertions. Each future platform adapter must establish its own evidence and fail closed when uncertain.
+- The current producer evidence requirement is the five-field command-observation contract recorded in the controlling amendment below: source identity, designated assistant-message text snapshot, observation disposition, designated assistant-message scope and text-capture disposition. Each platform producer must establish the designated message and full available text capture, and fail closed when source, scope or capture is unknown, mixed, clipped, truncated or ambiguous. Generation completion and whole-response finality are not prerequisites.
 - Production Owner notification delivery, durable pause across process death and explicit clearance, Chrome and ChatGPT Android integrations, guarded composer insertion, Auto Follow, Android lifecycle/background/split-screen behavior, and instrumentation/device testing remain outstanding integrated-product requirements.
 - The current in-memory pause is not production durability evidence. Automatic message submission remains disabled.
 - TC-003–TC-009 remain NOT PROMOTED / NOT ASSIGNED / NOT STARTED. The Owner's breadth-first integrated implementation direction controls sequencing but does not waive HEI task-start or action-specific gates.
@@ -154,15 +154,15 @@ Each original vector receives exactly one disposition. "Transferred" means the o
 
 | Original vector | Disposition | Replacement or destination |
 | --- | --- | --- |
-| T01 — valid GPT Web ResponseFinished | TRANSFERRED | TC-005 owns Chrome producer completion/finality evidence. Core command semantics are covered by V01–V02. No response/event identity ledger. |
-| T02 — valid ChatGPT Android ResponseFinished | TRANSFERRED | TC-006 owns Android producer completion/finality evidence. Core command semantics are covered by V01–V02. No response/event identity ledger. |
+| T01 — valid GPT Web ResponseFinished | TRANSFERRED | TC-005 owns Chrome producer evidence for intended source identity, isolation of one designated assistant message and complete available text capture. Generation completion/finality proof is not required. Core command semantics are covered by V01–V02. No response/event identity ledger. |
+| T02 — valid ChatGPT Android ResponseFinished | TRANSFERRED | TC-006 owns Android producer evidence for intended source identity, isolation of one designated assistant message and complete available text capture. Generation completion/finality proof is not required. Core command semantics are covered by V01–V02. No response/event identity ledger. |
 | T03 — replay same participant/event ID | SUPERSEDED | Event-ID deduplication is removed; no replacement identity store. |
 | T04 — same response ID across participants | SUPERSEDED | Participant-scoped response identity is removed with the ledger. |
 | T05 — two distinct consecutive response IDs | SUPERSEDED | Response-ID cardinality is not part of the command protocol. Each completed response is independently evaluated for a terminal command. |
 | T06 — empty/whitespace event ID | SUPERSEDED | Event IDs are not part of the command wire contract. Malformed command text remains covered by V09–V10. |
 | T07 — oversized/control-character event ID | SUPERSEDED | Event-ID validation is removed. Exact command parsing and malformed-input no-op behavior remain covered by V09–V10. |
 | T08 — unsupported schema version | SUPERSEDED | The normalized event schema/version subsystem is not part of T-002. |
-| T09 — missing response correlation | TRANSFERRED | TC-005 and TC-006 must establish response completion and terminal finality from their respective producers. Stable response IDs are not required by the Owner command protocol. |
+| T09 — missing response correlation | TRANSFERRED | TC-005 and TC-006 must establish intended source identity, one designated assistant-message scope and complete available text capture from their respective producers. Response completion and terminal finality are not required. Stable response IDs are not required by the Owner command protocol. |
 | T10 — concurrent duplicate reservation | SUPERSEDED | No durable reservation or deduplication transaction exists in the corrected core. |
 | T11 — repository/process recreation preserves identity key | TRANSFERRED | Only the production pause guarantee transfers to TC-004: NotifyOwner pause must survive process death/restart until explicit Owner clearance. Ledger-key persistence is superseded. |
 | T12 — unresolved RESERVED/ACTION_ATTEMPTED recovery | TRANSFERRED | TC-004 owns crash-safe durable pause/clearance behavior. Ledger reservation uncertainty is superseded; notification transport uncertainty remains in TC-003. |
@@ -195,7 +195,7 @@ Historical vector definitions, earlier results and review comments remain unchan
 Included and retained in T-002:
 - Exact parsing of the three literal terminal commands, with whitespace separation and trailing-whitespace handling.
 - Exact mapping: Shouter-ImDeactivating → Wake up and read; Shouter-NotifyOwner → local Owner-notification request plus command pause; Shouter-NotifyButContinue → local Owner-notification request without entering or clearing pause.
-- A platform-neutral terminal observation contract carrying source, response text, completion disposition and terminal-finality disposition. Both completion and finality must be independently CONFIRMED before a command action is accepted.
+- A platform-neutral terminal observation contract using the five fields specified in the controlling Owner-correction amendment below: source identity, designated assistant-message text snapshot, observation disposition, designated assistant-message scope and text-capture disposition. Command admission requires confirmed observation, known intended source, designated assistant-message scope and fully captured current message text. It does not require generation completion or whole-response finality.
 - Fail-closed handling for incomplete, ambiguous, malformed, attached, ordinary and non-terminal command-like inputs.
 - Explicit one-shot Owner-clearance gate at core level; NotifyButContinue never clears pause.
 - Deterministic JVM tests V01–V13. V14–V16 remain future platform acceptance vectors, not completed T-002 tests.
@@ -219,8 +219,8 @@ The current in-memory pause is acceptable only as a platform-neutral core behavi
 ### 4. Retained non-ledger correctness obligations
 
 The following obligations remain mandatory:
-- Only the exact three Owner-defined literal commands are recognized at the end of a completed response; no sentinel, wrapper, Markdown fence, resume token or alternate wire syntax.
-- Completion and terminal finality must each be independently CONFIRMED. NOT_CONFIRMED or AMBIGUOUS produces no action.
+- Only the exact three Owner-defined literal commands are recognized at the terminal position of the fully captured designated assistant-message text snapshot; terminal position is evaluated within that observed message text and is not proof that generation has ended. No sentinel, wrapper, Markdown fence, resume token or alternate wire syntax.
+- Command admission requires a CONFIRMED observation, known intended source identity, designated assistant-message scope and FULLY_CAPTURED text snapshot. NOT_CONFIRMED or AMBIGUOUS observation, unknown/wrong source, user/mixed/unknown scope, or missing/clipped/truncated/ambiguous capture produces no action.
 - Malformed, attached, ordinary, non-terminal or ambiguous command-like text produces no action.
 - Shouter-ImDeactivating returns exactly Wake up and read, with no inferred shutdown or lifecycle behavior.
 - Shouter-NotifyOwner enters pause and suppresses subsequent command actions until explicit one-shot Owner clearance.
@@ -232,3 +232,53 @@ The following obligations remain mandatory:
 ### Reconciliation status
 
 AI B's architectural disposition is **ACCEPT WITH REQUIRED CHANGES**. This addendum incorporates the requested per-vector map, revised boundary, durable-pause transfer and retained correctness obligations. The Task Record is reconciled at the specification level subject to AI B's verification of this incorporated amendment. This is not acceptance of PR #7 or the Shouter product. PR #7 remains NOT ACCEPTED pending independent review of the revised traceability and implementation evidence.
+
+
+## Controlling Owner correction — observed-message contract (2026-12-17)
+
+This addendum is the current controlling T-002 contract for this traceability file. It implements the Owner's explicit correction and aligns this record with AI B's accepted PR #10 platform-neutral implementation at `df074c0b7aebf93f681bb416ac33ba7f92f89425`. It supersedes conflicting completion/finality wording in the earlier T-002 reconciliation addendum and any earlier review description. Those earlier passages remain unchanged as historical records; they are not current requirements.
+
+### Current five-field observation contract
+
+Every producer observation supplied to the shared ingress carries these five independently inspectable fields:
+
+1. **Source identity:** identifies the intended supported ChatGPT surface/source. Unknown or wrong source fails closed.
+2. **Designated assistant-message text snapshot:** the text snapshot for one designated assistant-authored message, not an aggregate of user and assistant text or multiple messages.
+3. **Observation disposition:** must be `CONFIRMED`; `NOT_CONFIRMED` or `AMBIGUOUS` fails closed.
+4. **Designated assistant-message scope:** must establish that the snapshot belongs to one designated assistant-authored message. User, mixed, unknown, missing or ambiguous scope fails closed.
+5. **Text-capture disposition:** must be `FULLY_CAPTURED` for the available text of that designated message in the current snapshot. Missing, clipped, truncated, unavailable or ambiguous capture fails closed.
+
+Ingress accepts a command only when all five conditions are satisfied. `FULLY_CAPTURED` means that all text from the designated assistant message available in that current snapshot was captured. It does not mean, infer or prove that the assistant response or model generation has completed.
+
+### Command grammar and terminal position
+
+The parser evaluates the exact existing literal command grammar within the designated assistant-message text snapshot. A command must occupy the required terminal position within that observed text, subject to the existing literal separator and whitespace rules. Terminal position is a property of the observed message text; it is not evidence that generation has ended.
+
+The exact command/action contract remains unchanged:
+
+- `Shouter-NotifyButContinue`: notify the Owner, then continue.
+- `Shouter-NotifyOwner`: notify the Owner and pause until explicit Owner clearance.
+- `Shouter-ImDeactivating`: insert the exact payload `Wake up and read`; do not infer shutdown or pause.
+
+Malformed, ordinary, attached, non-terminal or ambiguous command-like text remains a no-op. No alternate spelling, wrapper, sentinel, Stop-button heuristic, quiet-period timer, response-finished event or inferred generation-finality rule is introduced.
+
+### Downstream producer qualification
+
+- **TC-005 / Chrome:** establish the intended ChatGPT Web source, isolate one designated assistant-authored message, and demonstrate complete capture of that message's available text. Aggregating multiple assistant nodes, mixing user/assistant content, or relying on clipped/truncated DOM text is not acceptable. A browser response-finished event or proof of generation completion is not required.
+- **TC-006 / Android:** establish the intended ChatGPT Android source, isolate one designated assistant-authored message, and demonstrate complete capture of that message's available text. A bounded accessibility-tree scan that cannot identify the message boundary or establish full capture must remain ambiguous and produce no action. A response-finished event or proof of generation completion is not required.
+- Both producers must preserve the exact command grammar and terminal-position semantics and pass the fail-closed cases above. Platform instrumentation, real Chrome/Android producer behavior and device validation remain unverified until separately executed and reviewed.
+
+### Verification boundary
+
+AI B's PR #10 acceptance is limited to the platform-neutral ingress/parser/tests and the five-field observation contract. It does not establish that either live platform producer supplies valid evidence. Android instrumentation, physical-device behavior, process-death durability, notification delivery, composer insertion, Auto Follow and end-to-end product behavior remain unverified or outstanding. No downstream task is promoted or started by this documentation correction.
+
+### Explicit supersession map
+
+The following earlier statements are retained as historical text only and must not be used as current acceptance criteria:
+
+- The earlier claim that both response completion and terminal finality must be independently `CONFIRMED`.
+- The earlier four-field contract described as source, response text, completion disposition and terminal-finality disposition.
+- The earlier T01/T02/T09 descriptions assigning response-completion or terminal-finality proof to TC-005/TC-006.
+- Any requirement to detect a response-finished event, wait for a quiet period, infer generation completion, or prove whole-response finality before recognizing a command.
+
+The current requirements are exclusively the five-field observed-message contract and command semantics in this controlling amendment. All earlier records remain preserved for audit.
