@@ -76,7 +76,7 @@ For service lifecycle diagnostics without printing conversation content:
 
 ```bash
 adb logcat -c
-adb shell am start -n org.hei.shouter/.MainActivity
+adb shell am start -n org.hei.shouter.pilot/org.hei.shouter.MainActivity
 adb logcat -d -s AndroidRuntime ActivityTaskManager
 ```
 
@@ -86,7 +86,7 @@ Never add event text, node text, window titles, screenshots, or notification pay
 
 Only on a dedicated test emulator/device, and only with the Owner's explicit choice:
 
-1. Install the debug APK.
+1. Install the uniquely named Shouter Pilot APK. Debug builds use the isolated application ID `org.hei.shouter.pilot` and a CI-cached debug signing key so later pilot builds can update the same installation.
 2. Launch Shouter and read the single-node disclosure.
 3. Keep master OFF and verify that matching text-change events are ignored.
 4. Accept the disclosure and enable master.
