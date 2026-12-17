@@ -38,3 +38,11 @@ jobs:
           gradle-version: "8.9"
       - name: Run unit tests and assemble debug APK
         run: gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug
+      - name: Upload reproducible debug APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shouter-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
