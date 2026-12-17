@@ -76,7 +76,7 @@ jobs:
               else
                 while IFS= read -r path; do
                   case "$path" in
-                    app/src/main/*|app/src/androidTest/*|app/src/*/AndroidManifest.xml|app/src/*/res/*|app/*.gradle|app/*.gradle.kts|app/proguard-rules.pro|app/consumer-rules.pro|build.gradle|build.gradle.kts|settings.gradle|settings.gradle.kts|gradle.properties|gradle/*|gradlew|gradlew.bat|buildSrc/*|build-logic/*|.github/workflows/*|.github/actions/*)
+                    app/src/*|app/*.gradle|app/*.gradle.kts|app/proguard-rules.pro|app/consumer-rules.pro|build.gradle|build.gradle.kts|settings.gradle|settings.gradle.kts|gradle.properties|gradle/*|gradlew|gradlew.bat|buildSrc/*|build-logic/*|.github/workflows/*|.github/actions/*)
                       run_android=true
                       reason="Android-affecting path changed: $path"
                       break
