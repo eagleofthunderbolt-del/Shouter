@@ -14,9 +14,8 @@ Status: implemented on the state-core qualification branch for independent revie
 
 The integration detector runs Android instrumentation when a change touches any of these paths:
 
-- `app/src/main/**`: Android application implementation, shared app code, manifest, resources and assets.
-- `app/src/androidTest/**`: all Android instrumentation tests, including both existing `OwnerNotificationDeliveryTest.kt` cases.
-- Variant manifests/resources under `app/src/*/AndroidManifest.xml` and `app/src/*/res/**`.
+- `app/src/**`: every app source set is conservatively Android-affecting, including `main`, `androidTest`, `test`, build types (`debug`, `release`), product flavors (for example `free`), combined variants, manifests, resources, assets, JNI/native libraries and other packaging inputs. This intentionally runs emulator verification for JVM-only `app/src/test/**` changes too; the safe trade-off is preferable to silently missing an Android source set.
+- This includes paths such as `app/src/debug/java/**`, `app/src/free/kotlin/**`, `app/src/debug/assets/**`, and `app/src/main/jniLibs/**`, not only the conventional `main` and `androidTest` trees.
 - App build configuration and Android rules: `app/*.gradle*`, `app/proguard-rules.pro`, `app/consumer-rules.pro`.
 - Root build configuration: `build.gradle*`, `settings.gradle*`, `gradle.properties`, `gradle/**`, `gradlew*`, `buildSrc/**`, and `build-logic/**`.
 - CI automation: `.github/workflows/**` and `.github/actions/**`.
@@ -27,13 +26,13 @@ The detector compares the push's before/head commits or the PR's base/head commi
 
 | Event | Branch/base target | Changed paths | Core `verify` | Android `android-integration` check | Emulator |
 | --- | --- | --- | --- | --- | --- |
-| push | `main` or `hei-pilot-002/**` | state-core Kotlin/tests/docs only | Runs | Always present | No |
+| push | `main` or `hei-pilot-002/**` | state-core Kotlin/tests/docs only (outside `app/src/**`) | Runs | Always present | No |
 | pull_request | base `main` or `hei-pilot-002/**` | state-core Kotlin/tests/docs only | Runs | Always present | No |
-| push | `main` or `hei-pilot-002/**` | `app/src/main/**`, `app/src/androidTest/**`, Gradle/build/manifest/resource/workflow paths | Runs | Always present | Yes |
+| push | `main` or `hei-pilot-002/**` | any `app/src/**` path (including debug/free/combined source sets, assets and JNI), Gradle/build/workflow paths | Runs | Always present | Yes |
 | pull_request | base `main` or `hei-pilot-002/**` | any Android-affecting path above | Runs | Always present | Yes |
 | workflow_dispatch | selected ref | any | Runs core workflow when manually dispatched | Always present | Yes |
 
-For path examples not in the Android boundary, the core check still runs and the Android check completes its explicit no-emulator classification. Any uncertainty in path detection runs the emulator suite.
+For path examples outside `app/src/**` and the other listed Android build inputs, the core check still runs and the Android check completes its explicit no-emulator classification. All app source-set paths are inside the conservative boundary. Any uncertainty in path detection runs the emulator suite.
 
 ## Required-check and branch bootstrap
 
