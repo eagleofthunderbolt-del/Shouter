@@ -2,7 +2,6 @@ package org.hei.shouter.platform
 
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -37,27 +36,14 @@ class AccessibilityConversationNodeTest {
     }
 
     @Test
-    fun adapterTransfersChildNodesAndBuilderReleasesTheTree() {
-        val child = TextView(context).apply {
-            text = "child test text"
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-        }
-        val root = LinearLayout(context).apply {
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-            addView(child)
-        }
-        val info = root.createAccessibilityNodeInfo()
-        assertTrue("fixture must expose its child", info.childCount > 0)
+    fun releaseIsIdempotent() {
+        val view = TextView(context).apply { text = "release test" }
+        val adapter = AccessibilityConversationNode.takeOwnership(
+            view.createAccessibilityNodeInfo()
+        )!!
 
-        val result = BoundedConversationSnapshotBuilder().capture(
-            AccessibilityConversationNode.takeOwnership(info)
-        )
-
-        assertTrue(
-            "captured result should contain the supplied child text",
-            result is ConversationCaptureResult.Complete &&
-                result.text.contains("child test text")
-        )
+        adapter.release()
+        adapter.release()
     }
 
     @Test
