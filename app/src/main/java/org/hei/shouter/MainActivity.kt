@@ -47,6 +47,7 @@ class MainActivity : Activity() {
         })
 
         master = Switch(this).apply {
+            id = R.id.master_switch
             text = "Shouter master"
             textSize = 18f
             setOnCheckedChangeListener { _, enabled ->
@@ -72,15 +73,16 @@ class MainActivity : Activity() {
             textSize = 14f
         })
         autoFollow = RadioGroup(this).apply {
+            id = R.id.auto_follow_group
             orientation = RadioGroup.VERTICAL
-            addView(RadioButton(this@MainActivity).apply { id = ID_AUTO_FOLLOW_ON; text = "Auto Follow ON" })
-            addView(RadioButton(this@MainActivity).apply { id = ID_AUTO_FOLLOW_OFF; text = "Auto Follow OFF" })
+            addView(RadioButton(this@MainActivity).apply { id = R.id.auto_follow_on; text = "Auto Follow ON" })
+            addView(RadioButton(this@MainActivity).apply { id = R.id.auto_follow_off; text = "Auto Follow OFF" })
             setOnCheckedChangeListener { _, checkedId ->
                 if (!rendering) {
                     val result = runCatching {
                         when (checkedId) {
-                            ID_AUTO_FOLLOW_ON -> preferences.setAutoFollowEnabled(true)
-                            ID_AUTO_FOLLOW_OFF -> preferences.setAutoFollowEnabled(false)
+                            R.id.auto_follow_on -> preferences.setAutoFollowEnabled(true)
+                            R.id.auto_follow_off -> preferences.setAutoFollowEnabled(false)
                         }
                     }
                     if (result.isSuccess) renderControls()
@@ -99,10 +101,11 @@ class MainActivity : Activity() {
             setPadding(0, 22, 0, 6)
         })
         content.addView(TextView(this).apply {
-            text = "Shouter's planned ChatGPT observer will inspect visible conversation text only while master is ON and this consent remains accepted. It will recognize explicit Shouter commands, place the exact text “Wake up and read” in the composer without sending it, and optionally follow new content. NotifyOwner will display its validated parenthesized payload as a local notification. Captured conversation text will not be stored or transmitted by Shouter.\n\nCurrent diagnostic build: the service receives ChatGPT event metadata only. It does not read conversation text, window content, or accessibility nodes. Command execution, notifications, and composer insertion are not connected."
+            text = "Shouter recognises explicit commands in text exposed by ChatGPT's Android accessibility events. It reads only the text of the single changed source node, with a 100,000-character limit, while master is ON and this consent remains accepted. It does not retrieve the window root, traverse child nodes, reconstruct the conversation, combine separate events, store conversation text, or transmit it. A command is recognised only if its complete command line is present in that one node.\n\nCurrent diagnostic build: the service listens for ChatGPT window-content-changed events marked as text changes, reads the source node's text transiently, and passes it directly to the shared command parser. It counts recognised command types locally. Notifications, composer insertion, and Auto Follow are not connected."
             textSize = 14f
         })
         consent = CheckBox(this).apply {
+            id = R.id.accessibility_consent
             text = "I have read and consent to this Accessibility use."
             setOnCheckedChangeListener { _, accepted ->
                 if (!rendering) {
@@ -151,8 +154,8 @@ class MainActivity : Activity() {
         autoFollow.check(
             when {
                 !preferences.autoFollowConfigured() -> -1
-                preferences.autoFollowEnabled() -> ID_AUTO_FOLLOW_ON
-                else -> ID_AUTO_FOLLOW_OFF
+                preferences.autoFollowEnabled() -> R.id.auto_follow_on
+                else -> R.id.auto_follow_off
             }
         )
         status.text = buildString {
@@ -176,17 +179,18 @@ class MainActivity : Activity() {
             append(DiagnosticObserverStatus.matchingEvents)
             append("\nIgnored events this process: ")
             append(DiagnosticObserverStatus.ignoredEvents)
-            append("\nNo conversation content is accessed or retained.")
+            append("\nRecognized ImDeactivating: ")
+            append(DiagnosticObserverStatus.activationCommandsRecognized)
+            append("\nRecognized NotifyOwner: ")
+            append(DiagnosticObserverStatus.notifyOwnerCommandsRecognized)
+            append("\nRecognized NotifyButContinue: ")
+            append(DiagnosticObserverStatus.notifyButContinueCommandsRecognized)
+            append("\nEvent text is transient; no conversation text is stored or transmitted.")
         }
         rendering = false
     }
 
     private fun showError(message: String?) {
         if (::status.isInitialized) status.text = "Could not save setting: ${message ?: "unknown error"}"
-    }
-
-    companion object {
-        private const val ID_AUTO_FOLLOW_ON = 5101
-        private const val ID_AUTO_FOLLOW_OFF = 5102
     }
 }

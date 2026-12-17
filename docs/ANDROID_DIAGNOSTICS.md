@@ -1,0 +1,94 @@
+# Android command observation and emulator verification
+
+## Current implementation
+
+The diagnostic AccessibilityService uses a narrow, single-node text path:
+
+- It is package-filtered to `com.openai.chatgpt`.
+- It subscribes only to `TYPE_WINDOW_CONTENT_CHANGED` events.
+- It proceeds only when `CONTENT_CHANGE_TYPE_TEXT` is present.
+- After master and disclosure gates pass, it obtains only `event.source` and reads that node's `text` property.
+- It does not call `getRootInActiveWindow()`, inspect sibling or child nodes, walk a hierarchy, inspect window titles, or combine text across events.
+- Source-node handles are released immediately after reading.
+- Source text is bounded to 100,000 characters and passed directly to the shared `ShouterCommandParser`.
+- Only process-local counts by recognized command type are retained. Text and payloads are not stored, logged, or transmitted.
+
+Master Shouter and affirmative Accessibility disclosure consent must both be enabled before the service inspects event metadata or obtains a source node. Fresh-install master and consent defaults remain OFF. The service is never enabled automatically; the Owner must manually enable it in Android Accessibility Settings.
+
+The Android platform distinguishes `TYPE_VIEW_TEXT_CHANGED` (text changes in an `EditText`) from `TYPE_WINDOW_CONTENT_CHANGED` (content changes in a source subtree). The latter can identify a text change on a non-editable message view. Shouter uses the event's source node only; it does not read the subtree.
+
+A command is recognized only if its complete command line appears in the text of that one changed node. If the ChatGPT app emits a fragment, no source text, or a command split across nodes/events, Shouter will not reconstruct it. This is intentional.
+
+## Automated coverage
+
+The `android_emulator` GitHub Actions job boots an API 35 x86_64 Android Emulator and runs:
+
+```bash
+gradle connectedDebugAndroidTest
+```
+
+The instrumentation suite verifies:
+
+- AccessibilityService registration behind `android.permission.BIND_ACCESSIBILITY_SERVICE`.
+- Event subscription is exactly `TYPE_WINDOW_CONTENT_CHANGED`.
+- `canRetrieveWindowContent=true` is required only to read the event's single source node.
+- `canRequestFilterKeyEvents=false`.
+- The package filter is exactly `com.openai.chatgpt`.
+- The Owner controls Activity launches in the emulator.
+- Fresh-install master and disclosure consent are OFF; Auto Follow is unconfigured.
+- Master cannot be enabled before consent; revoking consent turns master OFF.
+- Auto Follow requires an explicit ON/OFF choice and persists both values.
+
+JVM tests verify the single-source-text bridge, package/event/content-change filtering, master/consent gating, missing and oversized source text, exact parser behavior, and no-action cases. They use synthetic text values, not the live ChatGPT app.
+
+## Run locally
+
+Install Android Studio and the Android SDK, create an API 35 x86_64 emulator, start it, and verify that ADB sees it:
+
+```bash
+adb devices -l
+```
+
+From the repository root:
+
+```bash
+gradle testDebugUnitTest assembleDebug
+gradle connectedDebugAndroidTest
+```
+
+For service lifecycle diagnostics without printing conversation content:
+
+```bash
+adb logcat -c
+adb shell am start -n org.hei.shouter/.MainActivity
+adb logcat -d -s AndroidRuntime ActivityTaskManager
+```
+
+Never add event text, node text, window titles, screenshots, or notification payloads to Logcat or CI artifacts.
+
+## Manual service check
+
+Only on a dedicated test emulator/device, and only with the Owner's explicit choice:
+
+1. Install the debug APK.
+2. Launch Shouter and read the single-node disclosure.
+3. Keep master OFF and verify that matching text-change events are ignored.
+4. Accept the disclosure and enable master.
+5. Manually enable the service in Android Accessibility Settings.
+6. Open ChatGPT and observe whether text-change events expose a complete command line in one source node.
+7. Verify that only command-type counters change; no notification or composer action is connected.
+8. Turn master OFF and verify that further source-node text is not read.
+9. Disable the service in Android Settings after the test.
+
+Do not enable the service on a personal device as part of unattended CI.
+
+## What this does not prove
+
+- It does not prove the ChatGPT Android app emits a complete assistant message as the text of one changed accessibility node.
+- It does not prove message rendering triggers `CONTENT_CHANGE_TYPE_TEXT` rather than subtree-only changes.
+- It does not identify author/message boundaries or reconstruct content across nodes/events.
+- It does not establish duplicate-event behavior on a real ChatGPT build.
+- It does not connect real notification delivery, composer insertion, or Auto Follow.
+- It does not prove physical-device, split-screen, or background-process acceptance.
+
+The next validation question is deliberately small: does ChatGPT expose the complete command line as the text of one changed source node? If not, stop and reassess the narrowest source; do not silently broaden to whole-window traversal.

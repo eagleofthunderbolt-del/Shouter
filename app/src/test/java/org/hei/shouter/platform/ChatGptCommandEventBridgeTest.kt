@@ -1,0 +1,85 @@
+package org.hei.shouter.platform
+
+import org.hei.shouter.core.CommandDefinition
+import org.hei.shouter.core.CommandParseResult
+import org.hei.shouter.core.ShouterAction
+import org.hei.shouter.core.ShouterCommandParser
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ChatGptCommandEventBridgeTest {
+    private val parser = ShouterCommandParser(
+        listOf(
+            CommandDefinition("Shouter-ImDeactivating", ShouterAction.INSERT_ACTIVATION_TEXT),
+            CommandDefinition("Shouter-NotifyOwner", ShouterAction.NOTIFY_OWNER),
+            CommandDefinition("Shouter-NotifyButContinue", ShouterAction.NOTIFY_BUT_CONTINUE)
+        )
+    )
+    private val bridge = ChatGptCommandEventBridge(
+        parser = parser,
+        expectedPackage = "com.openai.chatgpt",
+        expectedEventType = 2048,
+        requiredContentChangeType = 2,
+        maxTextCharacters = 100
+    )
+
+    @Test fun passesOneEligibleChangedNodeTextDirectlyToTheSharedParser() {
+        val result = bridge.recognize(
+            packageName = "com.openai.chatgpt",
+            eventType = 2048,
+            contentChangeTypes = 2,
+            sourceText = "Earlier text\n> //Shouter-NotifyOwner (Need help)",
+            masterEnabled = true,
+            disclosureAccepted = true
+        )
+        val recognized = result as CommandParseResult.Recognized
+        assertEquals(ShouterAction.NOTIFY_OWNER, recognized.action)
+        assertEquals("Need help", recognized.payload)
+    }
+
+    @Test fun ignoresWrongPackageEventTypeAndNonTextChanges() {
+        assertNull(bridge.recognize("other.app", 2048, 2, "> //Shouter-ImDeactivating", true, true))
+        assertNull(bridge.recognize("com.openai.chatgpt", 16, 2, "> //Shouter-ImDeactivating", true, true))
+        assertNull(bridge.recognize("com.openai.chatgpt", 2048, 1, "> //Shouter-ImDeactivating", true, true))
+    }
+
+    @Test fun masterAndDisclosureMustBothBeEnabled() {
+        assertNull(bridge.recognize("com.openai.chatgpt", 2048, 2, "> //Shouter-ImDeactivating", false, true))
+        assertNull(bridge.recognize("com.openai.chatgpt", 2048, 2, "> //Shouter-ImDeactivating", true, false))
+    }
+
+    @Test fun rejectsMissingAndOversizedSourceText() {
+        assertNull(bridge.recognize("com.openai.chatgpt", 2048, 2, null, true, true))
+        assertNull(bridge.recognize("com.openai.chatgpt", 2048, 2, "x".repeat(101), true, true))
+    }
+
+    @Test fun parserStillIgnoresQuotedFencedAndOrdinaryText() {
+        assertEquals(
+            CommandParseResult.NoCommand,
+            bridge.recognize("com.openai.chatgpt", 2048, 2, "> > //Shouter-NotifyOwner (quoted)", true, true)
+        )
+        assertEquals(
+            CommandParseResult.NoCommand,
+            bridge.recognize("com.openai.chatgpt", 2048, 2, "ordinary prose", true, true)
+        )
+        val fence = 96.toChar().toString().repeat(3)
+        assertEquals(
+            CommandParseResult.NoCommand,
+            bridge.recognize("com.openai.chatgpt", 2048, 2, "$fence\n> //Shouter-ImDeactivating\n$fence", true, true)
+        )
+    }
+
+    @Test fun malformedCommandIsRejectedWithoutAnyActionDispatch() {
+        val result = bridge.recognize(
+            "com.openai.chatgpt",
+            2048,
+            2,
+            "> //Shouter-NotifyOwner (missing",
+            true,
+            true
+        )
+        assertTrue(result is CommandParseResult.Rejected)
+    }
+}
