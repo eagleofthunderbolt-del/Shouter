@@ -30,6 +30,10 @@ The detector compares the push's before/head commits or the PR's base/head commi
 | pull_request | base `main` or `hei-pilot-002/**` | state-core Kotlin/tests/docs only | Runs | Always present | No |
 | push | `main` or `hei-pilot-002/**` | any `app/src/**` path (including debug/free/combined source sets, assets and JNI), Gradle/build/workflow paths | Runs | Always present | Yes |
 | pull_request | base `main` or `hei-pilot-002/**` | any Android-affecting path above | Runs | Always present | Yes |
+| push or pull_request | supported branch/base | `app/src/debug/java/**` or `app/src/debug/kotlin/**` | Runs | Always present | Yes |
+| push or pull_request | supported branch/base | `app/src/free/java/**` or `app/src/free/kotlin/**` | Runs | Always present | Yes |
+| push or pull_request | supported branch/base | `app/src/debug/assets/**` or `app/src/main/jniLibs/**` | Runs | Always present | Yes |
+| push or pull_request | supported branch/base | `app/src/test/**` (conservative false positive) | Runs | Always present | Yes |
 | workflow_dispatch | selected ref | any | Runs core workflow when manually dispatched | Always present | Yes |
 
 For path examples outside `app/src/**` and the other listed Android build inputs, the core check still runs and the Android check completes its explicit no-emulator classification. All app source-set paths are inside the conservative boundary. Any uncertainty in path detection runs the emulator suite.
