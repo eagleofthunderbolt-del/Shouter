@@ -186,6 +186,7 @@ class ShouterStateCoreCandidateTest {
         assertFalse(failedWrite.completed)
         assertFalse(failedWrite.wroteAndVerified)
     }
+
     @Test fun imDeactivatingInsertsExactTextAndFollowsComposerOnlyWhenAutoFollowOn() {
         val enabled = ShouterStateMachineCandidate.execute(
             ShouterRuntimeState(masterEnabled = true, autoFollowEnabled = true),
