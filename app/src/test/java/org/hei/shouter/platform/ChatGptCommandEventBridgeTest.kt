@@ -42,7 +42,7 @@ class ChatGptCommandEventBridgeTest {
 
     @Test fun ignoresWrongPackageEventTypeAndNonTextChanges() {
         assertNull(bridge.recognize("other.app", 2048, 2, "//Shouter-ImDeactivating", true, true))
-        assertNull(bridge.recognize("com.openai.chatgpt", 16, 2, "//Shouter-ImDeactivating", true, true))
+        assertNull(bridge.recognize("com.openai.chatgpt", 32, 2, "//Shouter-ImDeactivating", true, true))
         assertNull(bridge.recognize("com.openai.chatgpt", 2048, 1, "//Shouter-ImDeactivating", true, true))
     }
 
