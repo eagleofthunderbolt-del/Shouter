@@ -267,7 +267,7 @@ object DiagnosticObserverStatus {
         // Event text is parser input only; never retain it in diagnostic history.
         observations += DiagnosticObservation(
             packageName ?: "unknown", eventType, contentChangeTypes,
-            observedAtMillis, false, outcome
+            observedAtMillis, outcome
         )
         while (observations.size > MAX_OBSERVATIONS) observations.removeAt(0)
     }
