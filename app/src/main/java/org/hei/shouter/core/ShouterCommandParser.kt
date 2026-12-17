@@ -100,48 +100,55 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
         var fenceCharacter: Char? = null
         var fenceLength = 0
 
-        lines.forEachIndexed { index, line ->
-            val trimmedForFence = line.dropWhile { it == ' ' }
-            val leadingSpaces = line.length - trimmedForFence.length
-            val fenceRun = trimmedForFence.takeWhile { it == '`' || it == '~' }
-            val isFenceOpening = leadingSpaces <= 3 && fenceRun.length >= 3 &&
-                (fenceRun.all { it == '`' } || fenceRun.all { it == '~' })
+        val openingFence = Regex("^ {0,3}(`{3,}|~{3,})(.*)$")
+        val closingFence = Regex("^ {0,3}(`{3,}|~{3,})[ \\t]*$")
+
+        for ((index, rawLine) in lines.withIndex()) {
+            val line = rawLine.removeSuffix("\\r")
 
             if (fenceCharacter != null) {
-                val closingRun = trimmedForFence.takeWhile { it == fenceCharacter }
-                if (leadingSpaces <= 3 && closingRun.length >= fenceLength &&
-                    trimmedForFence.drop(closingRun.length).isBlank()
-                ) {
-                    fenceCharacter = null
-                    fenceLength = 0
+                val closingMatch = closingFence.matchEntire(line)
+                if (closingMatch != null) {
+                    val marker = closingMatch.groupValues[1]
+                    if (marker.first() == fenceCharacter && marker.length >= fenceLength) {
+                        fenceCharacter = null
+                        fenceLength = 0
+                    }
                 }
-                return@forEachIndexed
+                continue
             }
 
-            if (isFenceOpening) {
-                fenceCharacter = fenceRun.first()
-                fenceLength = fenceRun.length
-                return@forEachIndexed
+            val openingMatch = openingFence.matchEntire(line)
+            if (openingMatch != null) {
+                val marker = openingMatch.groupValues[1]
+                val infoString = openingMatch.groupValues[2]
+                if (marker.first() != '`' || '`' !in infoString) {
+                    fenceCharacter = marker.first()
+                    fenceLength = marker.length
+                }
+                continue
             }
 
-            if (line.isBlank()) {
-                ordinaryBlockquoteParagraphActive = false
-                return@forEachIndexed
-            }
-
+            // The required command marker is reserved, but it is not allowed
+            // to escape an ordinary blockquote paragraph or lazy continuation.
             if (line.startsWith("> //Shouter-")) {
                 if (!ordinaryBlockquoteParagraphActive) {
                     active += ActiveCommandLine(index, line)
                 }
-                return@forEachIndexed
+                continue
             }
 
             if (line.startsWith(">")) {
                 ordinaryBlockquoteParagraphActive = true
-                return@forEachIndexed
+                continue
             }
-
-            ordinaryBlockquoteParagraphActive = false
+            if (line.isBlank()) {
+                ordinaryBlockquoteParagraphActive = false
+                continue
+            }
+            // CommonMark lazy continuation remains part of the quoted
+            // paragraph until a blank line ends that paragraph.
+            if (ordinaryBlockquoteParagraphActive) continue
         }
         return active
     }
