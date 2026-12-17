@@ -292,7 +292,7 @@ class ShouterCommandIngressTest {
     }
 
     @Test fun explicitOwnerResumeWhenNotPausedDoesNotConsumeClearance() {
-        val gate = MutableClearanceGate(cleared = true)
+        val gate = MutableClearanceGate(OwnerClearanceDecision.FRESH_SUCCESSFUL_SYSTEM_AUTHENTICATION)
         val ingress = ingress(gate)
 
         assertEquals(
