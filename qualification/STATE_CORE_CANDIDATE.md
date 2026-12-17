@@ -6,7 +6,7 @@ Status: **QUALIFICATION EVIDENCE ONLY**. This candidate is not wired into the ap
 
 - Fresh installation defaults master Shouter OFF. No observation or effects begin before manual activation.
 - Master OFF short-circuits before the observation port is read and suppresses notifications, composer insertion and Auto Follow.
-- Auto Follow has an independent ON/OFF preference. Master OFF overrides it.
+- Auto Follow has an independent ON/OFF preference. The Owner has not selected a fresh-install Auto Follow default; the state constructor requires an explicit Auto Follow value, and app-shell initialization must supply a persisted preference or deliberate explicit value. No implicit ON default is permitted. Master OFF overrides it.
 - Commands require the mandatory column-zero introducer `> //Shouter-` immediately before the command name. A plain `//Shouter-` line is not a command.
 - Shouter inspects the supplied conversation-content snapshot directly; there is no author/source classification layer.
 - A command occupies one complete standalone line at column zero anywhere in the snapshot, and must begin with the mandatory `> //Shouter-` introducer. Other conversation text may appear before or after it.
@@ -43,7 +43,7 @@ Migration is idempotent when a new-format master state already exists. The new s
 
 ## Deterministic acceptance vectors
 
-1. Fresh runtime state defaults master OFF.
+1. Fresh runtime state defaults master OFF when initialized with an explicit Auto Follow value. The state model has no zero-argument construction and does not choose an Auto Follow default.
 2. Master OFF produces zero observation reads and zero notification/composer/Auto Follow effects.
 3. All five legacy migration states map exactly as above.
 4. Migration is idempotent and only completes after persistence verification.
@@ -58,6 +58,7 @@ Migration is idempotent when a new-format master state already exists. The new s
 13. NotifyOwner shuts master OFF after POSTED, DENIED and FAILED attempts.
 14. Auto Follow can be disabled independently; master OFF overrides it; manual master ON restores the stored Auto Follow preference.
 15. ImDeactivating inserts the exact string and follows the composer only when Auto Follow is active.
+16. Auto Follow preference is required explicitly at state initialization; no implicit ON default or zero-argument state construction exists.
 
 ## Boundaries and verification
 
