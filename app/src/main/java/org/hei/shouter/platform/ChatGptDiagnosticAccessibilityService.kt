@@ -3,50 +3,21 @@ package org.hei.shouter.platform
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
 import org.hei.shouter.core.CommandDefinition
 import org.hei.shouter.core.CommandParseResult
 import org.hei.shouter.core.ShouterAction
 import org.hei.shouter.core.ShouterCommandParser
-import org.hei.shouter.core.ShouterEffectCoordinator
-import org.hei.shouter.core.ShouterEffectResult
-import org.hei.shouter.core.ShouterMasterPort
-import org.hei.shouter.core.ShouterNotificationPort
-import org.hei.shouter.core.NotificationOutcome
-import org.hei.shouter.core.ComposerRequestOutcome
 
 /**
- * Minimal text-only command observer.
+ * Minimal text-only command recognizer.
  *
- * Recognition reads one changed non-editable source node. If its text is null,
- * exactly one text item from that same event may be used, but only after the
- * source is available and confirmed non-editable. ImDeactivating may insert
- * into an empty focused input in the origin app; it never submits or sends.
+ * It reads text from one changed source node, or one text item from that same
+ * event when source text is unavailable. It does not inspect or interact with
+ * editable fields, modify the composer, or send messages.
  */
 class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
     private val eventRateLimiter = DiagnosticEventRateLimiter(MIN_EVENT_INTERVAL_MILLIS)
-
-    private val effectCoordinator by lazy {
-        ShouterEffectCoordinator(
-            parser = ShouterCommandParser(
-                listOf(
-                    CommandDefinition("Shouter-ImDeactivating", ShouterAction.INSERT_ACTIVATION_TEXT),
-                    CommandDefinition("Shouter-NotifyOwner", ShouterAction.NOTIFY_OWNER),
-                    CommandDefinition("Shouter-NotifyButContinue", ShouterAction.NOTIFY_BUT_CONTINUE)
-                )
-            ),
-            master = object : ShouterMasterPort {
-                override fun isEnabled(): Boolean = preferences.masterEnabled()
-                override fun disable(): Boolean = runCatching {
-                    preferences.setMasterEnabled(false)
-                    true
-                }.getOrDefault(false)
-            },
-            notifications = ShouterNotificationPort { NotificationOutcome.FAILED },
-            composer = FocusedComposerTextInserter(this)
-        )
-    }
 
     private val commandBridge by lazy {
         ChatGptCommandEventBridge(
@@ -142,61 +113,53 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         val source = try {
             event.source
         } catch (_: RuntimeException) {
-            DiagnosticObserverStatus.recordObservation(
-                packageName, eventType, contentChangeTypes, observedAtMillis,
-                null, "SOURCE_ACCESS_FAILED; EVENT_TEXT_NOT_READ_WITHOUT_SOURCE"
+            return recordEventTextFallback(
+                event, packageName, eventType, contentChangeTypes,
+                observedAtMillis, "SOURCE_ACCESS_FAILED"
             )
-            return null
         }
         if (source == null) {
-            DiagnosticObserverStatus.recordObservation(
-                packageName, eventType, contentChangeTypes, observedAtMillis,
-                null, "SOURCE_UNAVAILABLE; EVENT_TEXT_NOT_READ_WITHOUT_SOURCE"
+            return recordEventTextFallback(
+                event, packageName, eventType, contentChangeTypes,
+                observedAtMillis, "SOURCE_UNAVAILABLE"
             )
-            return null
         }
         return try {
-            val sourceIsEditable = source.isEditable
-            if (sourceIsEditable) {
+            val sourceText = source.text
+            if (sourceText == null) {
+                recordEventTextFallback(
+                    event, packageName, eventType, contentChangeTypes,
+                    observedAtMillis, "SOURCE_TEXT_NULL"
+                )
+            } else if (sourceText.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
                 DiagnosticObserverStatus.recordObservation(
                     packageName, eventType, contentChangeTypes, observedAtMillis,
-                    null, "SKIPPED_EDITABLE_NODE; TEXT_NOT_READ"
+                    null, "SOURCE_TEXT_TOO_LARGE: exceeds 100,000-character parser limit"
                 )
                 null
             } else {
-                val sourceText = source.text
-                if (sourceText == null) {
-                    recordEventTextFallback(
-                        event, packageName, eventType, contentChangeTypes,
-                        observedAtMillis, "SOURCE_TEXT_NULL", sourceIsEditable
-                    )
-                } else if (sourceText.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
-                    DiagnosticObserverStatus.recordObservation(
-                        packageName, eventType, contentChangeTypes, observedAtMillis,
-                        null, "SOURCE_TEXT_TOO_LARGE: exceeds 100,000-character parser limit"
-                    )
-                    null
-                } else {
-                    processObservedText(packageName, eventType, contentChangeTypes, observedAtMillis, sourceText)
-                }
+                processObservedText(packageName, eventType, contentChangeTypes, observedAtMillis, sourceText)
             }
         } catch (_: RuntimeException) {
-            DiagnosticObserverStatus.recordObservation(
-                packageName, eventType, contentChangeTypes, observedAtMillis,
-                null, "SOURCE_READ_OR_PARSE_FAILED; EVENT_TEXT_NOT_READ"
+            recordEventTextFallback(
+                event, packageName, eventType, contentChangeTypes,
+                observedAtMillis, "SOURCE_TEXT_READ_FAILED"
             )
-            null
         } finally {
-            releaseSourceNode(source)
+            @Suppress("DEPRECATION")
+            source.recycle()
         }
     }
 
     private fun recordEventTextFallback(
-        event: AccessibilityEvent, packageName: String?, eventType: Int,
-        contentChangeTypes: Int, observedAtMillis: Long, sourceFailure: String,
-        sourceIsEditable: Boolean
+        event: AccessibilityEvent,
+        packageName: String?,
+        eventType: Int,
+        contentChangeTypes: Int,
+        observedAtMillis: Long,
+        sourceFailure: String
     ): CommandParseResult? {
-        val eventText = DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = true, sourceIsEditable = sourceIsEditable)
+        val eventText = DiagnosticEventTextReader.singleTextPayload(event)
         if (eventText == null) {
             DiagnosticObserverStatus.recordObservation(
                 packageName, eventType, contentChangeTypes, observedAtMillis,
@@ -236,14 +199,6 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         )
         val parsed = envelope?.command
         var outcome = describeResult(parsed)
-        if (parsed is CommandParseResult.Recognized &&
-            parsed.action == ShouterAction.INSERT_ACTIVATION_TEXT && envelope != null
-        ) {
-            val execution = effectCoordinator.process(envelope)
-            val insertion = (execution.result as? ShouterEffectResult.ComposerInsertionRequested)?.outcome
-                ?: ComposerRequestOutcome.FAILED
-            outcome += "; COMPOSER_INSERTION: $insertion"
-        }
         if (prefix != null) outcome = "$prefix: $outcome"
         DiagnosticObserverStatus.recordObservation(
             packageName, eventType, contentChangeTypes, observedAtMillis, text, outcome
