@@ -154,7 +154,10 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
     private fun isTopLevelBlockBoundary(line: String): Boolean {
         val heading = Regex("^ {0,3}#{1,6}(?:[ \\t]+.*)?$")
         val thematicBreak = Regex("^ {0,3}(?:(?:\\*[ \\t]*){3,}|(?:-[ \\t]*){3,}|(?:_[ \\t]*){3,})$")
-        return heading.matches(line) || thematicBreak.matches(line)
+        val unorderedListItem = Regex("^ {0,3}[-+*](?:[ \\t]+.*)?$")
+        val orderedListItem = Regex("^ {0,3}[0-9]{1,9}[.)](?:[ \\t]+.*)?$")
+        return heading.matches(line) || thematicBreak.matches(line) ||
+            unorderedListItem.matches(line) || orderedListItem.matches(line)
     }
 
     /** Returns the payload only when the entire suffix is one balanced (...) value. */
