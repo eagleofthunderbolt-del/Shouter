@@ -19,6 +19,7 @@ sealed class ShouterIngressResult {
     ) : ShouterIngressResult()
 
     data class NoCommand(val source: ShouterObservationSource) : ShouterIngressResult()
+    data class Rejected(val source: ShouterObservationSource, val reason: String) : ShouterIngressResult()
 }
 
 /**
@@ -29,11 +30,11 @@ class ShouterCommandIngress {
     private val processor = ShouterCommandProcessor()
 
     fun accept(observation: TerminalCommandObservation): ShouterIngressResult {
-        val result = processor.process(observation.assistantMessageText)
-        return if (result == ShouterExecutionResult.NoCommand) {
-            ShouterIngressResult.NoCommand(observation.source)
-        } else {
-            ShouterIngressResult.Processed(observation.source, result)
+        return when (val result = processor.process(observation.assistantMessageText)) {
+            ShouterExecutionResult.NoCommand -> ShouterIngressResult.NoCommand(observation.source)
+            is ShouterExecutionResult.Rejected ->
+                ShouterIngressResult.Rejected(observation.source, result.reason)
+            else -> ShouterIngressResult.Processed(observation.source, result)
         }
     }
 }
