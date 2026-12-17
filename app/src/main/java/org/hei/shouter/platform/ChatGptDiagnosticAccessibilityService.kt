@@ -125,22 +125,34 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         val source = try {
             event.source
         } catch (_: RuntimeException) {
-            return recordEventTextFallback(
-                event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_ACCESS_FAILED"
+            DiagnosticObserverStatus.recordObservation(
+                packageName, eventType, contentChangeTypes, observedAtMillis,
+                null, "SOURCE_ACCESS_FAILED; EVENT_TEXT_NOT_READ_WITHOUT_SOURCE"
             )
+            return null
         }
         if (source == null) {
-            return recordEventTextFallback(
-                event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_UNAVAILABLE"
+            DiagnosticObserverStatus.recordObservation(
+                packageName, eventType, contentChangeTypes, observedAtMillis,
+                null, "SOURCE_UNAVAILABLE; EVENT_TEXT_NOT_READ_WITHOUT_SOURCE"
             )
+            return null
         }
         return try {
-            val sourceText = source.text
-            if (sourceText == null) {
-                recordEventTextFallback(
-                    event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_TEXT_NULL"
+            val sourceIsEditable = source.isEditable
+            if (eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED && sourceIsEditable) {
+                DiagnosticObserverStatus.recordObservation(
+                    packageName, eventType, contentChangeTypes, observedAtMillis,
+                    null, "SKIPPED_EDITABLE_NODE; TEXT_NOT_READ"
                 )
+                null
             } else {
+                val sourceText = source.text
+                if (sourceText == null) {
+                    recordEventTextFallback(
+                        event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_TEXT_NULL", sourceIsEditable
+                    )
+                } else {
                 val result = if (sourceText.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
                     null
                 } else {
@@ -173,9 +185,9 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
 
     private fun recordEventTextFallback(
         event: AccessibilityEvent, packageName: String?, eventType: Int,
-        contentChangeTypes: Int, observedAtMillis: Long, sourceFailure: String
+        contentChangeTypes: Int, observedAtMillis: Long, sourceFailure: String, sourceIsEditable: Boolean
     ): CommandParseResult? {
-        val eventText = DiagnosticEventTextReader.singleTextPayload(event)
+        val eventText = DiagnosticEventTextReader.singleTextPayload(event, sourceIsEditable)
         if (eventText == null) {
             DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes, observedAtMillis,
                 null, "$sourceFailure; EVENT_TEXT_UNAVAILABLE_OR_AMBIGUOUS")
