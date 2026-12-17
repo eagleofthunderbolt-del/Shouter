@@ -91,7 +91,7 @@ class DiagnosticServiceManifestTest {
                 parser.next()
             }
 
-            assertEquals(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, eventTypes)
+            assertEquals(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED, eventTypes)
             assertTrue(canRetrieveWindowContent)
             assertFalse(canRequestFilterKeyEvents)
             assertEquals("com.openai.chatgpt,com.android.chrome", packageNames)
@@ -194,6 +194,19 @@ class DiagnosticServiceManifestTest {
         }
     }
 
+    @Test
+    fun viewTextChangedUsesExactlyOneEventTextItemAndRejectsFragments() {
+        val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)
+        try {
+            event.text.add("//Shouter-NotifyOwner (single event)")
+            assertTrue(DiagnosticEventTextReader.acceptsEvent(event.eventType, event.contentChangeTypes))
+            assertEquals("//Shouter-NotifyOwner (single event)", DiagnosticEventTextReader.singleTextPayload(event).toString())
+            event.text.add("second fragment")
+            assertEquals(null, DiagnosticEventTextReader.singleTextPayload(event))
+        } finally {
+            event.recycle()
+        }
+    }
     private fun resetOwnerPreferences() {
         context.getSharedPreferences("shouter_runtime", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("shouter_owner_control", Context.MODE_PRIVATE).edit().clear().commit()
