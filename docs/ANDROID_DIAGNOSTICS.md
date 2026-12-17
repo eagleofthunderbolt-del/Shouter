@@ -16,11 +16,13 @@ The instrumentation suite verifies:
 - Its package filter is exactly `com.openai.chatgpt`.
 - `canRetrieveWindowContent` and `canRequestFilterKeyEvents` are both false.
 - The Owner controls Activity can launch in the emulator.
+- The bounded capture adapter can read a synthetic Android accessibility node supplied directly by a test.
+- The adapter transfers child-node ownership to the bounded builder, which releases acquired nodes.
 - The master switch cannot enable observation before consent is accepted.
 - Revoking consent disables the master switch.
 - Auto Follow remains unconfigured until an explicit ON or OFF selection, and both choices persist.
 
-The tests do not enable the AccessibilityService, change Android settings, inspect another app's UI, or access conversation text.
+The adapter tests use only synthetic views created inside the Shouter test process. They do not inspect another app's UI or any real conversation. The tests do not enable the AccessibilityService or change Android settings. The adapter is not connected to the diagnostic service.
 
 ## Run locally
 
@@ -65,7 +67,7 @@ Never enable the service on a personal device as part of unattended CI. No autom
 
 - It does not validate the AccessibilityService on a physical device or OEM-modified Android build.
 - It does not prove that ChatGPT emits a useful or stable event stream.
-- It does not inspect or identify the ChatGPT conversation subtree.
+- It does not inspect or identify the ChatGPT conversation subtree. The Android node adapter is tested only with synthetic in-process views and has no target-app selector.
 - It does not establish message boundaries, event deduplication, or command provenance.
 - It does not enable conversation capture, command parsing, notifications, or composer interaction.
 
