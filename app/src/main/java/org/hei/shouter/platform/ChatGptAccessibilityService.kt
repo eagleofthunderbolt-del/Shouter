@@ -126,7 +126,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
             if (depth > MAX_DEPTH || visited >= MAX_NODES || fragments.sumOf { it.length } > MAX_TEXT_CHARS) return
             visited++
             if (node.isVisibleToUser && !node.isPassword && !node.isEditable) {
-                node.text?.toString()?.trim()?.takeIf(String::isNotEmpty)?.let(fragments::add)
+                node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let(fragments::add)
                 node.contentDescription?.toString()?.trim()?.takeIf(String::isNotEmpty)?.let(fragments::add)
             }
             for (i in 0 until node.childCount) {

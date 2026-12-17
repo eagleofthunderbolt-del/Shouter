@@ -6,8 +6,8 @@ data class ConversationMessageSnapshot(val position: Int, val text: String)
 object ConversationMessageSnapshots {
     fun fromDirectChildTextFragments(children: List<List<String>>): List<ConversationMessageSnapshot> =
         children.mapIndexedNotNull { index, fragments ->
-            fragments.map(String::trim).filter(String::isNotEmpty).joinToString("\n")
-                .takeIf(String::isNotBlank)?.let { ConversationMessageSnapshot(index, it) }
+            fragments.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+                .takeIf { it.isNotBlank() }?.let { ConversationMessageSnapshot(index, it) }
         }
 }
 
@@ -31,7 +31,7 @@ object ConversationViewportSelector {
 
     private fun semanticScore(viewId: String?): Int {
         val id = viewId.orEmpty().lowercase()
-        return if (listOf("conversation", "thread", "chat_history", "message_list").any(id::contains)) 1 else 0
+        return if (listOf("conversation", "thread", "chat_history", "message_list").any { id.contains(it) }) 1 else 0
     }
 
     private fun String.containsAny(vararg values: String): Boolean = values.any { lowercase().contains(it) }
