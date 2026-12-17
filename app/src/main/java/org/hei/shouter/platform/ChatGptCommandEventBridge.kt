@@ -11,13 +11,13 @@ import org.hei.shouter.core.ShouterCommandParser
  */
 internal class ChatGptCommandEventBridge(
     private val parser: ShouterCommandParser,
-    private val expectedPackage: String,
+    private val expectedPackages: Set<String>,
     private val expectedEventType: Int,
     private val requiredContentChangeType: Int,
     private val maxTextCharacters: Int = DEFAULT_MAX_TEXT_CHARACTERS
 ) {
     init {
-        require(expectedPackage.isNotBlank())
+        require(expectedPackages.isNotEmpty() && expectedPackages.all { it.isNotBlank() })
         require(maxTextCharacters > 0)
     }
 
@@ -30,7 +30,7 @@ internal class ChatGptCommandEventBridge(
         disclosureAccepted: Boolean
     ): CommandParseResult? {
         if (!masterEnabled || !disclosureAccepted) return null
-        if (packageName != expectedPackage || eventType != expectedEventType) return null
+        if (packageName !in expectedPackages || eventType != expectedEventType) return null
         if (contentChangeTypes and requiredContentChangeType == 0) return null
         val text = sourceText ?: return null
         if (text.length > maxTextCharacters) return null
