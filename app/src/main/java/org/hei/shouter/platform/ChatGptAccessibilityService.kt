@@ -82,6 +82,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
         if (preferences.autoFollowEnabled() && followEvent && autoFollowController.shouldFollowOutputUpdate()) {
             viewport?.let(::followLatestContent)
         }
+    }
 
     override fun onInterrupt() = Unit
 
