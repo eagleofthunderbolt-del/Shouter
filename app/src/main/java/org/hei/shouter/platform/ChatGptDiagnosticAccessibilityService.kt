@@ -12,7 +12,7 @@ import org.hei.shouter.core.ShouterCommandParser
 /**
  * Minimal text-only command observer.
  *
- * It reads only one changed source node's text, or exactly one text item from a TYPE_VIEW_TEXT_CHANGED event when source text is unavailable. It never obtains a window root,
+ * It reads only one changed source node's text. On TYPE_VIEW_TEXT_CHANGED, editable nodes are skipped; exactly one event text item may be read only when a source node is available and confirmed non-editable. It never obtains a window root,
  * traverses children, joins event fragments, or combines events. A bounded in-memory log retains observed text for diagnostics.
  *
  * Recognized commands are diagnostic-only in this build. Real notifications and composer
