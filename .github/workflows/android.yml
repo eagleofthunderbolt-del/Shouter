@@ -63,7 +63,7 @@ jobs:
             echo "::error::This runner does not expose /dev/kvm; hardware-accelerated Android emulation is unavailable."
             exit 1
           fi
-          sudo chmod 666 /dev/kvm
+          sudo chown "$(id -un)" /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
       - name: Run instrumentation tests on Android Emulator
         uses: reactivecircus/android-emulator-runner@v2
