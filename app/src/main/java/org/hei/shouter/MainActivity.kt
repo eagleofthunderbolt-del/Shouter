@@ -1,8 +1,11 @@
 package org.hei.shouter
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.RadioButton
@@ -10,15 +13,17 @@ import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import org.hei.shouter.platform.DiagnosticObserverStatus
 import org.hei.shouter.platform.ShouterRuntimePreferences
 
-/** Owner settings surface. Platform observation is deliberately not wired in this increment. */
+/** Owner settings surface. Accessibility permission is always enabled manually by the Owner. */
 class MainActivity : Activity() {
     private lateinit var preferences: ShouterRuntimePreferences
     private lateinit var master: Switch
     private lateinit var autoFollow: RadioGroup
     private lateinit var consent: CheckBox
     private lateinit var status: TextView
+    private lateinit var integrationStatus: TextView
     private var rendering = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -94,7 +99,7 @@ class MainActivity : Activity() {
             setPadding(0, 22, 0, 6)
         })
         content.addView(TextView(this).apply {
-            text = "The future ChatGPT Android observer will inspect visible conversation text only while Shouter master is ON. It will recognize explicit Shouter commands, place the exact text “Wake up and read” in the composer without sending it, and optionally follow new content. NotifyOwner will display its validated parenthesized payload as a local notification. Captured conversation text will not be stored or transmitted by Shouter."
+            text = "Shouter's planned ChatGPT observer will inspect visible conversation text only while master is ON and this consent remains accepted. It will recognize explicit Shouter commands, place the exact text “Wake up and read” in the composer without sending it, and optionally follow new content. NotifyOwner will display its validated parenthesized payload as a local notification. Captured conversation text will not be stored or transmitted by Shouter.\n\nCurrent diagnostic build: the service receives ChatGPT event metadata only. It does not read conversation text, window content, or accessibility nodes. Command execution, notifications, and composer insertion are not connected."
             textSize = 14f
         })
         consent = CheckBox(this).apply {
@@ -111,14 +116,20 @@ class MainActivity : Activity() {
             }
         }
         content.addView(consent)
+        content.addView(Button(this).apply {
+            text = "Open Android Accessibility Settings"
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        })
 
         status = TextView(this).apply { textSize = 14f; setPadding(0, 24, 0, 0) }
         content.addView(status)
-        content.addView(TextView(this).apply {
-            text = "Integration status: settings and durable preferences only. ChatGPT observation, Android notifications, and composer insertion are not connected in this build."
+        integrationStatus = TextView(this).apply {
             textSize = 13f
             setPadding(0, 22, 0, 0)
-        })
+        }
+        content.addView(integrationStatus)
 
         setContentView(ScrollView(this).apply { addView(content) })
         renderControls()
@@ -157,6 +168,15 @@ class MainActivity : Activity() {
             )
             append("\nAccessibility consent: ")
             append(if (preferences.accessibilityDisclosureAccepted()) "accepted" else "not accepted")
+        }
+        integrationStatus.text = buildString {
+            append("Diagnostic service: ")
+            append(if (DiagnosticObserverStatus.serviceConnected) "connected" else "not connected")
+            append("\nMatching ChatGPT events this process: ")
+            append(DiagnosticObserverStatus.matchingEvents)
+            append("\nIgnored events this process: ")
+            append(DiagnosticObserverStatus.ignoredEvents)
+            append("\nNo conversation content is accessed or retained.")
         }
         rendering = false
     }
