@@ -43,6 +43,19 @@ class ShouterStateCoreCandidateTest {
         )
     }
 
+    @Test fun fenceLikeLineWithTrailingTextDoesNotCloseAnOpenFence() {
+        val snapshot = "~~~kotlin\\n" +
+            "//Shouter-NotifyOwner (inside code)\\n" +
+            "```not-a-closer\\n" +
+            "//Shouter-ImDeactivating\\n" +
+            "~~~~   \\n" +
+            "//Shouter-NotifyOwner (active after close)"
+        assertEquals(
+            ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "active after close")),
+            ShouterCommandParserCandidate.parse(snapshot)
+        )
+    }
+
     @Test fun ordinaryTextAndInlineMentionsDoNothing() {
         assertEquals(ShouterParseResult.NoCommand, ShouterCommandParserCandidate.parse("ordinary response"))
         assertEquals(
