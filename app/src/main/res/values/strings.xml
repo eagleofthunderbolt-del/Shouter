@@ -1,3 +1,3 @@
 <resources>
-    <string name="shouter_accessibility_service_description">Shouter reads only text attached to ChatGPT text-change accessibility events while master is ON and consent is accepted. It uses the text transiently to recognize explicit Shouter commands; it does not retrieve window or node trees or store or transmit conversation text.</string>
+    <string name="shouter_accessibility_service_description">Shouter reads only the text of the single source node attached to ChatGPT text-change accessibility events while master is ON and consent is accepted. It uses that text transiently to recognize explicit Shouter commands; it does not retrieve the window root, traverse child nodes, store or transmit conversation text.</string>
 </resources>
