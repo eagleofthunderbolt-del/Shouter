@@ -106,7 +106,7 @@ class MainActivity : Activity() {
             setPadding(0, 22, 0, 6)
         })
         content.addView(TextView(this).apply {
-            text = "Shouter observes text exposed by ChatGPT and Chrome Android accessibility events. It reads only the text of the single changed source node, with a 100,000-character processing limit, while master is ON and this consent remains accepted. It does not retrieve the window root, traverse child nodes, reconstruct the conversation, or combine separate events.\n\nDiagnostics now retain the latest 100 eligible observations in memory, up to 100,000 characters of source-node text per observation. The Copy diagnostics report includes that text, which may contain private page or conversation content. Anyone you share the copied report with can read it. Clear history erases the observation log and counters. Shouter does not write this log to disk or transmit it. Events dropped by the 500 ms rate limit are recorded as skipped, and their source text is not read. A command is recognised only if its complete command line is present in one source node. Notifications, composer insertion, and Auto Follow are not connected."
+            text = "Shouter observes text exposed by ChatGPT and Chrome Android accessibility events while master is ON and this consent remains accepted. For TYPE_WINDOW_CONTENT_CHANGED events it reads only the text of the single changed source node. For TYPE_VIEW_TEXT_CHANGED events, if source text is unavailable, it may read exactly one text item supplied by that event. It never joins multiple event text items, retrieves the window root, traverses child nodes, reconstructs the conversation, or combines separate events. Text processing is limited to 100,000 characters.\n\nDiagnostics retain the latest 100 eligible observations in memory, up to 100,000 characters each. Copy diagnostics includes observed event/source text and may contain private page or conversation content. Anyone you share the copied report with can read it. Clear history erases the observation log and counters. Shouter does not write this log to disk or transmit it. Events dropped by the 500 ms rate limit are recorded as skipped, and their text is not read. A command is recognised only if its complete command line is present in one source node or one unambiguous event text item. Notifications, composer insertion, and Auto Follow are not connected."
             textSize = 14f
         })
         consent = CheckBox(this).apply {
@@ -227,7 +227,7 @@ class MainActivity : Activity() {
             appendLine("Event type: " + eventTypeLabel(observation.eventType))
             appendLine("Content-change flags: " + contentChangeLabels(observation.contentChangeTypes))
             appendLine("Parser result: " + observation.outcome)
-            appendLine("Source text" + (if (observation.textTruncated) " (first 100,000 chars; TRUNCATED)" else "") + ":")
+            appendLine("Observed text" + (if (observation.textTruncated) " (first 100,000 chars; TRUNCATED)" else "") + ":")
             appendLine(observation.sourceText ?: "<not available or not read>")
         }
         appendLine()
@@ -245,9 +245,13 @@ class MainActivity : Activity() {
     }
 
     private fun eventTypeLabel(value: Int): String =
-        if (value == android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-            "TYPE_WINDOW_CONTENT_CHANGED ($value)"
-        } else value.toString()
+        when (value) {
+            android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ->
+                "TYPE_WINDOW_CONTENT_CHANGED ($value)"
+            android.view.accessibility.AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ->
+                "TYPE_VIEW_TEXT_CHANGED ($value)"
+            else -> value.toString()
+        }
 
     private fun contentChangeLabels(value: Int): String =
         if (value and android.view.accessibility.AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT != 0) {
