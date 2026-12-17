@@ -4,8 +4,9 @@ let lastObservedLength = 0;
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type !== "SHOUTER_WEB_OBSERVATION") return false;
 
-  // Never persist or forward captured response text. Retain only diagnostic
-  // metadata and keep both contract dispositions explicitly ambiguous.
+  // This is a legacy, candidate-only payload. It discards response text and
+  // retains diagnostic metadata only. The completion/finality properties are
+  // obsolete and are not part of the amended command-recognition contract.
   lastObservationAt = Date.now();
   lastObservedLength = Math.min(String(message.text || "").length, 20000);
   chrome.action.setBadgeText({ text: "?" });
