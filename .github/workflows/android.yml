@@ -45,8 +45,6 @@ jobs:
   android_emulator:
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    env:
-      ANDROID_I_WANT_MY_TCG: "yes"
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -59,6 +57,14 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Enable KVM access for Android Emulator
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::This runner does not expose /dev/kvm; hardware-accelerated Android emulation is unavailable."
+            exit 1
+          fi
+          sudo chmod 666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
       - name: Run instrumentation tests on Android Emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -66,6 +72,7 @@ jobs:
           arch: x86_64
           profile: pixel_2
           disable-animations: true
+          disable-linux-hw-accel: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: gradle connectedDebugAndroidTest
       - name: Upload emulator instrumentation results
