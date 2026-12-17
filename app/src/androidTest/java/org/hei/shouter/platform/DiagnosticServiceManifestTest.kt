@@ -11,6 +11,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.hei.shouter.MainActivity
 import org.hei.shouter.R
 import android.widget.CheckBox
+import android.widget.Button
+import android.content.ClipboardManager
 import android.widget.RadioButton
 import android.widget.Switch
 import org.junit.Assert.assertEquals
@@ -179,6 +181,27 @@ class DiagnosticServiceManifestTest {
         context.getSharedPreferences("shouter_owner_control", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
+
+    @Test
+    fun copyDiagnosticsButtonCopiesCountersAndExcludesConversationContent() {
+        resetOwnerPreferences()
+        val activity = instrumentation.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        try {
+            val copyButton = activity.findViewById<Button>(R.id.copy_diagnostics_button)
+            assertNotNull(copyButton)
+            instrumentation.runOnMainSync { copyButton.performClick() }
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val copied = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+            assertTrue(copied.contains("Shouter diagnostics"))
+            assertTrue(copied.contains("Rate-limited events:"))
+            assertTrue(copied.contains("Diagnostic service connected:"))
+            assertTrue(copied.contains("Captured conversation text is not included."))
+        } finally {
+            activity.finish()
+        }
+    }
 
     @Test
     fun ownerControlsActivityCanLaunchInTheEmulator() {
