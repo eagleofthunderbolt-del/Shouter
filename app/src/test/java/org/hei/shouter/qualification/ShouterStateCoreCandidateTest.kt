@@ -9,7 +9,7 @@ class ShouterStateCoreCandidateTest {
     @Test fun parsesCommandsOnCompleteLinesAnywhereInConversationContent() {
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_BUT_CONTINUE, "New task received")),
-            ShouterCommandParserCandidate.parse("answer before\n//Shouter-NotifyButContinue (New task received)\nadditional answer after")
+            ShouterCommandParserCandidate.parse("answer before\n> //Shouter-NotifyButContinue (New task received)\nadditional answer after")
         )
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "App is complete")),
@@ -51,7 +51,7 @@ class ShouterStateCoreCandidateTest {
         )
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "active")),
-            ShouterCommandParserCandidate.parse("```text\n//Shouter-ImDeactivating\n```\n//Shouter-NotifyOwner (active)")
+            ShouterCommandParserCandidate.parse("```text\n//Shouter-ImDeactivating\n```\n> //Shouter-NotifyOwner (active)")
         )
     }
 
