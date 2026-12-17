@@ -7,10 +7,10 @@ Status: **QUALIFICATION EVIDENCE ONLY**. This candidate is not wired into the ap
 - Fresh installation defaults master Shouter OFF. No observation or effects begin before manual activation.
 - Master OFF short-circuits before the observation port is read and suppresses notifications, composer insertion and Auto Follow.
 - Auto Follow has an independent ON/OFF preference. Master OFF overrides it.
-- Commands use the literal // prefix immediately before the command name.
+- Commands require the mandatory column-zero introducer `> //Shouter-` immediately before the command name. A plain `//Shouter-` line is not a command.
 - Shouter inspects the supplied conversation-content snapshot directly; there is no author/source classification layer.
-- A command occupies one complete standalone line at column zero anywhere in the snapshot. Other conversation text may appear before or after it.
-- The explicit alternate command form `> //Shouter-...` is supported. The exact `> ` prefix is reserved as a command introducer, not treated as Markdown quotation.
+- A command occupies one complete standalone line at column zero anywhere in the snapshot, and must begin with the mandatory `> //Shouter-` introducer. Other conversation text may appear before or after it.
+- A plain `//Shouter-` line is not a command. The exact `> ` prefix is reserved as the command introducer only when immediately followed by `//Shouter-`.
 - Ordinary Markdown blockquote lines and their unmarked lazy-continuation lines are ignored until the blockquote paragraph ends; fenced-code contents are ignored.
 - Inline mentions and indented lines are ignored.
 - Multiple active command lines in one snapshot are rejected as ambiguous.
@@ -48,7 +48,7 @@ Migration is idempotent when a new-format master state already exists. The new s
 3. All five legacy migration states map exactly as above.
 4. Migration is idempotent and only completes after persistence verification.
 5. The explicit `> //Shouter-NotifyOwner (txt)` form parses as a command. Ordinary blockquote content and lazy continuations remain ignored, while a command after the blockquote paragraph ends parses. Fenced-code command examples remain ignored. A fence-like line with trailing non-whitespace text does not close an open fence; a valid matching closer (same marker, at least opener length, optional trailing whitespace only) does.
-6. Parse all three exact examples and extract exact notification bodies.
+6. Parse all three exact examples only with the mandatory `> //` introducer; verify otherwise-identical plain `//` lines are ignored.
 7. Recognize command lines with other conversation text before and after the command.
 8. Preserve nested parentheses in payload text.
 9. Inline mentions and indented command-like lines do not execute.
