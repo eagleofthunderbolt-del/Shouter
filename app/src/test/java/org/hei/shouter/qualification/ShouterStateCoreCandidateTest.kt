@@ -28,7 +28,7 @@ class ShouterStateCoreCandidateTest {
         )
     }
 
-    @Test fun reservedCommandSyntaxInsideFencedAndNestedQuotedContentIsIgnored() {
+    @Test fun reservedCommandSyntaxIgnoresFencesAndNestedQuotesButNotReservedSinglePrefix() {
         assertEquals(
             ShouterParseResult.NoCommand,
             ShouterCommandParserCandidate.parse(
@@ -55,7 +55,7 @@ class ShouterStateCoreCandidateTest {
         )
     }
 
-    @Test fun greaterThanPrefixedCommandsAreRecognizedAndOrdinaryBlockquotesAreIgnored() {
+    @Test fun greaterThanPrefixedCommandsAreRecognizedAndPlainUnprefixedQuoteContinuationIsIgnored() {
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "txt")),
             ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner (txt)")
