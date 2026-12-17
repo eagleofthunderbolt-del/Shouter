@@ -75,14 +75,14 @@ class MainActivity : Activity() {
         autoFollow = RadioGroup(this).apply {
             id = R.id.auto_follow_group
             orientation = RadioGroup.VERTICAL
-            addView(RadioButton(this@MainActivity).apply { id = ID_AUTO_FOLLOW_ON; text = "Auto Follow ON" })
-            addView(RadioButton(this@MainActivity).apply { id = ID_AUTO_FOLLOW_OFF; text = "Auto Follow OFF" })
+            addView(RadioButton(this@MainActivity).apply { id = R.id.auto_follow_on; text = "Auto Follow ON" })
+            addView(RadioButton(this@MainActivity).apply { id = R.id.auto_follow_off; text = "Auto Follow OFF" })
             setOnCheckedChangeListener { _, checkedId ->
                 if (!rendering) {
                     val result = runCatching {
                         when (checkedId) {
-                            ID_AUTO_FOLLOW_ON -> preferences.setAutoFollowEnabled(true)
-                            ID_AUTO_FOLLOW_OFF -> preferences.setAutoFollowEnabled(false)
+                            R.id.auto_follow_on -> preferences.setAutoFollowEnabled(true)
+                            R.id.auto_follow_off -> preferences.setAutoFollowEnabled(false)
                         }
                     }
                     if (result.isSuccess) renderControls()
@@ -154,8 +154,8 @@ class MainActivity : Activity() {
         autoFollow.check(
             when {
                 !preferences.autoFollowConfigured() -> -1
-                preferences.autoFollowEnabled() -> ID_AUTO_FOLLOW_ON
-                else -> ID_AUTO_FOLLOW_OFF
+                preferences.autoFollowEnabled() -> R.id.auto_follow_on
+                else -> R.id.auto_follow_off
             }
         )
         status.text = buildString {
@@ -189,7 +189,5 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        private const val ID_AUTO_FOLLOW_ON = 5101
-        private const val ID_AUTO_FOLLOW_OFF = 5102
     }
 }
