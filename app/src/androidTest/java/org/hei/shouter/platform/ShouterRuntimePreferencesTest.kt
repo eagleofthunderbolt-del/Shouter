@@ -57,6 +57,21 @@ class ShouterRuntimePreferencesTest {
         assertFalse(ShouterRuntimePreferences(context).masterEnabled())
     }
 
+    @Test fun corruptRuntimePreferencesFailClosed() {
+        clearStores()
+        context.getSharedPreferences("shouter_runtime", Context.MODE_PRIVATE).edit()
+            .putString("master_enabled", "corrupt")
+            .putString("auto_follow_enabled", "corrupt")
+            .putString("accessibility_disclosure_accepted", "corrupt")
+            .commit()
+        val preferences = ShouterRuntimePreferences(context)
+        preferences.migrateLegacyStateIfNeeded()
+        assertFalse(preferences.masterEnabled())
+        assertFalse(preferences.autoFollowConfigured())
+        assertFalse(preferences.autoFollowEnabled())
+        assertFalse(preferences.accessibilityDisclosureAccepted())
+    }
+
     @Test fun withdrawingAccessibilityConsentTurnsMasterOff() {
         clearStores()
         val preferences = ShouterRuntimePreferences(context)
