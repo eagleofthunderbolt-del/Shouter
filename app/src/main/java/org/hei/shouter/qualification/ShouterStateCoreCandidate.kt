@@ -98,10 +98,19 @@ object ShouterCommandParserCandidate {
                 // CommonMark forbids backticks in the info string of a
                 // backtick fence opener. Tilde-fence info strings are unrestricted.
                 if (marker.first() != '`' || '`' !in infoString) {
+                    // A top-level fenced block interrupts the preceding
+                    // blockquote paragraph; a later reserved command is fresh content.
+                    blockquoteParagraphActive = false
                     fenceCharacter = marker.first()
                     fenceLength = marker.length
                 }
                 continue
+            }
+
+            // Other top-level block constructs also interrupt lazy continuation.
+            // Do not reset on arbitrary prose: true lazy continuation stays quoted.
+            if (isTopLevelBlockBoundary(line)) {
+                blockquoteParagraphActive = false
             }
 
             // The reserved `> //Shouter-...` form is active only as a
@@ -132,6 +141,15 @@ object ShouterCommandParserCandidate {
             if (blockquoteParagraphActive) continue
         }
         return commands
+    }
+
+    private fun isTopLevelBlockBoundary(line: String): Boolean {
+        val heading = Regex("^ {0,3}#{1,6}(?:[ \\t]+.*)?$")
+        val thematicBreak = Regex("^ {0,3}(?:(?:\\*[ \\t]*){3,}|(?:-[ \\t]*){3,}|(?:_[ \\t]*){3,})$")
+        val unorderedListItem = Regex("^ {0,3}[-+*](?:[ \\t]+.*)?$")
+        val orderedListItem = Regex("^ {0,3}[0-9]{1,9}[.)](?:[ \\t]+.*)?$")
+        return heading.matches(line) || thematicBreak.matches(line) ||
+            unorderedListItem.matches(line) || orderedListItem.matches(line)
     }
 
     private fun parseNotification(
