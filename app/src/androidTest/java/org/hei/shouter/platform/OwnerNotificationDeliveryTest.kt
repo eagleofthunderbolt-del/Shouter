@@ -8,7 +8,6 @@ import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,7 +19,7 @@ class OwnerNotificationDeliveryTest {
     fun createsPrivateChannelAndReportsActualPermissionGate() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val result = OwnerNotificationDelivery(context).deliver()
+        val result = OwnerNotificationDelivery(context).deliver("Permission test payload")
 
         val channel = manager.getNotificationChannel(OwnerNotificationDelivery.CHANNEL_ID)
         assertNotNull(channel)
@@ -38,7 +37,7 @@ class OwnerNotificationDeliveryTest {
     }
 
     @Test
-    fun submittedNotificationContainsOnlyGenericTextAndNoPayloadFields() {
+    fun submittedNotificationContainsTheExactValidatedPayload() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -46,7 +45,8 @@ class OwnerNotificationDeliveryTest {
                 .grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         }
         assertTrue(manager.areNotificationsEnabled())
-        val result = OwnerNotificationDelivery(context).deliver()
+        val payload = "Integration test notification payload"
+        val result = OwnerNotificationDelivery(context).deliver(payload)
         assertEquals(OwnerNotificationDeliveryResult.SubmittedToSystem, result)
 
         val notification = manager.activeNotifications
@@ -59,10 +59,8 @@ class OwnerNotificationDeliveryTest {
             extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)
         ).joinToString(" ")
         assertEquals("Shouter needs your attention", extras.getCharSequence(android.app.Notification.EXTRA_TITLE))
-        assertEquals(OwnerNotificationDelivery.GENERIC_NOTIFICATION_TEXT,
-            extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
-        assertEquals(null, extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT))
-        assertFalse(renderedText.contains("Integration test notification payload"))
-        assertTrue(renderedText.contains(OwnerNotificationDelivery.GENERIC_NOTIFICATION_TEXT))
+        assertEquals(payload, extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
+        assertEquals(payload, extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT))
+        assertTrue(renderedText.contains(payload))
     }
 }
