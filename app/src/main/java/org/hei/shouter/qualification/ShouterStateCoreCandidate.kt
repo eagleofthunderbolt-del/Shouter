@@ -123,7 +123,11 @@ object ShouterMasterStateMigrationCandidate {
             LegacyPauseState.ACTIVE,
             LegacyPauseState.CLEARED_OR_RESUMED -> true
         }
-        val verified = persistAndVerify(migratedMaster)
+        val verified = try {
+            persistAndVerify(migratedMaster)
+        } catch (_: Exception) {
+            false
+        }
         return MasterStateMigrationResult(
             masterEnabled = if (verified) migratedMaster else false,
             completed = verified,
