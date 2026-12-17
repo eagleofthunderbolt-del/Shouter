@@ -125,7 +125,9 @@ jobs:
           arch: x86_64
           profile: pixel_2
           script: |
-            set -o pipefail
+            # The emulator action must fail when Gradle or tee fails. Without
+            # errexit, a failed Gradle pipeline can be masked by a later zero exit.
+            set -euo pipefail
             gradle --no-daemon --stacktrace --info connectedDebugAndroidTest 2>&1 | tee instrumentation-gradle.log
 
       - name: Capture emulator and instrumentation diagnostics
