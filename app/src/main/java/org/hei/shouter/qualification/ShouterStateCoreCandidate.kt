@@ -110,9 +110,11 @@ object ShouterCommandParserCandidate {
             // content and must not escape that paragraph's exclusion.
             if (line.startsWith("> //Shouter-")) {
                 if (!blockquoteParagraphActive) {
+                    // Reserved command lines are independent active lines. Do
+                    // not turn one into an ordinary quoted paragraph, or the
+                    // next consecutive reserved line would be swallowed.
                     commands += line.removePrefix("> ")
                 }
-                blockquoteParagraphActive = true
                 continue
             }
 
