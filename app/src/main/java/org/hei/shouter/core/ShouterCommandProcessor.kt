@@ -8,6 +8,7 @@ sealed class ShouterExecutionResult {
         val notificationBody: String,
         val turnMasterOffAfterAttempt: Boolean
     ) : ShouterExecutionResult()
+    data class Rejected(val reason: String) : ShouterExecutionResult()
 }
 
 /**
@@ -25,22 +26,23 @@ internal class ShouterCommandProcessor {
     )
 
     fun process(response: String): ShouterExecutionResult {
-        val parsed = parser.parse(response) as? CommandParseResult.Recognized
-            ?: return ShouterExecutionResult.NoCommand
-
-        return when (parsed.action) {
-            ShouterAction.INSERT_ACTIVATION_TEXT ->
-                ShouterExecutionResult.ActivationTextRequested("Wake up and read")
-            ShouterAction.NOTIFY_OWNER ->
-                ShouterExecutionResult.OwnerNotificationRequested(
-                    notificationBody = requireNotNull(parsed.payload),
-                    turnMasterOffAfterAttempt = true
-                )
-            ShouterAction.NOTIFY_BUT_CONTINUE ->
-                ShouterExecutionResult.OwnerNotificationRequested(
-                    notificationBody = requireNotNull(parsed.payload),
-                    turnMasterOffAfterAttempt = false
-                )
+        return when (val parsed = parser.parse(response)) {
+            CommandParseResult.NoCommand -> ShouterExecutionResult.NoCommand
+            is CommandParseResult.Rejected -> ShouterExecutionResult.Rejected(parsed.reason)
+            is CommandParseResult.Recognized -> when (parsed.action) {
+                ShouterAction.INSERT_ACTIVATION_TEXT ->
+                    ShouterExecutionResult.ActivationTextRequested("Wake up and read")
+                ShouterAction.NOTIFY_OWNER ->
+                    ShouterExecutionResult.OwnerNotificationRequested(
+                        notificationBody = requireNotNull(parsed.payload),
+                        turnMasterOffAfterAttempt = true
+                    )
+                ShouterAction.NOTIFY_BUT_CONTINUE ->
+                    ShouterExecutionResult.OwnerNotificationRequested(
+                        notificationBody = requireNotNull(parsed.payload),
+                        turnMasterOffAfterAttempt = false
+                    )
+            }
         }
     }
 }
