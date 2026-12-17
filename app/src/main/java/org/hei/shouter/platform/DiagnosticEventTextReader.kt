@@ -9,9 +9,14 @@ internal object DiagnosticEventTextReader {
             contentChangeTypes and AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT != 0) ||
             eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
 
-    /** Only one event text item is unambiguous enough to parse. */
+    /**
+     * Only one event text item is eligible, and only after the caller has obtained
+     * the source node and confirmed that it is not editable. A missing source must
+     * never be passed here.
+     */
     fun singleTextPayload(event: AccessibilityEvent, sourceIsEditable: Boolean): CharSequence? {
-        if (sourceIsEditable || event.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) return null
+        if (sourceIsEditable) return null
+        if (!acceptsEvent(event.eventType, event.contentChangeTypes)) return null
         val values = event.text
         return if (values.size == 1) values[0] else null
     }
