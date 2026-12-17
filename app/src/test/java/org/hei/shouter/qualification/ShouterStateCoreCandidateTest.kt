@@ -105,7 +105,15 @@ class ShouterStateCoreCandidateTest {
         )
     }
 
-    @Test fun multipleCommandLinesAreRejected() {
+    @Test fun multipleConsecutiveCommandLinesAreRejected() {
+        assertTrue(
+            ShouterCommandParserCandidate.parse(
+                "> //Shouter-ImDeactivating\n> //Shouter-NotifyOwner (x)"
+            ) is ShouterParseResult.Rejected
+        )
+    }
+
+    @Test fun multipleCommandLinesInSeparateParagraphsAreRejected() {
         assertTrue(
             ShouterCommandParserCandidate.parse(
                 "> //Shouter-ImDeactivating\n\ntext\n\n> //Shouter-NotifyOwner (x)"
