@@ -1,0 +1,18 @@
+/** App identity supplied by Android for the accessibility event. */
+enum class CommandOrigin(val packageName: String) {
+    CHATGPT_ANDROID("com.openai.chatgpt"),
+    CHROME_ANDROID("com.android.chrome");
+
+    companion object {
+        fun fromPackageName(packageName: String?): CommandOrigin? =
+            entries.firstOrNull { it.packageName == packageName }
+    }
+}
+
+/** Structured ingress metadata kept separate from the app-agnostic command parser. */
+data class CommandEnvelope(
+    val command: CommandParseResult,
+    val origin: CommandOrigin,
+    val observedAtMillis: Long,
+    val eventType: Int
+)
