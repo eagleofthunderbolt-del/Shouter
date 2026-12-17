@@ -14,6 +14,7 @@ internal class ChatGptCommandEventBridge(
     private val expectedPackages: Set<String>,
     private val expectedEventType: Int,
     private val requiredContentChangeType: Int,
+    private val additionalExpectedEventType: Int? = null,
     private val maxTextCharacters: Int = DEFAULT_MAX_TEXT_CHARACTERS
 ) {
     init {
@@ -30,8 +31,11 @@ internal class ChatGptCommandEventBridge(
         disclosureAccepted: Boolean
     ): CommandParseResult? {
         if (!masterEnabled || !disclosureAccepted) return null
-        if (packageName !in expectedPackages || eventType != expectedEventType) return null
-        if (contentChangeTypes and requiredContentChangeType == 0) return null
+        if (packageName !in expectedPackages) return null
+        if (eventType != expectedEventType && eventType != additionalExpectedEventType) return null
+        if (eventType == expectedEventType && requiredContentChangeType != 0 &&
+            contentChangeTypes and requiredContentChangeType == 0
+        ) return null
         val text = sourceText ?: return null
         if (text.length > maxTextCharacters) return null
 
