@@ -5,7 +5,7 @@ enum class CommandOrigin(val packageName: String) {
 
     companion object {
         fun fromPackageName(packageName: String?): CommandOrigin? =
-            entries.firstOrNull { it.packageName == packageName }
+            values().firstOrNull { it.packageName == packageName }
     }
 }
 
