@@ -252,7 +252,7 @@ class ShouterCommandIngressTest {
     }
 
     @Test fun commandObservationNeverPromptsForOrConsumesOwnerClearance() {
-        val gate = MutableClearanceGate(cleared = true)
+        val gate = MutableClearanceGate(OwnerClearanceDecision.FRESH_SUCCESSFUL_SYSTEM_AUTHENTICATION)
         val ingress = ingress(gate)
         ingress.accept(observation("Shouter-NotifyOwner"))
 
@@ -269,7 +269,7 @@ class ShouterCommandIngressTest {
     }
 
     @Test fun rejectedExplicitOwnerResumeLeavesPauseLatched() {
-        val gate = MutableClearanceGate(cleared = false)
+        val gate = MutableClearanceGate(OwnerClearanceDecision.AUTHENTICATION_FAILED)
         val ingress = ingress(gate)
         ingress.accept(observation("Shouter-NotifyOwner"))
 
@@ -300,7 +300,7 @@ class ShouterCommandIngressTest {
             ingress.resumeAfterExplicitOwnerClearance()
         )
         assertEquals(0, gate.attempts)
-        assertTrue(gate.cleared)
+        assertEquals(OwnerClearanceDecision.FRESH_SUCCESSFUL_SYSTEM_AUTHENTICATION, gate.decision)
     }
 
 
