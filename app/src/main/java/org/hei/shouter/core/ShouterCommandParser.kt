@@ -1,9 +1,11 @@
 package org.hei.shouter.core
 
 /**
- * Parses the Owner-approved command grammar from a supplied conversation-text snapshot.
- * A command must be a standalone, column-zero line beginning exactly with > //Shouter-.
- * Nested blockquotes and fenced code are ignored; the reserved single-prefix command line is always active. No generation-completion gate or platform effects.
+ * Parses the current Shouter command contract from a supplied text snapshot.
+ *
+ * A command is one standalone, column-zero line beginning exactly with //Shouter-.
+ * It may appear anywhere in the message. Quoted content and fenced code are ignored.
+ * This parser does not wait for response completion or generation-finality signals.
  */
 enum class ShouterAction { INSERT_ACTIVATION_TEXT, NOTIFY_OWNER, NOTIFY_BUT_CONTINUE }
 
@@ -44,7 +46,7 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
         }
 
         val active = activeLines.single()
-        val commandText = active.text.removePrefix("> //").trimEnd()
+        val commandText = active.text.removePrefix("//").trimEnd()
         val matches = commands.filter { candidate ->
             commandText == candidate.token ||
                 (commandText.startsWith(candidate.token) &&
@@ -82,20 +84,19 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
     }
 
     /**
-     * The reserved single-prefix command marker takes precedence over ordinary quote context.
-     * Nested blockquotes and fenced code are not active command lines.
-     * CRLF input is normalized per line before fence matching.
+     * Quoted block lines (including lazy continuation lines) and fenced code are content,
+     * not commands. A blank line ends a blockquote paragraph; a new quote line starts one.
      */
     private fun collectActiveCommandLines(lines: List<String>): List<ActiveCommandLine> {
         val active = mutableListOf<ActiveCommandLine>()
         var fenceCharacter: Char? = null
         var fenceLength = 0
+        var inBlockquoteParagraph = false
 
-        val openingFence = Regex("^ {0,3}([\\x60]{3,}|~{3,})(.*)$")
-        val closingFence = Regex("^ {0,3}([\\x60]{3,}|~{3,})[ \\t]*$")
+        val openingFence = Regex("^ {0,3}([`]{3,}|~{3,})(.*)$")
+        val closingFence = Regex("^ {0,3}([`]{3,}|~{3,})[ \\t]*$")
 
         for ((index, rawLine) in lines.withIndex()) {
-            // Remove the actual carriage-return character used by CRLF files.
             val line = rawLine.removeSuffix("\r")
 
             if (fenceCharacter != null) {
@@ -110,25 +111,31 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
                 continue
             }
 
+            if (line.isBlank()) {
+                inBlockquoteParagraph = false
+                continue
+            }
+
+            if (line.startsWith(">")) {
+                inBlockquoteParagraph = true
+                continue
+            }
+            if (inBlockquoteParagraph) continue
+
             val openingMatch = openingFence.matchEntire(line)
             if (openingMatch != null) {
                 val marker = openingMatch.groupValues[1]
                 val infoString = openingMatch.groupValues[2]
-                if (marker.first().code != 96 || 96.toChar() !in infoString) {
+                if (marker.first() != '`' || '`' !in infoString) {
                     fenceCharacter = marker.first()
                     fenceLength = marker.length
                 }
                 continue
             }
 
-            if (line.startsWith("> //Shouter-")) {
-                // This exact single-prefix form is reserved command syntax, not ordinary quote prose.
+            if (line.startsWith("//Shouter-")) {
                 active += ActiveCommandLine(index, line)
-                continue
             }
-
-            // All other blockquote-looking lines, including nested > > commands, are ordinary text.
-            if (line.startsWith(">")) continue
         }
         return active
     }
@@ -152,7 +159,7 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
                 escaped = false
                 continue
             }
-            if (character == '\\') {
+            if (character == '\\\\') {
                 escaped = true
                 continue
             }
