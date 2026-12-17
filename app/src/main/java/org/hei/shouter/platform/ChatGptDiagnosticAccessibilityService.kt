@@ -174,6 +174,17 @@ object DiagnosticObserverStatus {
         private set
 
     @Synchronized
+    fun clearHistory() {
+        matchingEvents = 0
+        matchingChromeEvents = 0
+        ignoredEvents = 0
+        throttledEvents = 0
+        activationCommandsRecognized = 0
+        notifyOwnerCommandsRecognized = 0
+        notifyButContinueCommandsRecognized = 0
+    }
+
+    @Synchronized
     internal fun recordMatchingEvent(packageName: String?) {
         when (packageName) {
             DiagnosticObservationGate.CHATGPT_PACKAGE -> matchingEvents++
