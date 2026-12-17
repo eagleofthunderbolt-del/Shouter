@@ -3,11 +3,11 @@ package org.hei.shouter.core
 /**
  * Minimal command-driven Shouter core.
  *
- * The Owner-defined literal Shouter commands are actionable only at the end
- * of a completed response. Platform adapters must establish generation completion
- * and terminal finality before invoking this parser; uncertainty must fail closed.
- * This module invents no alternate syntax and has no platform side effects.
- * Parsing is pure and has no persistence or platform side effects.
+ * The Owner-defined literal Shouter commands are actionable only when they are
+ * the designated terminal token in the observed assistant-message text. This
+ * parser evaluates that text only; it neither detects nor requires ChatGPT
+ * generation completion. Platform observation provenance/capture is validated
+ * by ShouterCommandIngress. This module has no platform side effects.
  */
 enum class ShouterAction {
     REACTIVATE,
@@ -41,7 +41,7 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
         commands = definitions.toList()
     }
 
-    /** Only an exact configured token at response end is actionable. */
+    /** Only an exact configured token at the end of observed message text is actionable. */
     fun parse(response: String): CommandParseResult {
         val candidate = response.trimEnd()
         if (candidate.isEmpty()) return CommandParseResult.NoCommand
