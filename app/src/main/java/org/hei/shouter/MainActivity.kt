@@ -41,7 +41,7 @@ class MainActivity : Activity() {
         }
         content.addView(TextView(this).apply { text = "Shouter"; textSize = 30f })
         content.addView(TextView(this).apply {
-            text = "Command handling and independent Auto Follow for ChatGPT Android."
+            text = "Command handling and separately configured Auto Follow for ChatGPT Android. Auto Follow runs only while master is ON."
             textSize = 15f
             setPadding(0, 8, 0, 24)
         })
