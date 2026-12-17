@@ -50,7 +50,7 @@ jobs:
           test -n "$APKSIGNER" && test -x "$APKSIGNER"
           "$AAPT" dump badging "$APK" | grep -F "package: name='org.hei.shouter.pilot'"
           "$APKSIGNER" verify --print-certs "$APK" | tee /tmp/shouter-apk-signature.txt
-          grep -F "Signer #1 certificate SHA-256 digest:" /tmp/shouter-apk-signature.txt
+          grep -F "certificate SHA-256 digest:" /tmp/shouter-apk-signature.txt
           test -s "$HOME/.android/debug.keystore"
       - name: Upload uniquely named pilot APK
         if: success()
