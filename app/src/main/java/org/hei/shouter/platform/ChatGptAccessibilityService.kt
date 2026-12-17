@@ -15,6 +15,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
     private lateinit var notifications: OwnerNotificationDelivery
     private val autoFollowController = AutoFollowController()
+    private var autoFollowInitialized = false
     private var previousMessages: List<String>? = null
 
     override fun onServiceConnected() {
@@ -34,6 +35,10 @@ class ChatGptAccessibilityService : AccessibilityService() {
         if (root.packageName?.toString() != CHATGPT_PACKAGE) return
 
         val viewport = findConversationViewport(root)
+        if (viewport != null && !autoFollowInitialized) {
+            autoFollowController.onUserViewportChanged(isAtBottom(viewport))
+            autoFollowInitialized = true
+        }
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED && viewport != null) {
             autoFollowController.onUserViewportChanged(isAtBottom(viewport))
         }
