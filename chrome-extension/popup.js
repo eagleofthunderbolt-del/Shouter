@@ -25,7 +25,7 @@ async function refresh() {
 
 start.addEventListener("click", async () => {
   const result = await sendToActiveTab({ type: "SHOUTER_SET_ENABLED", enabled: true });
-  if (result) status.textContent = "Observer enabled. Completion and finality remain unconfirmed.";
+  if (result) status.textContent = "Observer enabled. Per-message scope and capture are not yet qualified.";
 });
 
 stop.addEventListener("click", async () => {
