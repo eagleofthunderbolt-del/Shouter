@@ -21,6 +21,7 @@ import org.hei.shouter.core.ShouterCommandParser
  */
 class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
+    private val eventRateLimiter = DiagnosticEventRateLimiter(MIN_EVENT_INTERVAL_MILLIS)
 
     private val commandBridge by lazy {
         ChatGptCommandEventBridge(
@@ -41,6 +42,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         try {
             preferences = ShouterRuntimePreferences(this)
+            eventRateLimiter.reset()
             DiagnosticObserverStatus.serviceConnected = true
         } catch (_: RuntimeException) {
             DiagnosticObserverStatus.serviceConnected = false
@@ -59,6 +61,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             readDisclosureAccepted = { preferences.accessibilityDisclosureAccepted() }
         )
         if (!eligible) {
+            eventRateLimiter.reset()
             DiagnosticObserverStatus.recordIgnored()
             return
         }
@@ -87,6 +90,11 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         }
 
         DiagnosticObserverStatus.recordChatGptEvent()
+        if (!eventRateLimiter.tryAcquire(android.os.SystemClock.elapsedRealtime())) {
+            DiagnosticObserverStatus.recordThrottled()
+            return
+        }
+
         val result = try {
             recognizeChangedNode(event, packageName, eventType, contentChangeTypes)
         } catch (_: RuntimeException) {
@@ -135,8 +143,13 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        eventRateLimiter.reset()
         DiagnosticObserverStatus.serviceConnected = false
         super.onDestroy()
+    }
+
+    companion object {
+        private const val MIN_EVENT_INTERVAL_MILLIS = 500L
     }
 }
 
@@ -147,6 +160,8 @@ object DiagnosticObserverStatus {
     @Volatile var matchingEvents: Long = 0
         private set
     @Volatile var ignoredEvents: Long = 0
+        private set
+    @Volatile var throttledEvents: Long = 0
         private set
     @Volatile var activationCommandsRecognized: Long = 0
         private set
@@ -163,6 +178,11 @@ object DiagnosticObserverStatus {
     @Synchronized
     internal fun recordIgnored() {
         ignoredEvents++
+    }
+
+    @Synchronized
+    internal fun recordThrottled() {
+        throttledEvents++
     }
 
     @Synchronized
