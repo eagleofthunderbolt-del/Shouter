@@ -10,6 +10,15 @@ class ShouterRuntimePreferences(context: Context) {
     @Synchronized fun masterEnabled(): Boolean = prefs.getBoolean(KEY_MASTER, false)
     @Synchronized fun autoFollowConfigured(): Boolean = prefs.contains(KEY_AUTO_FOLLOW)
     @Synchronized fun autoFollowEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_FOLLOW, false)
+    @Synchronized fun accessibilityDisclosureAccepted(): Boolean =
+        prefs.getBoolean(KEY_ACCESSIBILITY_DISCLOSURE_ACCEPTED, false)
+
+    @Synchronized fun setAccessibilityDisclosureAccepted(accepted: Boolean) {
+        check(prefs.edit().putBoolean(KEY_ACCESSIBILITY_DISCLOSURE_ACCEPTED, accepted).commit()) {
+            "Could not persist accessibility disclosure consent"
+        }
+        if (!accepted) setMasterEnabled(false)
+    }
 
     @Synchronized fun setMasterEnabled(enabled: Boolean) {
         check(prefs.edit().putBoolean(KEY_MASTER, enabled).commit()) { "Could not persist Shouter master state" }
@@ -42,6 +51,7 @@ class ShouterRuntimePreferences(context: Context) {
         private const val PREFS = "shouter_runtime"
         private const val KEY_MASTER = "master_enabled"
         private const val KEY_AUTO_FOLLOW = "auto_follow_enabled"
+        private const val KEY_ACCESSIBILITY_DISCLOSURE_ACCEPTED = "accessibility_disclosure_accepted"
         private const val KEY_MIGRATION_DONE = "legacy_migration_done"
         private const val LEGACY_PREFS = "shouter_owner_control"
         private const val LEGACY_PAUSED = "owner_pause_active"
