@@ -18,11 +18,11 @@ import org.hei.shouter.core.ComposerRequestOutcome
 /**
  * Minimal text-only command observer.
  *
- * It reads only one changed source node's text. On TYPE_VIEW_TEXT_CHANGED, editable nodes are skipped; exactly one event text item may be read only when a source node is available and confirmed non-editable. It never obtains a window root,
- * traverses children, joins event fragments, or combines events. A bounded in-memory log retains observed text for diagnostics.
- *
- * Recognized commands are diagnostic-only in this build. Real notifications and composer
- * insertion remain disconnected.
+ * Command recognition reads only one changed non-editable source node. On TYPE_VIEW_TEXT_CHANGED,
+ * exactly one event text item may be read only when a source node is available and confirmed non-editable.
+ * For ImDeactivating only, the effect adapter locates the focused input in the same app and inserts
+ * into it only when it is editable, focused, and empty. It never submits or sends. A bounded
+ * in-memory log retains observed event text for diagnostics. Notifications remain disconnected.
  */
 class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
