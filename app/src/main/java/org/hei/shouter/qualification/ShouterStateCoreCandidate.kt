@@ -126,10 +126,56 @@ object ShouterCommandParserCandidate {
 }
 
 data class ShouterRuntimeState(
-    val masterEnabled: Boolean = true,
+    val masterEnabled: Boolean = false,
     val autoFollowEnabled: Boolean = true
 ) {
     val autoFollowActive: Boolean get() = masterEnabled && autoFollowEnabled
+}
+
+
+/** Legacy pause preference states accepted by the one-time master-state migration. */
+enum class LegacyPauseState {
+    ABSENT,
+    PAUSED,
+    ACTIVE,
+    CLEARED_OR_RESUMED,
+    CORRUPT_OR_UNREADABLE
+}
+
+data class MasterStateMigrationResult(
+    val masterEnabled: Boolean,
+    val completed: Boolean,
+    val wroteAndVerified: Boolean
+)
+
+/**
+ * Pure migration decision plus an injected persist-and-verify boundary.
+ * Existing new-format state wins, making repeated migration calls idempotent.
+ */
+object ShouterMasterStateMigrationCandidate {
+    fun migrate(
+        legacy: LegacyPauseState,
+        existingMasterState: Boolean?,
+        persistAndVerify: (Boolean) -> Boolean
+    ): MasterStateMigrationResult {
+        if (existingMasterState != null) {
+            return MasterStateMigrationResult(existingMasterState, completed = true, wroteAndVerified = false)
+        }
+
+        val migratedMaster = when (legacy) {
+            LegacyPauseState.ABSENT,
+            LegacyPauseState.PAUSED,
+            LegacyPauseState.CORRUPT_OR_UNREADABLE -> false
+            LegacyPauseState.ACTIVE,
+            LegacyPauseState.CLEARED_OR_RESUMED -> true
+        }
+        val verified = persistAndVerify(migratedMaster)
+        return MasterStateMigrationResult(
+            masterEnabled = migratedMaster,
+            completed = verified,
+            wroteAndVerified = verified
+        )
+    }
 }
 
 sealed interface ShouterEffect {
