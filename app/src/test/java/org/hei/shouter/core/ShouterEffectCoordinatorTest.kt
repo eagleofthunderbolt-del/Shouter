@@ -68,6 +68,27 @@ class ShouterEffectCoordinatorTest {
         )
     }
 
+    @Test fun eventEnvelopeOriginSurvivesEffectCoordination() {
+        val fixture = Fixture()
+        val envelope = CommandEnvelope(
+            command = CommandParseResult.Recognized(
+                action = ShouterAction.NOTIFY_BUT_CONTINUE,
+                commandToken = "Shouter-NotifyButContinue",
+                responseText = "",
+                payload = "from Chrome"
+            ),
+            origin = CommandOrigin.CHROME_ANDROID,
+            observedAtMillis = 9876L,
+            eventType = 2048
+        )
+        val execution = fixture.coordinator.process(envelope)
+        assertEquals(CommandOrigin.CHROME_ANDROID, execution.origin)
+        assertEquals(9876L, execution.observedAtMillis)
+        assertEquals(2048, execution.eventType)
+        assertEquals(ShouterEffectResult.NotificationAttempted(NotificationOutcome.POSTED), execution.result)
+        assertEquals(listOf("from Chrome"), fixture.notifications.payloads)
+    }
+
     @Test fun masterOffShortCircuitsBeforeCapture() {
         val fixture = Fixture(master = FakeMaster(enabled = false))
         val result = fixture.coordinator.process {

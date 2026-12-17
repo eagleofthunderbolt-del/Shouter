@@ -10,6 +10,13 @@ sealed interface ConversationCaptureResult {
     data object Unavailable : ConversationCaptureResult
 }
 
+data class ShouterCommandExecution(
+    val origin: CommandOrigin,
+    val observedAtMillis: Long,
+    val eventType: Int,
+    val result: ShouterEffectResult
+)
+
 enum class NotificationOutcome { POSTED, DENIED, FAILED }
 enum class ComposerRequestOutcome { ACCEPTED, REJECTED, FAILED }
 
@@ -86,6 +93,23 @@ class ShouterEffectCoordinator(
             is CommandParseResult.Rejected -> ShouterEffectResult.Rejected(parsed.reason)
             is CommandParseResult.Recognized -> execute(parsed)
         }
+    }
+
+    /** Executes an already parsed event command while preserving its source attribution. */
+    @Synchronized
+    fun process(envelope: CommandEnvelope): ShouterCommandExecution {
+        val result = when {
+            sessionDisabled || !masterEnabledSafely() -> ShouterEffectResult.MasterOff
+            envelope.command is CommandParseResult.Recognized -> execute(envelope.command)
+            envelope.command is CommandParseResult.Rejected -> ShouterEffectResult.Rejected(envelope.command.reason)
+            else -> ShouterEffectResult.NoCommand
+        }
+        return ShouterCommandExecution(
+            origin = envelope.origin,
+            observedAtMillis = envelope.observedAtMillis,
+            eventType = envelope.eventType,
+            result = result
+        )
     }
 
     private fun execute(command: CommandParseResult.Recognized): ShouterEffectResult =

@@ -12,9 +12,8 @@ import org.hei.shouter.core.ShouterCommandParser
 /**
  * Minimal text-only command observer.
  *
- * It reads only the text property of the single source node attached to an eligible
- * ChatGPT/Chrome TYPE_WINDOW_CONTENT_CHANGED/TEXT event. It never obtains a window root,
- * traverses children, or combines events. A bounded in-memory log retains source text for diagnostics.
+ * It reads only one changed source node's text. On TYPE_VIEW_TEXT_CHANGED, editable nodes are skipped; exactly one event text item may be read only when a source node is available and confirmed non-editable. It never obtains a window root,
+ * traverses children, joins event fragments, or combines events. A bounded in-memory log retains observed text for diagnostics.
  *
  * Recognized commands are diagnostic-only in this build. Real notifications and composer
  * insertion remain disconnected.
@@ -34,7 +33,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             ),
             expectedPackages = DiagnosticObservationGate.ALLOWED_PACKAGES,
             expectedEventType = AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
-            requiredContentChangeType = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT
+            requiredContentChangeType = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT,
+            additionalExpectedEventType = AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
         )
     }
 
@@ -82,8 +82,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 masterEnabled = true,
                 disclosureAccepted = true,
                 eventPackageName = packageName
-            ) || eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
-            contentChangeTypes and AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT == 0
+            ) || !DiagnosticEventTextReader.acceptsEvent(eventType, contentChangeTypes)
         ) {
             DiagnosticObserverStatus.recordIgnored()
             return
@@ -128,26 +127,32 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         } catch (_: RuntimeException) {
             DiagnosticObserverStatus.recordObservation(
                 packageName, eventType, contentChangeTypes, observedAtMillis,
-                null, "SOURCE_ACCESS_FAILED"
+                null, "SOURCE_ACCESS_FAILED; EVENT_TEXT_NOT_READ_WITHOUT_SOURCE"
             )
             return null
         }
         if (source == null) {
             DiagnosticObserverStatus.recordObservation(
                 packageName, eventType, contentChangeTypes, observedAtMillis,
-                null, "SOURCE_UNAVAILABLE"
+                null, "SOURCE_UNAVAILABLE; EVENT_TEXT_NOT_READ_WITHOUT_SOURCE"
             )
             return null
         }
         return try {
-            val sourceText = source.text
-            if (sourceText == null) {
+            val sourceIsEditable = source.isEditable
+            if (sourceIsEditable) {
                 DiagnosticObserverStatus.recordObservation(
                     packageName, eventType, contentChangeTypes, observedAtMillis,
-                    null, "SOURCE_TEXT_NULL"
+                    null, "SKIPPED_EDITABLE_NODE; TEXT_NOT_READ"
                 )
                 null
             } else {
+                val sourceText = source.text
+                if (sourceText == null) {
+                    recordEventTextFallback(
+                        event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_TEXT_NULL", sourceIsEditable
+                    )
+                } else {
                 val result = if (sourceText.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
                     null
                 } else {
@@ -168,11 +173,12 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                     sourceText, outcome
                 )
                 result
+                }
             }
         } catch (_: RuntimeException) {
             DiagnosticObserverStatus.recordObservation(
                 packageName, eventType, contentChangeTypes, observedAtMillis,
-                null, "SOURCE_READ_OR_PARSE_FAILED"
+                null, "SOURCE_READ_OR_PARSE_FAILED; EVENT_TEXT_NOT_READ"
             )
             null
         } finally {
@@ -180,6 +186,26 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun recordEventTextFallback(
+        event: AccessibilityEvent, packageName: String?, eventType: Int,
+        contentChangeTypes: Int, observedAtMillis: Long, sourceFailure: String, sourceIsEditable: Boolean
+    ): CommandParseResult? {
+        val eventText = DiagnosticEventTextReader.singleTextPayload(event, sourceIsEditable)
+        if (eventText == null) {
+            DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes, observedAtMillis,
+                null, "$sourceFailure; EVENT_TEXT_UNAVAILABLE_OR_AMBIGUOUS")
+            return null
+        }
+        if (eventText.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
+            DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes, observedAtMillis,
+                eventText, "EVENT_TEXT_TOO_LARGE: exceeds 100,000-character parser limit")
+            return null
+        }
+        val result = commandBridge.recognize(packageName, eventType, contentChangeTypes, eventText, true, true)
+        DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes, observedAtMillis,
+            eventText, "EVENT_TEXT_FALLBACK ($sourceFailure): ${describeResult(result)}")
+        return result
+    }
     private fun describeResult(result: CommandParseResult?): String = when (result) {
         null -> "NOT_PROCESSED"
         CommandParseResult.NoCommand -> "NO_COMMAND"
