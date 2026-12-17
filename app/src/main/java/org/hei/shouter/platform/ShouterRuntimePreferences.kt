@@ -8,12 +8,14 @@ class ShouterRuntimePreferences(context: Context) {
     private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     @Synchronized fun masterEnabled(): Boolean = prefs.getBoolean(KEY_MASTER, false)
+    @Synchronized fun autoFollowConfigured(): Boolean = prefs.contains(KEY_AUTO_FOLLOW)
     @Synchronized fun autoFollowEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_FOLLOW, false)
 
     @Synchronized fun setMasterEnabled(enabled: Boolean) {
         check(prefs.edit().putBoolean(KEY_MASTER, enabled).commit()) { "Could not persist Shouter master state" }
     }
 
+    /** Calling this method is the Owner's explicit fresh-install Auto Follow choice. */
     @Synchronized fun setAutoFollowEnabled(enabled: Boolean) {
         check(prefs.edit().putBoolean(KEY_AUTO_FOLLOW, enabled).commit()) { "Could not persist Auto Follow preference" }
     }
@@ -22,13 +24,12 @@ class ShouterRuntimePreferences(context: Context) {
         if (prefs.contains(KEY_MASTER)) return
         val legacy = app.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
         val migratedMaster = if (!legacy.contains(LEGACY_PAUSED)) {
-            false // absent legacy state fails closed
+            false
         } else {
-            !legacy.getBoolean(LEGACY_PAUSED, true) // active/resumed -> ON; paused -> OFF
+            !legacy.getBoolean(LEGACY_PAUSED, true)
         }
         check(prefs.edit()
             .putBoolean(KEY_MASTER, migratedMaster)
-            .putBoolean(KEY_AUTO_FOLLOW, false)
             .putBoolean(KEY_MIGRATION_DONE, true)
             .commit()) { "Could not persist migrated Shouter state" }
         check(prefs.getBoolean(KEY_MASTER, !migratedMaster) == migratedMaster) {
