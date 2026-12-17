@@ -14,8 +14,12 @@ internal object DiagnosticEventTextReader {
      * the source node and confirmed that it is not editable. A missing source must
      * never be passed here.
      */
-    fun singleTextPayload(event: AccessibilityEvent, sourceIsEditable: Boolean): CharSequence? {
-        if (sourceIsEditable) return null
+    fun singleTextPayload(
+        event: AccessibilityEvent,
+        sourceAvailable: Boolean,
+        sourceIsEditable: Boolean
+    ): CharSequence? {
+        if (!sourceAvailable || sourceIsEditable) return null
         if (!acceptsEvent(event.eventType, event.contentChangeTypes)) return null
         val values = event.text
         return if (values.size == 1) values[0] else null
