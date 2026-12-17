@@ -8,6 +8,12 @@ import org.hei.shouter.core.CommandDefinition
 import org.hei.shouter.core.CommandParseResult
 import org.hei.shouter.core.ShouterAction
 import org.hei.shouter.core.ShouterCommandParser
+import org.hei.shouter.core.ShouterEffectCoordinator
+import org.hei.shouter.core.ShouterEffectResult
+import org.hei.shouter.core.ShouterMasterPort
+import org.hei.shouter.core.ShouterNotificationPort
+import org.hei.shouter.core.NotificationOutcome
+import org.hei.shouter.core.ComposerRequestOutcome
 
 /**
  * Minimal text-only command observer.
@@ -21,6 +27,27 @@ import org.hei.shouter.core.ShouterCommandParser
 class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
     private val eventRateLimiter = DiagnosticEventRateLimiter(MIN_EVENT_INTERVAL_MILLIS)
+
+    private val effectCoordinator by lazy {
+        ShouterEffectCoordinator(
+            parser = ShouterCommandParser(
+                listOf(
+                    CommandDefinition("Shouter-ImDeactivating", ShouterAction.INSERT_ACTIVATION_TEXT),
+                    CommandDefinition("Shouter-NotifyOwner", ShouterAction.NOTIFY_OWNER),
+                    CommandDefinition("Shouter-NotifyButContinue", ShouterAction.NOTIFY_BUT_CONTINUE)
+                )
+            ),
+            master = object : ShouterMasterPort {
+                override fun isEnabled(): Boolean = preferences.masterEnabled()
+                override fun disable(): Boolean = runCatching {
+                    preferences.setMasterEnabled(false)
+                    true
+                }.getOrDefault(false)
+            },
+            notifications = ShouterNotificationPort { NotificationOutcome.FAILED },
+            composer = FocusedComposerTextInserter(this)
+        )
+    }
 
     private val commandBridge by lazy {
         ChatGptCommandEventBridge(
@@ -153,26 +180,15 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                         event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_TEXT_NULL", sourceIsEditable
                     )
                 } else {
-                val result = if (sourceText.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
+                if (sourceText.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
+                    DiagnosticObserverStatus.recordObservation(
+                        packageName, eventType, contentChangeTypes, observedAtMillis,
+                        null, "SOURCE_TEXT_TOO_LARGE: exceeds 100,000-character parser limit"
+                    )
                     null
                 } else {
-                    commandBridge.recognize(
-                        packageName = packageName,
-                        eventType = eventType,
-                        contentChangeTypes = contentChangeTypes,
-                        sourceText = sourceText,
-                        masterEnabled = true,
-                        disclosureAccepted = true
-                    )
+                    processObservedText(packageName, eventType, contentChangeTypes, observedAtMillis, sourceText)
                 }
-                val outcome = if (sourceText.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
-                    "SOURCE_TEXT_TOO_LARGE: exceeds 100,000-character parser limit"
-                } else describeResult(result)
-                DiagnosticObserverStatus.recordObservation(
-                    packageName, eventType, contentChangeTypes, observedAtMillis,
-                    sourceText, outcome
-                )
-                result
             }
         } catch (_: RuntimeException) {
             DiagnosticObserverStatus.recordObservation(
@@ -200,11 +216,45 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 eventText, "EVENT_TEXT_TOO_LARGE: exceeds 100,000-character parser limit")
             return null
         }
-        val result = commandBridge.recognize(packageName, eventType, contentChangeTypes, eventText, true, true)
-        DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes, observedAtMillis,
-            eventText, "EVENT_TEXT_FALLBACK ($sourceFailure): ${describeResult(result)}")
-        return result
+        return processObservedText(
+            packageName, eventType, contentChangeTypes, observedAtMillis, eventText,
+            prefix = "EVENT_TEXT_FALLBACK ($sourceFailure)"
+        )
     }
+    private fun processObservedText(
+        packageName: String?,
+        eventType: Int,
+        contentChangeTypes: Int,
+        observedAtMillis: Long,
+        text: CharSequence,
+        prefix: String? = null
+    ): CommandParseResult? {
+        val envelope = commandBridge.recognizeEnvelope(
+            packageName = packageName,
+            eventType = eventType,
+            contentChangeTypes = contentChangeTypes,
+            sourceText = text,
+            masterEnabled = true,
+            disclosureAccepted = true,
+            observedAtMillis = observedAtMillis
+        )
+        val parsed = envelope?.command
+        var outcome = describeResult(parsed)
+        if (parsed is CommandParseResult.Recognized &&
+            parsed.action == ShouterAction.INSERT_ACTIVATION_TEXT && envelope != null
+        ) {
+            val execution = effectCoordinator.process(envelope)
+            val insertion = (execution.result as? ShouterEffectResult.ComposerInsertionRequested)?.outcome
+                ?: ComposerRequestOutcome.FAILED
+            outcome += "; COMPOSER_INSERTION: $insertion"
+        }
+        if (prefix != null) outcome = "$prefix: $outcome"
+        DiagnosticObserverStatus.recordObservation(
+            packageName, eventType, contentChangeTypes, observedAtMillis, text, outcome
+        )
+        return parsed
+    }
+
     private fun describeResult(result: CommandParseResult?): String = when (result) {
         null -> "NOT_PROCESSED"
         CommandParseResult.NoCommand -> "NO_COMMAND"
