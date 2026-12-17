@@ -26,8 +26,8 @@ sealed interface ShouterParseResult {
 
 /**
  * Parses one Shouter command occupying a complete line anywhere in the
- * designated assistant-authored message. Other assistant text may precede
- * or follow that line. The literal // must directly precede the command name.
+ * conversation-content snapshot. Other conversation text may precede or
+ * follow that line. The literal // must directly precede the command name.
  *
  * Notification payload is the exact text inside the outer parenthesized pair.
  * No generation-finality or response-completion prerequisite is part of this
