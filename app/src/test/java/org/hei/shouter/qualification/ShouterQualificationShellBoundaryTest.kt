@@ -178,7 +178,8 @@ class ShouterQualificationShellBoundaryTest {
         val notifications = FakeNotifications(NotificationPostResult.DENIED)
         val shell = shell(
             FakeObservation(snapshot("//Shouter-NotifyButContinue (New task received)")),
-            notifications
+            notifications,
+            state = ShouterRuntimeState(true, true)
         )
 
         assertEquals(
