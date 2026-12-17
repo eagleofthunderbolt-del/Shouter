@@ -66,6 +66,36 @@ class ShouterCommandParserTest {
         assertTrue(parser.parse("> quoted paragraph\n\n> //$notifyOwner (active payload)") is CommandParseResult.Recognized)
     }
 
+    @Test fun topLevelHeadingTerminatesQuotedParagraphBeforeActiveCommand() {
+        val result = parser.parse(
+            "> quoted paragraph\\n# A new top-level section\\n> //${notifyOwner} (active command)"
+        )
+        assertEquals(
+            CommandParseResult.Recognized(
+                ShouterAction.NOTIFY_OWNER,
+                notifyOwner,
+                "> quoted paragraph\\n# A new top-level section",
+                "active command"
+            ),
+            result
+        )
+    }
+
+    @Test fun topLevelThematicBreakTerminatesQuotedParagraphBeforeActiveCommand() {
+        val result = parser.parse(
+            "> quoted paragraph\\n---\\n> //${notifyOwner} (active command)"
+        )
+        assertEquals(
+            CommandParseResult.Recognized(
+                ShouterAction.NOTIFY_OWNER,
+                notifyOwner,
+                "> quoted paragraph\\n---",
+                "active command"
+            ),
+            result
+        )
+    }
+
     @Test fun ignoresNestedBlockquoteCommandLikeContent() {
         assertEquals(CommandParseResult.NoCommand, parser.parse("> > //$notifyOwner (nested quote)"))
     }
