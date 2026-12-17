@@ -204,7 +204,6 @@ class DiagnosticServiceManifestTest {
             assertEquals("//Shouter-NotifyOwner (single event)", DiagnosticEventTextReader.singleTextPayload(event).toString())
             event.text.add("second fragment")
             assertEquals(null, DiagnosticEventTextReader.singleTextPayload(event))
-            assertEquals(null, DiagnosticEventTextReader.singleTextPayload(event))
         } finally {
             event.recycle()
         }
@@ -227,7 +226,6 @@ class DiagnosticServiceManifestTest {
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
                 AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT,
                 1_800_000_000_000L,
-                "Assistant message with //Shouter-NotifyOwner (diagnostic test)",
                 "RECOGNIZED: Shouter-NotifyOwner"
             )
             val copyButton = activity.findViewById<Button>(R.id.copy_diagnostics_button)
