@@ -47,7 +47,7 @@ Migration is idempotent when a new-format master state already exists. The new s
 2. Master OFF produces zero observation reads and zero notification/composer/Auto Follow effects.
 3. All five legacy migration states map exactly as above.
 4. Migration is idempotent and only completes after persistence verification.
-5. The explicit `> //Shouter-NotifyOwner (txt)` form parses as a command. Ordinary blockquote content and lazy continuations remain ignored, while a command after the blockquote paragraph ends parses. Fenced-code command examples remain ignored. A fence-like line with trailing non-whitespace text does not close an open fence; a valid matching closer (same marker, at least opener length, optional trailing whitespace only) does.
+5. The explicit `> //Shouter-NotifyOwner (txt)` form parses as a command. The exact reserved single-prefix form remains active even after ordinary quoted text. Nested blockquotes and fenced-code command examples remain ignored. A fence-like line with trailing non-whitespace text does not close an open fence; a valid matching closer (same marker, at least opener length, optional trailing whitespace only) does.
 6. Parse all three exact examples only with the mandatory `> //` introducer; verify otherwise-identical plain `//` lines are ignored.
 7. Recognize command lines with other conversation text before and after the command.
 8. Preserve nested parentheses in payload text.
