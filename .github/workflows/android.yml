@@ -61,3 +61,12 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: gradle connectedDebugAndroidTest
+      - name: Upload emulator instrumentation results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shouter-emulator-instrumentation-results
+          path: |
+            app/build/outputs/androidTest-results/connected/
+            app/build/reports/androidTests/connected/
+          if-no-files-found: warn
