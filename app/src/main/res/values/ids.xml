@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="master_switch" type="id" />
+    <item name="auto_follow_group" type="id" />
+    <item name="accessibility_consent" type="id" />
+</resources>
