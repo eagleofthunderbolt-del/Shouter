@@ -44,6 +44,15 @@ class ConversationAccessibilityModelTest {
     }
 
     @Test
+    fun indentationIsPreservedAndCannotActivateReservedCommand() {
+        val message = ConversationMessageSnapshots.fromDirectChildTextFragments(
+            listOf(listOf("  > //Shouter-NotifyOwner (must stay inactive)"))
+        ).single()
+        assertTrue(message.text.startsWith("  > "))
+        assertEquals(OwnerCommandParse.None, OwnerApprovedCommandParser.parse(message.text))
+    }
+
+    @Test
     fun multipleActiveCommandsInsideOneMessageRemainRejected() {
         val messages = ConversationMessageSnapshots.fromDirectChildTextFragments(
             listOf(listOf("> //Shouter-NotifyOwner (one)", "> //Shouter-ImDeactivating"))
