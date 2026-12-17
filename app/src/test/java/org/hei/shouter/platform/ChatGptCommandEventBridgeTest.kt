@@ -50,7 +50,7 @@ class ChatGptCommandEventBridgeTest {
             packageName = "com.android.chrome",
             eventType = 2048,
             contentChangeTypes = 2,
-            sourceText = "Page content\\n//Shouter-NotifyButContinue (Chrome task)",
+            sourceText = "Page content\n//Shouter-NotifyButContinue (Chrome task)",
             masterEnabled = true,
             disclosureAccepted = true
         )
