@@ -10,8 +10,8 @@ internal object DiagnosticEventTextReader {
             eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
 
     /** Only one event text item is unambiguous enough to parse. */
-    fun singleTextPayload(event: AccessibilityEvent): CharSequence? {
-        if (event.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) return null
+    fun singleTextPayload(event: AccessibilityEvent, sourceIsEditable: Boolean): CharSequence? {
+        if (sourceIsEditable || event.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) return null
         val values = event.text
         return if (values.size == 1) values[0] else null
     }
