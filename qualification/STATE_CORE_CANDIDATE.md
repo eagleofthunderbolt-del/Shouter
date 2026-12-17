@@ -48,3 +48,5 @@ The parser currently accepts a command on its own final nonblank line. A notific
 - This candidate does not alter the accepted T-002 implementation.
 - Exact-head CI is required to establish compilation and deterministic JVM test results. Such CI does not establish platform integration or product acceptance.
 - Promotion, task assignment/acknowledgement and explicit task-start remain separate HEI gates.
+
+CI note: this qualification branch is included in the repository's existing hei-pilot-002 push workflow filter.
