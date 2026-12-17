@@ -35,11 +35,11 @@ class ShouterStateCoreCandidateTest {
         )
         assertEquals(
             ShouterParseResult.NoCommand,
-            ShouterCommandParserCandidate.parse("> quoted example\\n//Shouter-NotifyOwner (lazy continuation)")
+            ShouterCommandParserCandidate.parse("> quoted example\n//Shouter-NotifyOwner (lazy continuation)")
         )
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "after quote")),
-            ShouterCommandParserCandidate.parse("> quoted example\\n\\n//Shouter-NotifyOwner (after quote)")
+            ShouterCommandParserCandidate.parse("> quoted example\n\n//Shouter-NotifyOwner (after quote)")
         )
         assertEquals(
             ShouterParseResult.NoCommand,
