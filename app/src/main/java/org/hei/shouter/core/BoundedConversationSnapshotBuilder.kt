@@ -56,14 +56,18 @@ class BoundedConversationSnapshotBuilder(
                     }
                     visitedNodes++
 
-                    val text = frame.node.text?.toString()
-                    if (!text.isNullOrBlank()) {
+                    val text = frame.node.text
+                    if (text != null && text.isNotEmpty()) {
                         val separatorLength = if (output.isEmpty()) 0 else 1
-                        if (output.length + separatorLength + text.length > maxTextCharacters) {
+                        val remainingCharacters = maxTextCharacters - output.length - separatorLength
+                        // Check the bound before scanning or materializing the CharSequence.
+                        if (text.length > remainingCharacters) {
                             return incomplete("text character limit reached")
                         }
-                        if (separatorLength == 1) output.append('\n')
-                        output.append(text)
+                        if (!text.isBlank()) {
+                            if (separatorLength == 1) output.append('\n')
+                            output.append(text)
+                        }
                     }
 
                     frame.childCount = frame.node.childCount
