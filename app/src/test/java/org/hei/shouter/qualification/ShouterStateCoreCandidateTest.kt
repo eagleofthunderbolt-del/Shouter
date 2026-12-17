@@ -28,10 +28,18 @@ class ShouterStateCoreCandidateTest {
         )
     }
 
-    @Test fun quotedAndFencedCodeCommandsAreIgnored() {
+    @Test fun greaterThanPrefixedCommandsAreRecognizedAndOrdinaryBlockquotesAreIgnored() {
+        assertEquals(
+            ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "txt")),
+            ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner (txt)")
+        )
         assertEquals(
             ShouterParseResult.NoCommand,
-            ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner (quoted example)")
+            ShouterCommandParserCandidate.parse("> quoted example\\n//Shouter-NotifyOwner (lazy continuation)")
+        )
+        assertEquals(
+            ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "after quote")),
+            ShouterCommandParserCandidate.parse("> quoted example\\n\\n//Shouter-NotifyOwner (after quote)")
         )
         assertEquals(
             ShouterParseResult.NoCommand,
