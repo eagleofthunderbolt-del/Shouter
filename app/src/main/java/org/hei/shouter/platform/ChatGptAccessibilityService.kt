@@ -61,7 +61,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
                                         previousMessages = null
                                     }
                                 }
-                                OwnerCommand.NOTIFY_BUT_CONTINUE -> notifications.deliver()
+                                OwnerCommand.NOTIFY_BUT_CONTINUE -> notifications.deliver(parsed.value.payload.orEmpty())
                             }
                         }
                     }
@@ -73,7 +73,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val followEvent = event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
             (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED && pendingComposerInsertionFollow)
         if (followEvent) pendingComposerInsertionFollow = false
-        // Auto Follow is deliberately independent of the Shouter command master switch.
+        // Auto Follow has its own persisted preference, but master OFF remains the global privacy gate.
         if (preferences.autoFollowEnabled() && followEvent && autoFollowController.shouldFollowOutputUpdate()) {
             viewport?.let(::followLatestContent)
         }
