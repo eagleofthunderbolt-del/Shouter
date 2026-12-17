@@ -2,6 +2,8 @@ package org.hei.shouter.platform
 
 import org.hei.shouter.core.CommandParseResult
 import org.hei.shouter.core.ShouterCommandParser
+import org.hei.shouter.core.CommandEnvelope
+import org.hei.shouter.core.CommandOrigin
 
 /**
  * Minimal text-only ingress for one changed accessibility node.
@@ -41,6 +43,25 @@ internal class ChatGptCommandEventBridge(
 
         // Materialize only after the length bound; the resulting snapshot is transient.
         return parser.parse(text.toString())
+    }
+
+    /**
+     * Parses one eligible event and preserves Android's reported package as structured origin.
+     * The package is an event attribution supplied by Android, not cryptographic proof of authorship.
+     */
+    fun recognizeEnvelope(
+        packageName: String?,
+        eventType: Int,
+        contentChangeTypes: Int,
+        sourceText: CharSequence?,
+        masterEnabled: Boolean,
+        disclosureAccepted: Boolean,
+        observedAtMillis: Long
+    ): CommandEnvelope? {
+        val origin = CommandOrigin.fromPackageName(packageName) ?: return null
+        val parsed = recognize(packageName, eventType, contentChangeTypes, sourceText, masterEnabled, disclosureAccepted)
+            ?: return null
+        return CommandEnvelope(parsed, origin, observedAtMillis, eventType)
     }
 
     companion object {
