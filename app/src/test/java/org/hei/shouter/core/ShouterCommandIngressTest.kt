@@ -122,7 +122,7 @@ class ShouterCommandIngressTest {
     @Test fun nestedQuotedCommandHasNoEffect() {
         assertEquals(
             ShouterIngressResult.NoCommand(ShouterObservationSource.TEST),
-            ingress().accept(observation("> //Shouter-NotifyOwner (nested quote)"))
+            ingress().accept(observation("> > //Shouter-NotifyOwner (nested quote)"))
         )
     }
 }
