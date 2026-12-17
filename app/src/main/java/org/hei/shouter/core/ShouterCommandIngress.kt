@@ -1,10 +1,10 @@
 package org.hei.shouter.core
 
 /**
- * Producer evidence required before the platform-neutral command processor is called.
+ * Evidence about the text snapshot presented to command recognition.
  *
- * This type does not establish evidence itself. A platform adapter must set CONFIRMED
- * only when it has independently established completed generation and terminal finality.
+ * CONFIRMED describes observation provenance and capture only. It MUST NOT be
+ * interpreted as proof that ChatGPT generation or the whole response has ended.
  */
 enum class ShouterObservationDisposition {
     CONFIRMED,
@@ -12,17 +12,36 @@ enum class ShouterObservationDisposition {
     AMBIGUOUS
 }
 
+/** Identity of the platform surface that produced the observed text. */
 enum class ShouterObservationSource {
     GPT_WEB,
     CHATGPT_ANDROID,
-    TEST
+    TEST,
+    UNKNOWN
+}
+
+/** The text must come from one designated assistant-authored ChatGPT message. */
+enum class ShouterMessageScope {
+    DESIGNATED_ASSISTANT_MESSAGE,
+    USER_OR_MIXED_OR_UNKNOWN
+}
+
+/**
+ * Whether all text available from the designated message in this snapshot was
+ * captured. FULLY_CAPTURED is not a response-completion or generation-finality claim.
+ */
+enum class ShouterTextCaptureDisposition {
+    FULLY_CAPTURED,
+    CLIPPED_OR_TRUNCATED,
+    AMBIGUOUS
 }
 
 data class TerminalCommandObservation(
     val source: ShouterObservationSource,
-    val responseText: String,
-    val responseCompletion: ShouterObservationDisposition,
-    val terminalFinality: ShouterObservationDisposition
+    val assistantMessageText: String,
+    val observationDisposition: ShouterObservationDisposition,
+    val messageScope: ShouterMessageScope,
+    val textCaptureDisposition: ShouterTextCaptureDisposition
 )
 
 sealed class ShouterIngressResult {
@@ -39,9 +58,10 @@ sealed class ShouterIngressResult {
 /**
  * The only production command-execution entry point.
  *
- * The processor is file-private and is constructed only here. Platform adapters
- * cannot instantiate it or call its execution method directly; every execution
- * must pass both independent CONFIRMED checks in accept().
+ * The processor is file-private and is constructed only here. Platform producers
+ * must identify the intended ChatGPT surface, isolate one assistant-authored message,
+ * and report whether that message text snapshot was fully captured. No generation
+ * completion or whole-response-finality evidence is required or consumed here.
  */
 class ShouterCommandIngress(
     clearanceGate: OwnerClearanceGate
@@ -54,20 +74,23 @@ class ShouterCommandIngress(
 
     fun accept(observation: TerminalCommandObservation): ShouterIngressResult {
         if (
-            observation.responseCompletion == ShouterObservationDisposition.AMBIGUOUS ||
-            observation.terminalFinality == ShouterObservationDisposition.AMBIGUOUS
+            observation.observationDisposition == ShouterObservationDisposition.AMBIGUOUS ||
+            observation.messageScope == ShouterMessageScope.USER_OR_MIXED_OR_UNKNOWN ||
+            observation.textCaptureDisposition == ShouterTextCaptureDisposition.AMBIGUOUS
         ) {
             return ShouterIngressResult.Ambiguous(observation.source)
         }
 
         if (
-            observation.responseCompletion != ShouterObservationDisposition.CONFIRMED ||
-            observation.terminalFinality != ShouterObservationDisposition.CONFIRMED
+            observation.observationDisposition != ShouterObservationDisposition.CONFIRMED ||
+            observation.source == ShouterObservationSource.UNKNOWN ||
+            observation.messageScope != ShouterMessageScope.DESIGNATED_ASSISTANT_MESSAGE ||
+            observation.textCaptureDisposition != ShouterTextCaptureDisposition.FULLY_CAPTURED
         ) {
             return ShouterIngressResult.NotConfirmed(observation.source)
         }
 
-        val result = processor.process(observation.responseText)
+        val result = processor.process(observation.assistantMessageText)
         return if (result == ShouterExecutionResult.NoCommand) {
             ShouterIngressResult.NoCommand(observation.source)
         } else {
