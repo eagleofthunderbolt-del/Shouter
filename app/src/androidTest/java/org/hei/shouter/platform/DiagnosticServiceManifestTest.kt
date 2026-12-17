@@ -9,6 +9,10 @@ import android.view.accessibility.AccessibilityEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.hei.shouter.MainActivity
+import org.hei.shouter.R
+import android.widget.CheckBox
+import android.widget.RadioButton
+import android.widget.Switch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -117,6 +121,62 @@ class DiagnosticServiceManifestTest {
         } finally {
             activity.finish()
         }
+    }
+
+    @Test
+    fun ownerCanEnableMasterOnlyAfterAcceptingDisclosureAndRevokeItSafely() {
+        resetOwnerPreferences()
+        val activity = instrumentation.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        try {
+            val master = activity.findViewById<Switch>(R.id.master_switch)
+            val consent = activity.findViewById<CheckBox>(R.id.accessibility_consent)
+            assertFalse(master.isChecked)
+            assertFalse(consent.isChecked)
+
+            instrumentation.runOnMainSync { master.performClick() }
+            assertFalse(ShouterRuntimePreferences(context).masterEnabled())
+
+            instrumentation.runOnMainSync { consent.performClick() }
+            assertTrue(ShouterRuntimePreferences(context).accessibilityDisclosureAccepted())
+            instrumentation.runOnMainSync { master.performClick() }
+            assertTrue(ShouterRuntimePreferences(context).masterEnabled())
+
+            instrumentation.runOnMainSync { consent.performClick() }
+            assertFalse(ShouterRuntimePreferences(context).accessibilityDisclosureAccepted())
+            assertFalse(ShouterRuntimePreferences(context).masterEnabled())
+        } finally {
+            activity.finish()
+        }
+    }
+
+    @Test
+    fun autoFollowRequiresAnExplicitChoiceAndPersistsBothValues() {
+        resetOwnerPreferences()
+        val activity = instrumentation.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        try {
+            val on = activity.findViewById<RadioButton>(5101)
+            val off = activity.findViewById<RadioButton>(5102)
+            assertFalse(ShouterRuntimePreferences(context).autoFollowConfigured())
+
+            instrumentation.runOnMainSync { on.performClick() }
+            assertTrue(ShouterRuntimePreferences(context).autoFollowConfigured())
+            assertTrue(ShouterRuntimePreferences(context).autoFollowEnabled())
+
+            instrumentation.runOnMainSync { off.performClick() }
+            assertTrue(ShouterRuntimePreferences(context).autoFollowConfigured())
+            assertFalse(ShouterRuntimePreferences(context).autoFollowEnabled())
+        } finally {
+            activity.finish()
+        }
+    }
+
+    private fun resetOwnerPreferences() {
+        context.getSharedPreferences("shouter_runtime", Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences("shouter_owner_control", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
     @Test
