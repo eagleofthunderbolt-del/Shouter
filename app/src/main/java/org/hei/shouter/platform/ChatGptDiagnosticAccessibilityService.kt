@@ -140,7 +140,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         }
         return try {
             val sourceIsEditable = source.isEditable
-            if (eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED && sourceIsEditable) {
+            if (sourceIsEditable) {
                 DiagnosticObserverStatus.recordObservation(
                     packageName, eventType, contentChangeTypes, observedAtMillis,
                     null, "SKIPPED_EDITABLE_NODE; TEXT_NOT_READ"
