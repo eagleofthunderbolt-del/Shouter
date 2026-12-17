@@ -23,7 +23,7 @@ class CommandObservationAdapterContractTest {
     @Test
     fun gptWebSnapshotPassesDirectlyToIngressWithTypedAdapterIdentity() {
         val observation = FakeGptWebAdapter()
-            .adapt(AssistantMessageTextSnapshot("> //Shouter-NotifyOwner (Owner payload)"))
+            .adapt(AssistantMessageTextSnapshot("//Shouter-NotifyOwner (Owner payload)"))
             .toTerminalCommandObservation()
 
         assertEquals(ShouterObservationSource.GPT_WEB, observation.source)
@@ -39,7 +39,7 @@ class CommandObservationAdapterContractTest {
     @Test
     fun androidSnapshotPassesDirectlyToIngressAndPreservesExactActivationPayload() {
         val observation = FakeChatGptAndroidAdapter()
-            .adapt(AssistantMessageTextSnapshot("> //Shouter-ImDeactivating"))
+            .adapt(AssistantMessageTextSnapshot("//Shouter-ImDeactivating"))
             .toTerminalCommandObservation()
 
         assertEquals(ShouterObservationSource.CHATGPT_ANDROID, observation.source)
