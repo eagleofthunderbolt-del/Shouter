@@ -7,11 +7,19 @@ class ShouterRuntimePreferences(context: Context) {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    @Synchronized fun masterEnabled(): Boolean = prefs.getBoolean(KEY_MASTER, false)
-    @Synchronized fun autoFollowConfigured(): Boolean = prefs.contains(KEY_AUTO_FOLLOW)
-    @Synchronized fun autoFollowEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_FOLLOW, false)
+    @Synchronized fun masterEnabled(): Boolean =
+        runCatching { prefs.getBoolean(KEY_MASTER, false) }.getOrDefault(false)
+
+    @Synchronized fun autoFollowConfigured(): Boolean =
+        prefs.contains(KEY_AUTO_FOLLOW) && runCatching {
+            prefs.getBoolean(KEY_AUTO_FOLLOW, false)
+        }.isSuccess
+
+    @Synchronized fun autoFollowEnabled(): Boolean =
+        runCatching { prefs.getBoolean(KEY_AUTO_FOLLOW, false) }.getOrDefault(false)
+
     @Synchronized fun accessibilityDisclosureAccepted(): Boolean =
-        prefs.getBoolean(KEY_ACCESSIBILITY_DISCLOSURE_ACCEPTED, false)
+        runCatching { prefs.getBoolean(KEY_ACCESSIBILITY_DISCLOSURE_ACCEPTED, false) }.getOrDefault(false)
 
     @Synchronized fun setAccessibilityDisclosureAccepted(accepted: Boolean) {
         check(prefs.edit().putBoolean(KEY_ACCESSIBILITY_DISCLOSURE_ACCEPTED, accepted).commit()) {
