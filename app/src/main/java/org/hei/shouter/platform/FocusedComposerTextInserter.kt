@@ -30,16 +30,17 @@ internal class FocusedComposerTextInserter(
 
             target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                 ?: return ComposerRequestOutcome.REJECTED
-            if (target.packageName?.toString() != origin.packageName ||
-                !target.isEditable || !target.isFocused
-            ) {
-                return ComposerRequestOutcome.REJECTED
-            }
-
             // Do not overwrite an existing draft. Read length only; never convert
             // or retain the user's current input text.
-            val currentLength = target.text?.length ?: return ComposerRequestOutcome.REJECTED
-            if (currentLength != 0) return ComposerRequestOutcome.REJECTED
+            val targetTextLength = target.text?.length
+            if (!FocusedComposerEligibility.accepts(
+                    origin = origin,
+                    targetPackage = target.packageName?.toString(),
+                    editable = target.isEditable,
+                    focused = target.isFocused,
+                    textLength = targetTextLength
+                )
+            ) return ComposerRequestOutcome.REJECTED
 
             val arguments = Bundle().apply {
                 putCharSequence(
