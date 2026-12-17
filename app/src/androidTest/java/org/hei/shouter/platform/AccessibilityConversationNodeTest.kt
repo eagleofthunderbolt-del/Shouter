@@ -36,6 +36,23 @@ class AccessibilityConversationNodeTest {
     }
 
     @Test
+    fun oversizedAccessibilityTextIsRejectedByBoundedBuilder() {
+        val view = TextView(context).apply {
+            text = "x".repeat(101)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        }
+
+        val result = BoundedConversationSnapshotBuilder(maxTextCharacters = 100).capture(
+            AccessibilityConversationNode.takeOwnership(view.createAccessibilityNodeInfo())
+        )
+
+        assertEquals(
+            ConversationCaptureResult.Incomplete("text character limit reached"),
+            result
+        )
+    }
+
+    @Test
     fun releaseIsIdempotent() {
         val view = TextView(context).apply { text = "release test" }
         val adapter = AccessibilityConversationNode.takeOwnership(
