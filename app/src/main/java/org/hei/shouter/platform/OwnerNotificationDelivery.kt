@@ -15,13 +15,14 @@ sealed class OwnerNotificationDeliveryResult {
     data class Failed(val reason: String) : OwnerNotificationDeliveryResult()
 }
 
-/** Delivers a generic Owner alert. Conversation and command content never enters notification data. */
+/** Delivers the validated Owner-approved notification payload without substituting generic text. */
 class OwnerNotificationDelivery(context: Context) {
     private val appContext = context.applicationContext
     private val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-    fun deliver(): OwnerNotificationDeliveryResult {
+    fun deliver(payload: String): OwnerNotificationDeliveryResult {
         return try {
+            require(payload.isNotBlank()) { "Notification payload must not be blank" }
             ensureChannel()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -33,7 +34,8 @@ class OwnerNotificationDelivery(context: Context) {
                 val notification = Notification.Builder(appContext, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.ic_dialog_info)
                     .setContentTitle("Shouter needs your attention")
-                    .setContentText(GENERIC_NOTIFICATION_TEXT)
+                    .setContentText(payload)
+                    .setStyle(Notification.BigTextStyle().bigText(payload))
                     .setCategory(Notification.CATEGORY_STATUS)
                     .setVisibility(Notification.VISIBILITY_PRIVATE)
                     .setAutoCancel(true)
@@ -62,6 +64,5 @@ class OwnerNotificationDelivery(context: Context) {
     companion object {
         const val CHANNEL_ID = "shouter_owner_alerts"
         const val NOTIFICATION_ID = 4101
-        const val GENERIC_NOTIFICATION_TEXT = "A Shouter event is ready for review."
     }
 }
