@@ -196,8 +196,7 @@ class DiagnosticServiceManifestTest {
             event.setSource(sourceView)
 
             @Suppress("DEPRECATION")
-            val source = event.source
-            assertNotNull(source)
+            val source = requireNotNull(event.source)
             try {
                 assertEquals(expectedText, source.text.toString())
                 assertEquals(0, source.childCount)
