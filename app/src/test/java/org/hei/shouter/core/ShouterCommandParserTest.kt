@@ -18,24 +18,24 @@ class ShouterCommandParserTest {
 
     @Test fun recognizesExactColumnZeroPrefixAnywhereInMessage() {
         val result = parser.parse("Earlier text\n//$notifyOwner (Need input)\nTrailing text")
-        assertTrue(result is CommandParseResult.Recognized)
-        assertEquals(ShouterAction.NOTIFY_OWNER, (result as CommandParseResult.Recognized).action)
-        assertEquals(notifyOwner, result.commandToken)
-        assertEquals("Need input", result.payload)
+        val recognized = result as CommandParseResult.Recognized
+        assertEquals(ShouterAction.NOTIFY_OWNER, recognized.action)
+        assertEquals(notifyOwner, recognized.commandToken)
+        assertEquals("Need input", recognized.payload)
     }
 
     @Test fun recognizesActivationCommandWithoutPayload() {
         val result = parser.parse("Finished.\n//$reactivate")
-        assertTrue(result is CommandParseResult.Recognized)
-        assertEquals(ShouterAction.INSERT_ACTIVATION_TEXT, (result as CommandParseResult.Recognized).action)
-        assertEquals(null, result.payload)
+        val recognized = result as CommandParseResult.Recognized
+        assertEquals(ShouterAction.INSERT_ACTIVATION_TEXT, recognized.action)
+        assertEquals(null, recognized.payload)
     }
 
     @Test fun recognizesNotifyButContinueAndExtractsPayload() {
         val result = parser.parse("//$notifyButContinue (New task received)")
-        assertTrue(result is CommandParseResult.Recognized)
-        assertEquals(ShouterAction.NOTIFY_BUT_CONTINUE, (result as CommandParseResult.Recognized).action)
-        assertEquals("New task received", result.payload)
+        val recognized = result as CommandParseResult.Recognized
+        assertEquals(ShouterAction.NOTIFY_BUT_CONTINUE, recognized.action)
+        assertEquals("New task received", recognized.payload)
     }
 
     @Test fun ignoresInlineAndIndentedCommandMentions() {
