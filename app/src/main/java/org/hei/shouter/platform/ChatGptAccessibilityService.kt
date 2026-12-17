@@ -17,6 +17,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
     private lateinit var notifications: OwnerNotificationDelivery
     private val autoFollowController = AutoFollowController()
     private var autoFollowInitialized = false
+    private var pendingComposerInsertionFollow = false
     private var previousMessages: List<String>? = null
 
     override fun onServiceConnected() {
@@ -73,9 +74,11 @@ class ChatGptAccessibilityService : AccessibilityService() {
             }
         }
 
+        val followEvent = event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+            (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED && pendingComposerInsertionFollow)
+        if (followEvent) pendingComposerInsertionFollow = false
         if (preferences.masterEnabled() && preferences.autoFollowEnabled() &&
-            event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
-            autoFollowController.shouldFollowOutputUpdate()
+            followEvent && autoFollowController.shouldFollowOutputUpdate()
         ) {
             viewport?.let(::followLatestContent)
         }
@@ -158,6 +161,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
         val setText = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated)
         }
+        pendingComposerInsertionFollow = true
         if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, setText)) {
             val cursor = Bundle().apply {
                 putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, start + ACTIVATION_TEXT.length)
@@ -165,6 +169,8 @@ class ChatGptAccessibilityService : AccessibilityService() {
             }
             target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, cursor)
             autoFollowController.onComposerInsertionCompleted()
+        } else {
+            pendingComposerInsertionFollow = false
         }
     }
 
