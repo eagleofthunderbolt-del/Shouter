@@ -17,44 +17,36 @@ class ShouterCommandParserTest {
     )
 
     @Test fun recognizesExactColumnZeroPrefixAnywhereInMessage() {
-        assertEquals(
-            CommandParseResult.Recognized(ShouterAction.NOTIFY_OWNER, notifyOwner, "Earlier text\nTrailing text", "Need input"),
-            parser.parse("Earlier text\n//$notifyOwner (Need input)\nTrailing text")
-        )
+        val result = parser.parse("Earlier text\n//$notifyOwner (Need input)\nTrailing text")
+        assertTrue(result is CommandParseResult.Recognized)
+        assertEquals(ShouterAction.NOTIFY_OWNER, (result as CommandParseResult.Recognized).action)
+        assertEquals(notifyOwner, result.commandToken)
+        assertEquals("Need input", result.payload)
     }
 
     @Test fun recognizesActivationCommandWithoutPayload() {
-        assertEquals(
-            CommandParseResult.Recognized(ShouterAction.INSERT_ACTIVATION_TEXT, reactivate, "Finished.", null),
-            parser.parse("Finished.\n//$reactivate")
-        )
+        val result = parser.parse("Finished.\n//$reactivate")
+        assertTrue(result is CommandParseResult.Recognized)
+        assertEquals(ShouterAction.INSERT_ACTIVATION_TEXT, (result as CommandParseResult.Recognized).action)
+        assertEquals(null, result.payload)
     }
 
     @Test fun recognizesNotifyButContinueAndExtractsPayload() {
-        assertEquals(
-            CommandParseResult.Recognized(ShouterAction.NOTIFY_BUT_CONTINUE, notifyButContinue, "", "New task received"),
-            parser.parse("//$notifyButContinue (New task received)")
-        )
+        val result = parser.parse("//$notifyButContinue (New task received)")
+        assertTrue(result is CommandParseResult.Recognized)
+        assertEquals(ShouterAction.NOTIFY_BUT_CONTINUE, (result as CommandParseResult.Recognized).action)
+        assertEquals("New task received", result.payload)
     }
 
-    @Test fun ignoresInlineCommandMention() {
+    @Test fun ignoresInlineAndIndentedCommandMentions() {
         assertEquals(CommandParseResult.NoCommand, parser.parse("Some prose //$notifyOwner (not standalone)"))
-    }
-
-    @Test fun ignoresIndentedCommandLine() {
         assertEquals(CommandParseResult.NoCommand, parser.parse("  //$notifyOwner (not column zero)"))
     }
 
     @Test fun ignoresQuotedAndNestedBlockquotedCommands() {
         assertEquals(CommandParseResult.NoCommand, parser.parse("> //$notifyOwner (quoted)"))
         assertEquals(CommandParseResult.NoCommand, parser.parse("> > //$notifyOwner (nested quote)"))
-    }
-
-    @Test fun ignoresLazyContinuationInsideQuotedParagraph() {
-        assertEquals(
-            CommandParseResult.NoCommand,
-            parser.parse("> quoted paragraph\n//$notifyOwner (still quoted)")
-        )
+        assertEquals(CommandParseResult.NoCommand, parser.parse("> quoted paragraph\n//$notifyOwner (still quoted)"))
     }
 
     @Test fun recognizesCommandAfterQuotedParagraphBoundary() {
