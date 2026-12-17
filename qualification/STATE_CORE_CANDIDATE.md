@@ -67,3 +67,8 @@ Migration is idempotent when a new-format master state already exists. The new s
 - This candidate does not alter the accepted T-002 implementation.
 - Exact-head CI is required to establish compilation and deterministic JVM test results. Such CI does not establish platform integration or product acceptance.
 - Promotion, task assignment/acknowledgement and explicit task-start remain separate HEI gates.
+
+
+## Parser alignment activity
+
+The qualification parser delegates to the production-core `ShouterCommandParser` so the qualification harness shares the exact reserved single-prefix rule and cannot drift independently. The reserved `> //Shouter-` line is active even after ordinary quoted text; nested blockquotes and fenced code remain inactive. This branch is qualification-only and does not authorize TC-010 implementation.
