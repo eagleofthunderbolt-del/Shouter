@@ -196,7 +196,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         contentChangeTypes: Int, observedAtMillis: Long, sourceFailure: String,
         sourceIsEditable: Boolean
     ): CommandParseResult? {
-        val eventText = DiagnosticEventTextReader.singleTextPayload(event, sourceIsEditable)
+        val eventText = DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = true, sourceIsEditable = sourceIsEditable)
         if (eventText == null) {
             DiagnosticObserverStatus.recordObservation(
                 packageName, eventType, contentChangeTypes, observedAtMillis,
