@@ -58,8 +58,11 @@ class ShouterEffectCoordinator(
     private val notifications: ShouterNotificationPort,
     private val composer: ShouterComposerPort
 ) {
+    private var sessionDisabled = false
+
+    @Synchronized
     fun process(capture: ConversationCapturePort): ShouterExecutionResult {
-        if (!masterEnabledSafely()) return ShouterExecutionResult.MasterOff
+        if (sessionDisabled || !masterEnabledSafely()) return ShouterExecutionResult.MasterOff
 
         val captured = try {
             capture.capture()
@@ -105,6 +108,9 @@ class ShouterEffectCoordinator(
                 } catch (_: RuntimeException) {
                     false
                 }
+                // Even if persistence fails, this coordinator must not capture
+                // or execute another command during the current service session.
+                sessionDisabled = true
                 ShouterExecutionResult.OwnerNotifiedAndDisabled(notification, disabled)
             }
 
