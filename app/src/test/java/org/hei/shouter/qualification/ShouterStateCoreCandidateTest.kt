@@ -55,13 +55,13 @@ class ShouterStateCoreCandidateTest {
         )
     }
 
-    @Test fun greaterThanPrefixedCommandsAreRecognizedAndPlainUnprefixedQuoteContinuationIsIgnored() {
+    @Test fun columnZeroDoubleSlashCommandsAreRecognizedAfterQuotedText() {
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "txt")),
             ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (txt)")
         )
         assertEquals(
-            ShouterParseResult.NoCommand,
+            ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "lazy continuation")),
             ShouterCommandParserCandidate.parse("> quoted example\n//Shouter-NotifyOwner (lazy continuation)")
         )
         assertEquals(
@@ -69,8 +69,8 @@ class ShouterStateCoreCandidateTest {
             ShouterCommandParserCandidate.parse("> quoted example\n\n//Shouter-NotifyOwner (after quote)")
         )
         assertEquals(
-            ShouterParseResult.NoCommand,
-            ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (plain form is not a command)")
+            ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "plain form is active")),
+            ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (plain form is active)")
         )
         assertEquals(
             ShouterParseResult.NoCommand,
