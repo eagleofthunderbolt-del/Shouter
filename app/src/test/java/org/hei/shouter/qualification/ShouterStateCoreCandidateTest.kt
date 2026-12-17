@@ -301,6 +301,7 @@ class ShouterStateCoreCandidateTest {
         )
         assertEquals(listOf(ShouterEffect.InsertComposerText("Wake up and read")), disabled.effects)
     }
+
     @Test fun reservedSinglePrefixCommandRemainsActiveAfterOrdinaryQuotedText() {
         assertEquals(
             ShouterParseResult.Command(
