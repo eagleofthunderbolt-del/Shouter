@@ -29,10 +29,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
         if (event.packageName?.toString() != CHATGPT_PACKAGE) return
-        if (!::preferences.isInitialized || !preferences.masterEnabled()) {
-            previousMessages = null
-            return
-        }
+        if (!::preferences.isInitialized) return
         val root = rootInActiveWindow ?: return
         if (root.packageName?.toString() != CHATGPT_PACKAGE) return
 
@@ -45,44 +42,46 @@ class ChatGptAccessibilityService : AccessibilityService() {
             autoFollowController.onUserViewportChanged(isAtBottom(viewport))
         }
 
-        val messages = viewport?.let(::readConversationMessages).orEmpty()
-        if (messages.isNotEmpty()) {
-            val previous = previousMessages
-            if (previous == null) {
-                // Initial window contents are a baseline, never a command trigger.
-                previousMessages = messages
-            } else {
-                ConversationMessageDelta.newOrUpdatedTail(previous, messages).forEach { message ->
-                    if (!preferences.masterEnabled()) return@forEach
-                    when (val parsed = OwnerApprovedCommandParser.parse(message)) {
-                        OwnerCommandParse.None, is OwnerCommandParse.Rejected -> Unit
-                        is OwnerCommandParse.Accepted -> when (parsed.value.command) {
-                            OwnerCommand.INSERT_ACTIVATION_TEXT -> insertActivationText(root)
-                            OwnerCommand.NOTIFY_OWNER -> {
-                                try {
-                                    notifications.deliver()
-                                } finally {
-                                    preferences.setMasterEnabled(false)
-                                    previousMessages = null
+        if (preferences.masterEnabled()) {
+            val messages = viewport?.let(::readConversationMessages).orEmpty()
+            if (messages.isNotEmpty()) {
+                val previous = previousMessages
+                if (previous == null) {
+                    // Initial window contents are a baseline, never a command trigger.
+                    previousMessages = messages
+                } else {
+                    ConversationMessageDelta.newOrUpdatedTail(previous, messages).forEach { message ->
+                        if (!preferences.masterEnabled()) return@forEach
+                        when (val parsed = OwnerApprovedCommandParser.parse(message)) {
+                            OwnerCommandParse.None, is OwnerCommandParse.Rejected -> Unit
+                            is OwnerCommandParse.Accepted -> when (parsed.value.command) {
+                                OwnerCommand.INSERT_ACTIVATION_TEXT -> insertActivationText(root)
+                                OwnerCommand.NOTIFY_OWNER -> {
+                                    try {
+                                        notifications.deliver()
+                                    } finally {
+                                        preferences.setMasterEnabled(false)
+                                        previousMessages = null
+                                    }
                                 }
+                                OwnerCommand.NOTIFY_BUT_CONTINUE -> notifications.deliver()
                             }
-                            OwnerCommand.NOTIFY_BUT_CONTINUE -> notifications.deliver()
                         }
                     }
+                    if (preferences.masterEnabled()) previousMessages = messages
                 }
-                if (preferences.masterEnabled()) previousMessages = messages
             }
+        } else {
+            previousMessages = null
         }
 
         val followEvent = event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
             (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED && pendingComposerInsertionFollow)
         if (followEvent) pendingComposerInsertionFollow = false
-        if (preferences.masterEnabled() && preferences.autoFollowEnabled() &&
-            followEvent && autoFollowController.shouldFollowOutputUpdate()
-        ) {
+        // Auto Follow is deliberately independent of the Shouter command master switch.
+        if (preferences.autoFollowEnabled() && followEvent && autoFollowController.shouldFollowOutputUpdate()) {
             viewport?.let(::followLatestContent)
         }
-    }
 
     override fun onInterrupt() = Unit
 
