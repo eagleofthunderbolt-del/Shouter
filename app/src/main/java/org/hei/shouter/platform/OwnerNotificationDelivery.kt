@@ -20,8 +20,9 @@ class OwnerNotificationDelivery(context: Context) {
     private val appContext = context.applicationContext
     private val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-    fun deliver(body: String): OwnerNotificationDeliveryResult = try {
-        ensureChannel()
+    fun deliver(body: String): OwnerNotificationDeliveryResult {
+        return try {
+            ensureChannel()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return OwnerNotificationDeliveryResult.PermissionNotGranted
@@ -40,7 +41,8 @@ class OwnerNotificationDelivery(context: Context) {
     } catch (_: SecurityException) {
         OwnerNotificationDeliveryResult.PermissionNotGranted
     } catch (failure: RuntimeException) {
-        OwnerNotificationDeliveryResult.Failed(failure.message ?: failure.javaClass.simpleName)
+            OwnerNotificationDeliveryResult.Failed(failure.message ?: failure.javaClass.simpleName)
+        }
     }
 
     private fun ensureChannel() {
