@@ -38,6 +38,10 @@ sealed interface ShellProcessResult {
     data object NoCommand : ShellProcessResult
     data class RejectedCommand(val reason: String) : ShellProcessResult
     data class Applied(val command: ParsedShouterCommand) : ShellProcessResult
+    data class NotifyOwnerAttempted(
+        val command: ParsedShouterCommand,
+        val postResult: NotificationPostResult
+    ) : ShellProcessResult
     data class NotificationNotPosted(val result: NotificationPostResult) : ShellProcessResult
     data object ComposerInsertionNotAccepted : ShellProcessResult
 }
@@ -87,14 +91,16 @@ class ShouterQualificationShell(
         for (effect in transition.effects) {
             when (effect) {
                 is ShouterEffect.NotifyOwner -> {
-                    val postResult = notifications.post(effect.text)
+                    val postResult = try {
+                        notifications.post(effect.text)
+                    } catch (_: Exception) {
+                        NotificationPostResult.FAILED
+                    }
                     if (command.kind == ShouterCommandKind.NOTIFY_OWNER) {
                         // Owner decision: shut down after every notification attempt,
                         // regardless of local post result. A post result is not receipt.
                         state = state.copy(masterEnabled = false)
-                        if (postResult != NotificationPostResult.POSTED) {
-                            return ShellProcessResult.Applied(command)
-                        }
+                        return ShellProcessResult.NotifyOwnerAttempted(command, postResult)
                     } else if (postResult != NotificationPostResult.POSTED) {
                         return ShellProcessResult.NotificationNotPosted(postResult)
                     }
