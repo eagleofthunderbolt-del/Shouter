@@ -72,6 +72,16 @@ class ShouterCommandIngress(
     val isPausedForOwner: Boolean
         get() = processor.isPausedForOwner
 
+    /**
+     * Complete the separate Owner-initiated Resume Shouter action.
+     *
+     * The platform UI must call this only from the explicit Resume Shouter flow;
+     * the clearance gate must return true only after successful D2 authentication.
+     * Observing another command can never trigger or consume Owner clearance.
+     */
+    fun resumeAfterExplicitOwnerClearance(): ShouterOwnerResumeResult =
+        processor.resumeAfterExplicitOwnerClearance()
+
     fun accept(observation: TerminalCommandObservation): ShouterIngressResult {
         if (
             observation.observationDisposition == ShouterObservationDisposition.AMBIGUOUS ||
@@ -118,6 +128,16 @@ private class ShouterCommandProcessor(
         private set
 
     @Synchronized
+    fun resumeAfterExplicitOwnerClearance(): ShouterOwnerResumeResult {
+        if (!isPausedForOwner) return ShouterOwnerResumeResult.NotPaused
+        if (!clearanceGate.consumeExplicitOwnerClearance()) {
+            return ShouterOwnerResumeResult.AuthenticationRejected
+        }
+        isPausedForOwner = false
+        return ShouterOwnerResumeResult.Resumed
+    }
+
+    @Synchronized
     fun process(response: String): ShouterExecutionResult {
         val parsed = parser.parse(response)
         if (parsed !is CommandParseResult.Recognized) {
@@ -125,10 +145,7 @@ private class ShouterCommandProcessor(
         }
 
         if (isPausedForOwner) {
-            if (!clearanceGate.consumeExplicitOwnerClearance()) {
-                return ShouterExecutionResult.CommandSuppressedWhilePaused(parsed.action)
-            }
-            isPausedForOwner = false
+            return ShouterExecutionResult.CommandSuppressedWhilePaused(parsed.action)
         }
 
         return when (parsed.action) {
