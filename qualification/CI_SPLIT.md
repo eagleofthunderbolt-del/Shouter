@@ -58,3 +58,13 @@ Observed bootstrap behavior (verified on 2026-12-17): PR #16 targets `hei-pilot-
 ## Current-run preservation
 
 The existing run #222 (`50013902221`) was not cancelled, rerun or modified as part of this change. Its Android instrumentation failure remains a separate result with root cause undetermined.
+
+## Exact-head Android instrumentation failure and correction (2026-12-17)
+
+PR Android Integration run #17 (`50020934181`), head `5e5c4023f0031d78daf828cc9fdd6c33d35a01b8`, reached the emulator and attempted to install the debug APK. Installation failed with `INSTALL_FAILED_VERIFICATION_FAILURE`: `Integrity verification timed out` for the temporary package file. The generated Android test XML reports zero tests. Gradle ended with `BUILD FAILED` for `:app:connectedDebugAndroidTest`. The package-verification timeout's underlying cause is undetermined; this is not an application test assertion failure.
+
+The workflow nevertheless reported the instrumentation step and job as successful. The cause was its emulator script using `set -o pipefail` without `errexit` or explicit pipeline-status propagation. The shell continued after the nonzero Gradle/`tee` pipeline and returned success. This is a CI false-green defect, independent of the emulator's package-verification timeout.
+
+Correction committed at `2b6a8d488ad17af05d75c5ecaa7571e8257c4033`: the emulator script now starts with `set -euo pipefail` before the Gradle pipeline. A nonzero Gradle or pipeline result therefore fails the instrumentation step, while the existing `always()` diagnostics and artifact-upload steps remain in place. A fresh exact-head Android run is required to verify failure propagation and, separately, a successful run with tests actually executed and passed.
+
+Artifact `shouter-android-integration-diagnostics` (ID `17102165831`) was downloaded and inspected. It preserves the Gradle log, test XML and UTP output. The emulator diagnostic collectors ran after runner cleanup; `adb devices -l` showed no attached device, emulator `getprop` and activity dumpsys failed, and logcat timed out. These post-cleanup diagnostics do not identify why package integrity verification timed out. Do not describe run #17 as an instrumentation pass.
