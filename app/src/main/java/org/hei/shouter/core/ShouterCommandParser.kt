@@ -2,16 +2,10 @@ package org.hei.shouter.core
 
 /**
  * Parses the Owner-approved command grammar from a supplied conversation-text snapshot.
- *
- * A command must be a standalone, column-zero line beginning exactly with
- * `> //Shouter-`. Ordinary blockquotes and fenced code are ignored. This
- * parser does not wait for generation completion and has no platform effects.
+ * A command must be a standalone, column-zero line beginning exactly with > //Shouter-.
+ * Ordinary blockquotes and fenced code are ignored. No generation-completion gate or platform effects.
  */
-enum class ShouterAction {
-    INSERT_ACTIVATION_TEXT,
-    NOTIFY_OWNER,
-    NOTIFY_BUT_CONTINUE
-}
+enum class ShouterAction { INSERT_ACTIVATION_TEXT, NOTIFY_OWNER, NOTIFY_BUT_CONTINUE }
 
 data class CommandDefinition(val token: String, val action: ShouterAction)
 
@@ -28,7 +22,6 @@ sealed class CommandParseResult {
 
 class ShouterCommandParser(definitions: List<CommandDefinition>) {
     private data class ActiveCommandLine(val index: Int, val text: String)
-
     private val commands: List<CommandDefinition>
 
     init {
@@ -89,10 +82,9 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
     }
 
     /**
-     * The reserved command marker is itself a blockquote-looking prefix. It is
-     * accepted only as a standalone paragraph, not as a continuation of an
-     * ordinary quoted paragraph. Consecutive reserved command lines remain
-     * separate active commands so ambiguity is detected.
+     * The reserved command marker is itself a blockquote-looking prefix.
+     * A top-level fenced block terminates an ordinary quoted paragraph.
+     * CRLF input is normalized per line before fence matching.
      */
     private fun collectActiveCommandLines(lines: List<String>): List<ActiveCommandLine> {
         val active = mutableListOf<ActiveCommandLine>()
@@ -100,11 +92,12 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
         var fenceCharacter: Char? = null
         var fenceLength = 0
 
-        val openingFence = Regex("^ {0,3}(`{3,}|~{3,})(.*)$")
-        val closingFence = Regex("^ {0,3}(`{3,}|~{3,})[ \\t]*$")
+        val openingFence = Regex("^ {0,3}([\\x60]{3,}|~{3,})(.*)$")
+        val closingFence = Regex("^ {0,3}([\\x60]{3,}|~{3,})[ \\t]*$")
 
         for ((index, rawLine) in lines.withIndex()) {
-            val line = rawLine.removeSuffix("\\r")
+            // Remove the actual carriage-return character used by CRLF files.
+            val line = rawLine.removeSuffix("\r")
 
             if (fenceCharacter != null) {
                 val closingMatch = closingFence.matchEntire(line)
@@ -113,6 +106,7 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
                     if (marker.first() == fenceCharacter && marker.length >= fenceLength) {
                         fenceCharacter = null
                         fenceLength = 0
+                        ordinaryBlockquoteParagraphActive = false
                     }
                 }
                 continue
@@ -122,15 +116,15 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
             if (openingMatch != null) {
                 val marker = openingMatch.groupValues[1]
                 val infoString = openingMatch.groupValues[2]
-                if (marker.first() != '`' || '`' !in infoString) {
+                if (marker.first().code != 96 || 96.toChar() !in infoString) {
+                    // A fenced block is a block boundary, not a lazy continuation.
+                    ordinaryBlockquoteParagraphActive = false
                     fenceCharacter = marker.first()
                     fenceLength = marker.length
                 }
                 continue
             }
 
-            // The required command marker is reserved, but it is not allowed
-            // to escape an ordinary blockquote paragraph or lazy continuation.
             if (line.startsWith("> //Shouter-")) {
                 if (!ordinaryBlockquoteParagraphActive) {
                     active += ActiveCommandLine(index, line)
@@ -146,8 +140,6 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
                 ordinaryBlockquoteParagraphActive = false
                 continue
             }
-            // CommonMark lazy continuation remains part of the quoted
-            // paragraph until a blank line ends that paragraph.
             if (ordinaryBlockquoteParagraphActive) continue
         }
         return active
