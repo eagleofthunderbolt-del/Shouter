@@ -196,7 +196,7 @@ class DiagnosticServiceManifestTest {
             event.setSource(sourceView)
 
             @Suppress("DEPRECATION")
-            val source = requireNotNull(event.source)
+            val source = event.source ?: throw AssertionError("Accessibility event source was null")
             try {
                 assertEquals(expectedText, source.text.toString())
                 assertEquals(0, source.childCount)
