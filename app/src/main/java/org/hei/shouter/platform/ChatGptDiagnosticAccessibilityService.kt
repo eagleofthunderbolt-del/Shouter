@@ -3,6 +3,7 @@ package org.hei.shouter.platform
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import org.hei.shouter.core.CommandDefinition
 import org.hei.shouter.core.CommandParseResult
 import org.hei.shouter.core.ShouterAction
@@ -11,9 +12,9 @@ import org.hei.shouter.core.ShouterCommandParser
 /**
  * Minimal text-only command observer.
  *
- * It reads one bounded text value carried by a ChatGPT text-change event and passes that
- * value directly to the shared parser. It never retrieves windows or AccessibilityNodeInfo,
- * traverses a hierarchy, combines separate events, or retains conversation text.
+ * It reads only the text property of the single source node attached to an eligible
+ * ChatGPT TYPE_WINDOW_CONTENT_CHANGED/TEXT event. It never obtains a window root,
+ * traverses children, combines events, or retains conversation text.
  *
  * Recognized commands are diagnostic-only in this build. Real notifications and composer
  * insertion remain disconnected.
@@ -31,7 +32,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 )
             ),
             expectedPackage = DiagnosticObservationGate.CHATGPT_PACKAGE,
-            expectedEventType = AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
+            expectedEventType = AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+            requiredContentChangeType = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT
         )
     }
 
@@ -51,7 +53,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             return
         }
 
-        // Read both gates before inspecting event metadata or text. Any storage failure denies.
+        // Read both gates before inspecting event metadata or obtaining its source node.
         val eligible = DiagnosticObservationGate.preferencesAllowObservation(
             readMasterEnabled = { preferences.masterEnabled() },
             readDisclosureAccepted = { preferences.accessibilityDisclosureAccepted() }
@@ -63,9 +65,11 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
 
         val packageName: String?
         val eventType: Int
+        val contentChangeTypes: Int
         try {
             packageName = event.packageName?.toString()
             eventType = event.eventType
+            contentChangeTypes = event.contentChangeTypes
         } catch (_: RuntimeException) {
             DiagnosticObserverStatus.recordIgnored()
             return
@@ -75,7 +79,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 masterEnabled = true,
                 disclosureAccepted = true,
                 eventPackageName = packageName
-            ) || eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
+            ) || eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+            contentChangeTypes and AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT == 0
         ) {
             DiagnosticObserverStatus.recordIgnored()
             return
@@ -83,13 +88,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
 
         DiagnosticObserverStatus.recordChatGptEvent()
         val result = try {
-            commandBridge.recognize(
-                packageName = packageName,
-                eventType = eventType,
-                eventText = event.text,
-                masterEnabled = true,
-                disclosureAccepted = true
-            )
+            recognizeChangedNode(event, packageName, eventType, contentChangeTypes)
         } catch (_: RuntimeException) {
             DiagnosticObserverStatus.recordIgnored()
             return
@@ -98,6 +97,32 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         if (result is CommandParseResult.Recognized) {
             DiagnosticObserverStatus.recordRecognizedCommand(result.action)
         }
+    }
+
+    private fun recognizeChangedNode(
+        event: AccessibilityEvent,
+        packageName: String?,
+        eventType: Int,
+        contentChangeTypes: Int
+    ): CommandParseResult? {
+        val source = event.source ?: return null
+        return try {
+            commandBridge.recognize(
+                packageName = packageName,
+                eventType = eventType,
+                contentChangeTypes = contentChangeTypes,
+                sourceText = source.text,
+                masterEnabled = true,
+                disclosureAccepted = true
+            )
+        } finally {
+            releaseSourceNode(source)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun releaseSourceNode(node: AccessibilityNodeInfo) {
+        node.recycle()
     }
 
     override fun onInterrupt() {
