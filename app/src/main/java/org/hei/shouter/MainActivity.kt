@@ -47,6 +47,7 @@ class MainActivity : Activity() {
         })
 
         master = Switch(this).apply {
+            id = R.id.master_switch
             text = "Shouter master"
             textSize = 18f
             setOnCheckedChangeListener { _, enabled ->
@@ -72,6 +73,7 @@ class MainActivity : Activity() {
             textSize = 14f
         })
         autoFollow = RadioGroup(this).apply {
+            id = R.id.auto_follow_group
             orientation = RadioGroup.VERTICAL
             addView(RadioButton(this@MainActivity).apply { id = ID_AUTO_FOLLOW_ON; text = "Auto Follow ON" })
             addView(RadioButton(this@MainActivity).apply { id = ID_AUTO_FOLLOW_OFF; text = "Auto Follow OFF" })
@@ -103,6 +105,7 @@ class MainActivity : Activity() {
             textSize = 14f
         })
         consent = CheckBox(this).apply {
+            id = R.id.accessibility_consent
             text = "I have read and consent to this Accessibility use."
             setOnCheckedChangeListener { _, accepted ->
                 if (!rendering) {
