@@ -106,7 +106,7 @@ class MainActivity : Activity() {
             setPadding(0, 22, 0, 6)
         })
         content.addView(TextView(this).apply {
-            text = "Shouter observes text exposed by ChatGPT and Chrome Android accessibility events. It reads only the text of the single changed source node, with a 100,000-character processing limit, while master is ON and this consent remains accepted. It does not retrieve the window root, traverse child nodes, reconstruct the conversation, or combine separate events.\n\nDiagnostics now retain the latest 25 eligible observations in memory, up to 4,000 characters of source-node text per observation. The Copy diagnostics report includes that text, which may contain private page or conversation content. Anyone you share the copied report with can read it. Clear history erases the observation log and counters. Shouter does not write this log to disk or transmit it. Events dropped by the 500 ms rate limit are recorded as skipped, and their source text is not read. A command is recognised only if its complete command line is present in one source node. Notifications, composer insertion, and Auto Follow are not connected."
+            text = "Shouter observes text exposed by ChatGPT and Chrome Android accessibility events. It reads only the text of the single changed source node, with a 100,000-character processing limit, while master is ON and this consent remains accepted. It does not retrieve the window root, traverse child nodes, reconstruct the conversation, or combine separate events.\n\nDiagnostics now retain the latest 100 eligible observations in memory, up to 100,000 characters of source-node text per observation. The Copy diagnostics report includes that text, which may contain private page or conversation content. Anyone you share the copied report with can read it. Clear history erases the observation log and counters. Shouter does not write this log to disk or transmit it. Events dropped by the 500 ms rate limit are recorded as skipped, and their source text is not read. A command is recognised only if its complete command line is present in one source node. Notifications, composer insertion, and Auto Follow are not connected."
             textSize = 14f
         })
         consent = CheckBox(this).apply {
@@ -217,7 +217,7 @@ class MainActivity : Activity() {
         appendLine("Auto Follow: " + autoFollowState)
         appendLine("Diagnostic service connected: " + DiagnosticObserverStatus.serviceConnected)
         appendLine()
-        appendLine("OBSERVATIONS (latest 25; source text capped at 100,000 characters each)")
+        appendLine("OBSERVATIONS (latest 100; source text capped at 100,000 characters each)")
         val observations = DiagnosticObserverStatus.observationsSnapshot()
         if (observations.isEmpty()) appendLine("No eligible accessibility observations recorded.")
         observations.forEachIndexed { index, observation ->
@@ -241,7 +241,7 @@ class MainActivity : Activity() {
         appendLine("Recognized NotifyButContinue: " + DiagnosticObserverStatus.notifyButContinueCommandsRecognized)
         appendLine()
         appendLine("Privacy: this copied report contains observed source-node text and may include private content.")
-        appendLine("The in-app observation log is memory-only, bounded to 25 entries, and cleared by Clear history.")
+        appendLine("The in-app observation log is memory-only, bounded to 100 entries, and cleared by Clear history.")
     }
 
     private fun eventTypeLabel(value: Int): String =
