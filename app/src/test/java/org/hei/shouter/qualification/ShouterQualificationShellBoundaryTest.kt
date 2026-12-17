@@ -113,13 +113,15 @@ class ShouterQualificationShellBoundaryTest {
         val notifications = FakeNotifications()
         val composer = FakeComposer()
         val follow = FakeAutoFollow()
+        val observation = FakeObservation(snapshot("//Shouter-NotifyOwner (done)"))
         val shell = shell(
-            FakeObservation(snapshot("//Shouter-NotifyOwner (done)")),
+            observation,
             notifications, composer, follow,
             ShouterRuntimeState(masterEnabled = false, autoFollowEnabled = true)
         )
 
-        assertTrue(shell.processNextSnapshot() is ShellProcessResult.Applied)
+        assertTrue(shell.processNextSnapshot() is ShellProcessResult.NoCommand)
+        assertEquals(0, observation.reads)
         assertTrue(notifications.bodies.isEmpty())
         assertTrue(composer.insertions.isEmpty())
         assertEquals(0, follow.contentFollows)
@@ -128,7 +130,7 @@ class ShouterQualificationShellBoundaryTest {
         assertTrue(shell.state.autoFollowEnabled)
     }
 
-    @Test fun notifyOwnerTurnsOffOnlyAfterSuccessfulLocalPost() {
+    @Test fun notifyOwnerTurnsOffAfterEveryNotificationAttempt() {
         val notifications = FakeNotifications(NotificationPostResult.POSTED)
         val shell = shell(
             FakeObservation(snapshot("//Shouter-NotifyOwner (App is complete)")),
@@ -142,7 +144,7 @@ class ShouterQualificationShellBoundaryTest {
         assertTrue(shell.state.autoFollowEnabled)
     }
 
-    @Test fun notifyOwnerFailureIsSurfacedWithoutInventingShutdownPolicy() {
+    @Test fun notifyOwnerDenialAndFailureAlsoTurnMasterOff() {
         listOf(NotificationPostResult.DENIED, NotificationPostResult.FAILED).forEach { failure ->
             val notifications = FakeNotifications(failure)
             val shell = shell(
@@ -151,12 +153,10 @@ class ShouterQualificationShellBoundaryTest {
                 state = ShouterRuntimeState(true, true)
             )
 
-            assertEquals(
-                ShellProcessResult.OwnerDecisionRequiredAfterNotifyFailure,
-                shell.processNextSnapshot()
-            )
+            assertTrue(shell.processNextSnapshot() is ShellProcessResult.Applied)
             assertEquals(listOf("App is complete"), notifications.bodies)
-            assertTrue(shell.state.masterEnabled)
+            assertFalse(shell.state.masterEnabled)
+            assertTrue(shell.state.autoFollowEnabled)
         }
     }
 
@@ -175,13 +175,17 @@ class ShouterQualificationShellBoundaryTest {
         assertTrue(shell.state.masterEnabled)
     }
 
+    @Test fun freshRuntimeStateDefaultsMasterOff() {
+        assertFalse(ShouterRuntimeState().masterEnabled)
+    }
+
     @Test fun shellRequiresExplicitInitialStateAndUsesReadOnlyContentPort() {
         // The observation contract intentionally exposes only nextSnapshot().
         val methods = ConversationContentPort::class.java.methods.map { it.name }
         assertEquals(listOf("nextSnapshot"), methods.toList())
 
-        // Initial state is supplied explicitly; this class does not choose a
-        // fresh-install default or migrate the legacy pause preference.
+        // The shell requires explicit runtime state; fresh-install defaults
+        // and legacy migration are covered by the state-core tests.
         val shell = shell(FakeObservation(null), state = ShouterRuntimeState(false, true))
         assertEquals(ShellProcessResult.NoSnapshot, shell.processNextSnapshot())
         assertFalse(shell.state.masterEnabled)
