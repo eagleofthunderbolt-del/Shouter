@@ -6,13 +6,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShouterCommandIngressTest {
-    private class MutableClearanceGate(var cleared: Boolean = false) : OwnerClearanceGate {
+    private class MutableClearanceGate(
+        var decision: OwnerClearanceDecision = OwnerClearanceDecision.AUTHENTICATION_FAILED
+    ) : OwnerClearanceGate {
         var attempts: Int = 0
             private set
 
-        override fun consumeExplicitOwnerClearance(): Boolean {
+        override fun consumeFreshSuccessfulD2Authentication(): OwnerClearanceDecision {
             attempts += 1
-            return cleared.also { cleared = false }
+            return decision.also {
+                decision = OwnerClearanceDecision.AUTHENTICATION_RESULT_REPLAYED
+            }
         }
     }
 
@@ -228,14 +232,14 @@ class ShouterCommandIngressTest {
         val gate = MutableClearanceGate()
         val ingress = ingress(gate)
         ingress.accept(observation("Shouter-NotifyOwner"))
-        gate.cleared = true
+        gate.decision = OwnerClearanceDecision.FRESH_SUCCESSFUL_SYSTEM_AUTHENTICATION
 
         assertEquals(
             ShouterOwnerResumeResult.Resumed,
             ingress.resumeAfterExplicitOwnerClearance()
         )
         assertFalse(ingress.isPausedForOwner)
-        assertFalse(gate.cleared)
+        assertEquals(OwnerClearanceDecision.AUTHENTICATION_RESULT_REPLAYED, gate.decision)
         assertEquals(1, gate.attempts)
 
         assertEquals(
@@ -261,7 +265,7 @@ class ShouterCommandIngressTest {
         )
         assertTrue(ingress.isPausedForOwner)
         assertEquals(0, gate.attempts)
-        assertTrue(gate.cleared)
+        assertEquals(OwnerClearanceDecision.FRESH_SUCCESSFUL_SYSTEM_AUTHENTICATION, gate.decision)
     }
 
     @Test fun rejectedExplicitOwnerResumeLeavesPauseLatched() {
@@ -297,6 +301,49 @@ class ShouterCommandIngressTest {
         )
         assertEquals(0, gate.attempts)
         assertTrue(gate.cleared)
+    }
+
+
+    @Test fun onlyFreshSuccessfulD2AuthenticationCanReleasePause() {
+        val rejectedDecisions = listOf(
+            OwnerClearanceDecision.AUTHENTICATION_FAILED,
+            OwnerClearanceDecision.AUTHENTICATION_CANCELLED,
+            OwnerClearanceDecision.AUTHENTICATOR_UNAVAILABLE,
+            OwnerClearanceDecision.AUTHENTICATION_RESULT_STALE,
+            OwnerClearanceDecision.AUTHENTICATION_RESULT_REPLAYED
+        )
+
+        rejectedDecisions.forEach { decision ->
+            val gate = MutableClearanceGate(decision)
+            val ingress = ingress(gate)
+            ingress.accept(observation("Shouter-NotifyOwner"))
+
+            assertEquals(
+                ShouterOwnerResumeResult.AuthenticationRejected,
+                ingress.resumeAfterExplicitOwnerClearance()
+            )
+            assertTrue("Pause must remain latched for $decision", ingress.isPausedForOwner)
+            assertEquals(1, gate.attempts)
+        }
+    }
+
+    @Test fun freshSuccessfulD2AuthenticationIsConsumedOnce() {
+        val gate = MutableClearanceGate(
+            OwnerClearanceDecision.FRESH_SUCCESSFUL_SYSTEM_AUTHENTICATION
+        )
+        val ingress = ingress(gate)
+        ingress.accept(observation("Shouter-NotifyOwner"))
+
+        assertEquals(
+            ShouterOwnerResumeResult.Resumed,
+            ingress.resumeAfterExplicitOwnerClearance()
+        )
+        assertFalse(ingress.isPausedForOwner)
+        assertEquals(1, gate.attempts)
+        assertEquals(
+            OwnerClearanceDecision.AUTHENTICATION_RESULT_REPLAYED,
+            gate.decision
+        )
     }
 
     @Test fun pauseRemainsLatchedAcrossMultipleConfirmedCommandsWithoutClearance() {
