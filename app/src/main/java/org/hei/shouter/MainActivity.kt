@@ -1,175 +1,140 @@
 package org.hei.shouter
 
-import android.accessibilityservice.AccessibilityServiceInfo
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
-import org.hei.shouter.core.ShouterCommandIngress
-import org.hei.shouter.core.ShouterExecutionResult
-import org.hei.shouter.core.ShouterIngressResult
-import org.hei.shouter.core.ShouterObservationDisposition
-import org.hei.shouter.core.ShouterObservationSource
-import org.hei.shouter.core.TerminalCommandObservation
 import org.hei.shouter.platform.ChatGptAccessibilityService
-import org.hei.shouter.platform.OwnerNotificationDelivery
-import org.hei.shouter.platform.OwnerNotificationDeliveryResult
-import org.hei.shouter.platform.SharedPreferencesOwnerPauseStore
+import org.hei.shouter.platform.ShouterRuntimePreferences
 
-/** Local integration exerciser and opt-in Android observer status surface. */
+/** Owner control surface for the integrated Shouter Android runtime. */
 class MainActivity : Activity() {
-    private lateinit var pauseStore: SharedPreferencesOwnerPauseStore
-    private lateinit var ingress: ShouterCommandIngress
-    private lateinit var notificationDelivery: OwnerNotificationDelivery
+    private lateinit var preferences: ShouterRuntimePreferences
+    private lateinit var masterSwitch: Switch
+    private lateinit var autoFollowSwitch: Switch
     private lateinit var status: TextView
-    private lateinit var output: TextView
+    private var updatingControls = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        pauseStore = SharedPreferencesOwnerPauseStore(this)
-        ingress = ShouterCommandIngress(pauseStore)
-        notificationDelivery = OwnerNotificationDelivery(this)
+        preferences = ShouterRuntimePreferences(this).also { it.migrateLegacyStateIfNeeded() }
 
-        val root = LinearLayout(this).apply {
+        val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(24, 32, 24, 24)
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
+            setPadding(28, 32, 28, 28)
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        root.addView(TextView(this).apply {
-            text = "Shouter · Android integration"
-            textSize = 23f
+        content.addView(TextView(this).apply {
+            text = "Shouter"
+            textSize = 30f
         })
-        root.addView(TextView(this).apply {
-            text = "ChatGPT observation is opt-in. Accessibility events cannot prove response completion or terminal finality, so observed text is never executed as a command."
-            textSize = 14f
-            setPadding(0, 8, 0, 16)
+        content.addView(TextView(this).apply {
+            text = "Control command handling and independent Auto Follow for ChatGPT Android."
+            textSize = 15f
+            setPadding(0, 8, 0, 24)
         })
-        status = TextView(this).apply {
-            textSize = 18f
-            setPadding(0, 16, 0, 16)
-        }
-        output = TextView(this).apply {
-            textSize = 16f
-            setPadding(0, 8, 0, 16)
-        }
-        root.addView(status)
-        root.addView(output)
-        root.addView(Button(this).apply {
-            text = "Configure ChatGPT observer"
-            setOnClickListener {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }
-        })
-        root.addView(commandButton("Exercise Shouter-ImDeactivating", "Shouter-ImDeactivating"))
-        root.addView(commandButton("Exercise Shouter-NotifyOwner", "Shouter-NotifyOwner"))
-        root.addView(commandButton("Exercise Shouter-NotifyButContinue", "Shouter-NotifyButContinue"))
-        root.addView(Button(this).apply {
-            text = "Grant explicit Owner clearance"
-            setOnClickListener {
-                val granted = pauseStore.grantExplicitOwnerClearance()
-                output.text = if (granted) {
-                    "One-shot clearance recorded. It will be consumed by the next confirmed command."
-                } else {
-                    "No active Owner pause to clear."
+
+        masterSwitch = Switch(this).apply {
+            text = "Shouter master"
+            textSize = 19f
+            setOnCheckedChangeListener { _, checked ->
+                if (!updatingControls) {
+                    preferences.setMasterEnabled(checked)
+                    refreshStatus()
                 }
-                refreshState()
+            }
+        }
+        autoFollowSwitch = Switch(this).apply {
+            text = "Auto Follow"
+            textSize = 19f
+            setOnCheckedChangeListener { _, checked ->
+                if (!updatingControls) {
+                    preferences.setAutoFollowEnabled(checked)
+                    refreshStatus()
+                }
+            }
+        }
+        content.addView(masterSwitch)
+        content.addView(autoFollowSwitch)
+        content.addView(TextView(this).apply {
+            text = "Auto Follow is stored independently. Master OFF suspends its actions without clearing the preference."
+            textSize = 13f
+            setPadding(0, 4, 0, 18)
+        })
+
+        status = TextView(this).apply {
+            textSize = 15f
+            setPadding(0, 12, 0, 20)
+        }
+        content.addView(status)
+        content.addView(Button(this).apply {
+            text = "Enable ChatGPT accessibility service"
+            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        })
+        content.addView(Button(this).apply {
+            text = "Grant notification permission"
+            setOnClickListener {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+                else refreshStatus()
             }
         })
-        root.addView(Button(this).apply {
-            text = "Test Owner notification"
-            setOnClickListener { output.text = describeDelivery(notificationDelivery.deliver()) }
+        content.addView(TextView(this).apply {
+            text = "Shouter reads visible ChatGPT Android content only while master is ON. Commands must be standalone lines beginning exactly with > //Shouter-. A message with multiple active commands is rejected. Composer insertion never sends the message."
+            textSize = 13f
+            setPadding(0, 20, 0, 0)
         })
-        setContentView(root)
-        refreshState()
+
+        val scroll = ScrollView(this).apply { addView(content) }
+        setContentView(scroll)
+        refreshStatus()
     }
 
     override fun onResume() {
         super.onResume()
-        ChatGptAccessibilityService.observer = { _, nodeCount, truncated ->
-            // Captured response text is transient and never rendered or persisted.
-            runOnUiThread {
-                val scanStatus = if (truncated) ", scan bounded" else ""
-                output.text = "ChatGPT activity observed ($nodeCount nodes$scanStatus). " +
-                    "Completion and terminal finality remain ambiguous; no command executed."
-            }
-        }
-        refreshState()
+        refreshStatus()
     }
 
-    override fun onPause() {
-        ChatGptAccessibilityService.observer = null
-        super.onPause()
+    private fun refreshStatus() {
+        updatingControls = true
+        masterSwitch.isChecked = preferences.masterEnabled()
+        autoFollowSwitch.isChecked = preferences.autoFollowEnabled()
+        updatingControls = false
+        val accessibilityOn = isChatGptObserverEnabled()
+        val notificationsAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        status.text = buildString {
+            append("Master: ")
+            append(if (preferences.masterEnabled()) "ON" else "OFF")
+            append("\nAuto Follow preference: ")
+            append(if (preferences.autoFollowEnabled()) "ON" else "OFF")
+            append("\nChatGPT observer: ")
+            append(if (accessibilityOn) "enabled" else "not enabled")
+            append("\nNotifications: ")
+            append(if (notificationsAllowed) "permission granted" else "permission not granted")
+        }
     }
 
     private fun isChatGptObserverEnabled(): Boolean {
         val manager = getSystemService(ACCESSIBILITY_SERVICE) as AccessibilityManager
-        return manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
-            .any { info ->
-                info.resolveInfo.serviceInfo.packageName == packageName &&
-                    info.resolveInfo.serviceInfo.name == ChatGptAccessibilityService::class.java.name
-            }
-    }
-
-    private fun commandButton(label: String, command: String): Button =
-        Button(this).apply {
-            text = label
-            setOnClickListener {
-                val result = ingress.accept(
-                    TerminalCommandObservation(
-                        source = ShouterObservationSource.TEST,
-                        responseText = command,
-                        responseCompletion = ShouterObservationDisposition.CONFIRMED,
-                        terminalFinality = ShouterObservationDisposition.CONFIRMED
-                    )
-                )
-                output.text = when (result) {
-                    is ShouterIngressResult.Processed -> when (val action = result.result) {
-                        is ShouterExecutionResult.ReactivationRequested ->
-                            "Local result: " + action.responseText
-                        is ShouterExecutionResult.OwnerNotificationRequested -> {
-                            val delivery = notificationDelivery.deliver()
-                            "Owner notification requested. Pause=" +
-                                action.pauseSubsequentCommands + ". " + describeDelivery(delivery)
-                        }
-                        is ShouterExecutionResult.CommandSuppressedWhilePaused ->
-                            "Command suppressed while Owner pause is active: " + action.action
-                        ShouterExecutionResult.NoCommand -> "No command."
-                    }
-                    is ShouterIngressResult.NoCommand -> "No command."
-                    is ShouterIngressResult.NotConfirmed -> "Command not confirmed."
-                    is ShouterIngressResult.Ambiguous -> "Command observation ambiguous."
-                }
-                refreshState()
-            }
-        }
-
-    private fun describeDelivery(result: OwnerNotificationDeliveryResult): String =
-        when (result) {
-            OwnerNotificationDeliveryResult.SubmittedToSystem ->
-                "Notification submitted to Android. Display and receipt depend on system settings."
-            OwnerNotificationDeliveryResult.PermissionNotGranted ->
-                "Not delivered: Android notification permission is not granted. Enable it in system settings."
-            OwnerNotificationDeliveryResult.NotificationsDisabled ->
-                "Not delivered: notifications are disabled for Shouter in Android settings."
-            is OwnerNotificationDeliveryResult.Failed ->
-                "Notification delivery failed: " + result.reason
-        }
-
-    private fun refreshState() {
-        status.text = buildString {
-            append(if (ingress.isPausedForOwner) "OWNER PAUSE ACTIVE · persisted" else "OWNER PAUSE INACTIVE")
-            append("\nChatGPT observer: ")
-            append(if (isChatGptObserverEnabled()) "enabled" else "not enabled")
+        return manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).any { info ->
+            info.resolveInfo.serviceInfo.packageName == packageName &&
+                info.resolveInfo.serviceInfo.name == ChatGptAccessibilityService::class.java.name
         }
     }
+
+    companion object { private const val REQUEST_NOTIFICATIONS = 41 }
 }
