@@ -6,9 +6,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShouterQualificationShellBoundaryTest {
-    private class FakeObservation(var next: AssistantMessageSnapshot?) : AssistantSnapshotPort {
+    private class FakeObservation(var next: ChatMessageSnapshot?) : MessageSnapshotPort {
         var reads = 0
-        override fun nextSnapshot(): AssistantMessageSnapshot? {
+        override fun nextSnapshot(): ChatMessageSnapshot? {
             reads++
             return next
         }
@@ -41,12 +41,8 @@ class ShouterQualificationShellBoundaryTest {
 
     private fun snapshot(
         text: String,
-        surface: SnapshotSurface = SnapshotSurface.CHATGPT_ANDROID,
-        messageId: String = "assistant-message-1",
-        author: SnapshotAuthor = SnapshotAuthor.ASSISTANT,
-        designated: Boolean = true,
-        captured: Boolean = true
-    ) = AssistantMessageSnapshot(surface, messageId, author, designated, captured, text)
+        author: MessageAuthor = MessageAuthor.ASSISTANT
+    ) = ChatMessageSnapshot(author, text)
 
     private fun shell(
         observation: FakeObservation,
@@ -56,7 +52,7 @@ class ShouterQualificationShellBoundaryTest {
         state: ShouterRuntimeState
     ) = ShouterQualificationShell(observation, notifications, composer, follow, state)
 
-    @Test fun shellReadsOnlySnapshotPortAndUsesExactNotificationPayload() {
+    @Test fun shellReadsMessageSnapshotAndUsesExactNotificationPayload() {
         val observation = FakeObservation(snapshot(
             "assistant preface\n//Shouter-NotifyButContinue (New task received)\nassistant suffix"
         ))
@@ -74,28 +70,24 @@ class ShouterQualificationShellBoundaryTest {
         assertTrue(shell.state.masterEnabled)
     }
 
-    @Test fun untrustedSnapshotsNeverReachCommandOrEffectPorts() {
-        val invalid = listOf(
-            snapshot("//Shouter-NotifyOwner (x)", surface = SnapshotSurface.UNKNOWN),
-            snapshot("//Shouter-NotifyOwner (x)", messageId = " "),
-            snapshot("//Shouter-NotifyOwner (x)", author = SnapshotAuthor.USER),
-            snapshot("//Shouter-NotifyOwner (x)", author = SnapshotAuthor.UNKNOWN),
-            snapshot("//Shouter-NotifyOwner (x)", designated = false),
-            snapshot("//Shouter-NotifyOwner (x)", captured = false)
+    @Test fun userMessagesAreIgnoredBeforeCommandParsingOrEffects() {
+        val notifications = FakeNotifications()
+        val composer = FakeComposer()
+        val follow = FakeAutoFollow()
+        val shell = shell(
+            FakeObservation(snapshot(
+                "//Shouter-NotifyOwner (user supplied command-like text)",
+                author = MessageAuthor.USER
+            )),
+            notifications, composer, follow, ShouterRuntimeState(true, true)
         )
-        invalid.forEach { item ->
-            val notifications = FakeNotifications()
-            val composer = FakeComposer()
-            val follow = FakeAutoFollow()
-            val shell = shell(FakeObservation(item), notifications, composer, follow, ShouterRuntimeState(true, true))
 
-            assertEquals(ShellProcessResult.IgnoredUntrustedSnapshot, shell.processNextSnapshot())
-            assertTrue(notifications.bodies.isEmpty())
-            assertTrue(composer.insertions.isEmpty())
-            assertEquals(0, follow.contentFollows)
-            assertEquals(0, follow.composerFollows)
-            assertTrue(shell.state.masterEnabled)
-        }
+        assertEquals(ShellProcessResult.IgnoredUserMessage, shell.processNextSnapshot())
+        assertTrue(notifications.bodies.isEmpty())
+        assertTrue(composer.insertions.isEmpty())
+        assertEquals(0, follow.contentFollows)
+        assertEquals(0, follow.composerFollows)
+        assertTrue(shell.state.masterEnabled)
     }
 
     @Test fun imDeactivatingRequestsExactComposerTextAndConditionalFollow() {
@@ -189,10 +181,9 @@ class ShouterQualificationShellBoundaryTest {
         assertTrue(shell.state.masterEnabled)
     }
 
-    @Test fun shellRequiresExplicitInitialStateAndContainsNoLiveObserverImplementation() {
+    @Test fun shellRequiresExplicitInitialStateAndUsesReadOnlyMessagePort() {
         // The observation contract intentionally exposes only nextSnapshot().
-        // No start/enable/permission operation exists on this task's port.
-        val methods = AssistantSnapshotPort::class.java.methods.map { it.name }
+        val methods = MessageSnapshotPort::class.java.methods.map { it.name }
         assertEquals(listOf("nextSnapshot"), methods.toList())
 
         // Initial state is supplied explicitly; this class does not choose a
