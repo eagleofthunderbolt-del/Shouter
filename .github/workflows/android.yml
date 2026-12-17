@@ -41,6 +41,17 @@ jobs:
         run: |
           gradle testDebugUnitTest assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "app/build/outputs/apk/debug/Shouter-Pilot-${GITHUB_RUN_NUMBER}.apk"
+      - name: Verify APK package identity and signing
+        run: |
+          APK="app/build/outputs/apk/debug/Shouter-Pilot-${GITHUB_RUN_NUMBER}.apk"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$AAPT" && test -x "$AAPT"
+          test -n "$APKSIGNER" && test -x "$APKSIGNER"
+          "$AAPT" dump badging "$APK" | grep -F "package: name='org.hei.shouter.pilot'"
+          "$APKSIGNER" verify --print-certs "$APK" | tee /tmp/shouter-apk-signature.txt
+          grep -F "Signer #1 certificate SHA-256 digest:" /tmp/shouter-apk-signature.txt
+          test -s "$HOME/.android/debug.keystore"
       - name: Upload uniquely named pilot APK
         if: success()
         uses: actions/upload-artifact@v4
