@@ -53,7 +53,7 @@ class ShouterQualificationShellBoundaryTest {
 
     @Test fun conversationContentIsPassedDirectlyToParser() {
         val observation = FakeObservation(snapshot(
-            "conversation text before\n//Shouter-NotifyButContinue (New task received)\nconversation text after"
+            "conversation text before\n> //Shouter-NotifyButContinue (New task received)\nconversation text after"
         ))
         val notifications = FakeNotifications()
         val composer = FakeComposer()
@@ -91,7 +91,7 @@ class ShouterQualificationShellBoundaryTest {
         val composer = FakeComposer()
         val follow = FakeAutoFollow()
         val shell = shell(
-            FakeObservation(snapshot("before\n//Shouter-ImDeactivating\nafter")),
+            FakeObservation(snapshot("before\n> //Shouter-ImDeactivating\nafter")),
             notifications, composer, follow, ShouterRuntimeState(true, true)
         )
 
@@ -102,7 +102,7 @@ class ShouterQualificationShellBoundaryTest {
 
         val noFollow = FakeAutoFollow()
         val disabledShell = shell(
-            FakeObservation(snapshot("//Shouter-ImDeactivating")),
+            FakeObservation(snapshot("> //Shouter-ImDeactivating")),
             composer = FakeComposer(),
             follow = noFollow,
             state = ShouterRuntimeState(masterEnabled = true, autoFollowEnabled = false)
@@ -115,7 +115,7 @@ class ShouterQualificationShellBoundaryTest {
         val notifications = FakeNotifications()
         val composer = FakeComposer()
         val follow = FakeAutoFollow()
-        val observation = FakeObservation(snapshot("//Shouter-NotifyOwner (done)"))
+        val observation = FakeObservation(snapshot("> //Shouter-NotifyOwner (done)"))
         val shell = shell(
             observation,
             notifications, composer, follow,
@@ -135,7 +135,7 @@ class ShouterQualificationShellBoundaryTest {
     @Test fun notifyOwnerTurnsOffAfterEveryNotificationAttempt() {
         val notifications = FakeNotifications(NotificationPostResult.POSTED)
         val shell = shell(
-            FakeObservation(snapshot("//Shouter-NotifyOwner (App is complete)")),
+            FakeObservation(snapshot("> //Shouter-NotifyOwner (App is complete)")),
             notifications,
             state = ShouterRuntimeState(true, true)
         )
@@ -156,7 +156,7 @@ class ShouterQualificationShellBoundaryTest {
         listOf(NotificationPostResult.DENIED, NotificationPostResult.FAILED).forEach { failure ->
             val notifications = FakeNotifications(failure)
             val shell = shell(
-                FakeObservation(snapshot("//Shouter-NotifyOwner (App is complete)")),
+                FakeObservation(snapshot("> //Shouter-NotifyOwner (App is complete)")),
                 notifications,
                 state = ShouterRuntimeState(true, true)
             )
@@ -177,7 +177,7 @@ class ShouterQualificationShellBoundaryTest {
     @Test fun notifyOwnerTurnsOffWhenNotificationPortThrows() {
         val notifications = FakeNotifications().apply { throwsOnPost = true }
         val shell = shell(
-            FakeObservation(snapshot("//Shouter-NotifyOwner (App is complete)")),
+            FakeObservation(snapshot("> //Shouter-NotifyOwner (App is complete)")),
             notifications,
             state = ShouterRuntimeState(true, true)
         )
@@ -195,7 +195,7 @@ class ShouterQualificationShellBoundaryTest {
     @Test fun notifyButContinuePostFailureDoesNotChangeMasterState() {
         val notifications = FakeNotifications(NotificationPostResult.DENIED)
         val shell = shell(
-            FakeObservation(snapshot("//Shouter-NotifyButContinue (New task received)")),
+            FakeObservation(snapshot("> //Shouter-NotifyButContinue (New task received)")),
             notifications,
             state = ShouterRuntimeState(true, true)
         )
