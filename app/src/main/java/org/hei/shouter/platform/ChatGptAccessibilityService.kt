@@ -164,6 +164,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
                 putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, start + ACTIVATION_TEXT.length)
             }
             target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, cursor)
+            autoFollowController.onComposerInsertionCompleted()
         }
     }
 

@@ -56,6 +56,7 @@ class OwnerNotificationDeliveryTest {
         assertEquals("Shouter needs your attention", extras.getCharSequence(android.app.Notification.EXTRA_TITLE))
         assertEquals(OwnerNotificationDelivery.GENERIC_NOTIFICATION_TEXT,
             extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
+        assertEquals(null, extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT))
         assertFalse(renderedText.contains("Integration test notification payload"))
         assertTrue(renderedText.contains(OwnerNotificationDelivery.GENERIC_NOTIFICATION_TEXT))
     }
