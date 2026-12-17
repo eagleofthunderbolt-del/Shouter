@@ -7,7 +7,8 @@ Status: **QUALIFICATION EVIDENCE ONLY**. This candidate is not wired into the ap
 - Master Shouter ON/OFF. Master OFF suppresses observation-driven actions, notifications, composer insertion and Auto Follow.
 - Auto Follow has an independent ON/OFF preference. Master OFF overrides it.
 - Commands use the literal // prefix immediately before the command name.
-- A command must occupy a complete line anywhere in the designated assistant-authored message. Assistant text may appear before or after it (Owner decision: Option B, 2026-12-17).
+- Shouter inspects the conversation-content snapshot it receives directly; there is no separate author/source classification layer (Owner clarification, 2026-12-17).
+- A command must occupy a complete standalone line at column zero anywhere in the conversation-content snapshot. Other conversation text may appear before or after it (Owner decision: Option B, 2026-12-17).
 - //Shouter-NotifyButContinue (text) requests a notification containing exactly the parenthesized payload and leaves master ON.
 - //Shouter-NotifyOwner (text) requests the payload notification first, then turns master OFF.
 - //Shouter-ImDeactivating requests insertion of exactly "Wake up and read".
@@ -16,7 +17,7 @@ Status: **QUALIFICATION EVIDENCE ONLY**. This candidate is not wired into the ap
 
 ## Candidate grammar
 
-The parser recognizes exactly one command line in a designated assistant-authored message. The command must occupy the complete line, with no leading or trailing non-command text on that line; other assistant text may precede or follow it. Inline mentions embedded in prose are not commands. Multiple command lines in one message are rejected as ambiguous.
+The parser recognizes exactly one command line in a conversation-content snapshot. The command must occupy the complete line at column zero, with no leading or trailing non-command text on that line; other conversation text may precede or follow it. Inline mentions embedded in prose are not commands. Multiple command lines in one message are rejected as ambiguous.
 
 A notification payload must be nonblank and enclosed in one balanced outer pair of parentheses. Inner parentheses are preserved as payload text and must balance; unmatched closing/opening delimiters, multiple top-level parenthesized groups and trailing text after a closed payload are rejected. Unknown or malformed //Shouter- lines are rejected. No response-completion or generation-finality signal is required.
 
