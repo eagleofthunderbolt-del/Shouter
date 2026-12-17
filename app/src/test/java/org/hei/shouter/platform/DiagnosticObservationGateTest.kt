@@ -45,6 +45,35 @@ class DiagnosticObservationGateTest {
         )
     }
 
+    @Test fun preferenceReadFailureFailsClosed() {
+        assertFalse(
+            DiagnosticObservationGate.preferencesAllowObservation(
+                readMasterEnabled = { throw IllegalStateException("preference read failed") },
+                readDisclosureAccepted = { true }
+            )
+        )
+    }
+
+    @Test fun disclosureReadFailureFailsClosed() {
+        assertFalse(
+            DiagnosticObservationGate.preferencesAllowObservation(
+                readMasterEnabled = { true },
+                readDisclosureAccepted = { throw IllegalStateException("preference read failed") }
+            )
+        )
+    }
+
+    @Test fun masterOffDoesNotReadDisclosurePreference() {
+        var disclosureRead = false
+        assertFalse(
+            DiagnosticObservationGate.preferencesAllowObservation(
+                readMasterEnabled = { false },
+                readDisclosureAccepted = { disclosureRead = true; true }
+            )
+        )
+        assertFalse(disclosureRead)
+    }
+
     @Test fun acceptsOnlyExplicitlyEnabledAndConsentedChatGptEvents() {
         assertTrue(
             DiagnosticObservationGate.accepts(
