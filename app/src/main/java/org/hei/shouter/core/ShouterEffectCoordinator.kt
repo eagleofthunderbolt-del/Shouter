@@ -39,6 +39,14 @@ fun interface ShouterComposerPort {
     fun requestTextInsertion(text: String): ComposerRequestOutcome
 }
 
+/** Optional composer port that can restrict insertion to the app that emitted the command. */
+interface ShouterOriginAwareComposerPort : ShouterComposerPort {
+    fun requestTextInsertion(text: String, origin: CommandOrigin): ComposerRequestOutcome
+
+    override fun requestTextInsertion(text: String): ComposerRequestOutcome =
+        ComposerRequestOutcome.REJECTED
+}
+
 sealed interface ShouterEffectResult {
     data object MasterOff : ShouterEffectResult
     data object NoCommand : ShouterEffectResult
@@ -100,7 +108,7 @@ class ShouterEffectCoordinator(
     fun process(envelope: CommandEnvelope): ShouterCommandExecution {
         val result = when {
             sessionDisabled || !masterEnabledSafely() -> ShouterEffectResult.MasterOff
-            envelope.command is CommandParseResult.Recognized -> execute(envelope.command)
+            envelope.command is CommandParseResult.Recognized -> execute(envelope.command, envelope.origin)
             envelope.command is CommandParseResult.Rejected -> ShouterEffectResult.Rejected(envelope.command.reason)
             else -> ShouterEffectResult.NoCommand
         }
@@ -112,11 +120,15 @@ class ShouterEffectCoordinator(
         )
     }
 
-    private fun execute(command: CommandParseResult.Recognized): ShouterEffectResult =
+    private fun execute(command: CommandParseResult.Recognized, origin: CommandOrigin? = null): ShouterEffectResult =
         when (command.action) {
             ShouterAction.INSERT_ACTIVATION_TEXT -> {
                 val outcome = try {
-                    composer.requestTextInsertion(ACTIVATION_TEXT)
+                    if (origin != null && composer is ShouterOriginAwareComposerPort) {
+                        composer.requestTextInsertion(ACTIVATION_TEXT, origin)
+                    } else {
+                        composer.requestTextInsertion(ACTIVATION_TEXT)
+                    }
                 } catch (_: RuntimeException) {
                     ComposerRequestOutcome.FAILED
                 }
