@@ -154,6 +154,24 @@ class DiagnosticServiceManifestTest {
     }
 
     @Test
+    fun oldDisclosureConsentIsInvalidatedAndNewAcceptanceKeepsMasterOff() {
+        resetOwnerPreferences()
+        context.getSharedPreferences("shouter_runtime", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("accessibility_disclosure_accepted", true)
+            .putBoolean("master_enabled", true)
+            .commit()
+
+        val preferences = ShouterRuntimePreferences(context)
+        assertFalse(preferences.accessibilityDisclosureAccepted())
+        assertFalse(preferences.masterEnabled())
+
+        preferences.setAccessibilityDisclosureAccepted(true)
+        assertTrue(preferences.accessibilityDisclosureAccepted())
+        assertFalse(preferences.masterEnabled())
+    }
+
+    @Test
     fun autoFollowRequiresAnExplicitChoiceAndPersistsBothValues() {
         resetOwnerPreferences()
         val activity = instrumentation.startActivitySync(
