@@ -1,10 +1,55 @@
 # SHOUTER-T-002 implementation traceability
 
-## Current authoritative status — 2026-12-16
+## Current authoritative status — 2026-12-17 (supersedes stale status below)
 
-Live branch-tip, CI, and review timestamps are maintained in the PR #7 authoritative live-status block. This file intentionally uses a date-only heading so its status label cannot become stale relative to the commit timestamp.
+This current-state section supersedes all earlier status statements in the retained historical material below. Historical records are preserved unchanged for audit.
 
-This is the sole current-state summary. Historical snapshots below are retained for audit and superseded for current status.
+### Corrective implementation and independent review
+- Original PR #7 remains OPEN / DRAFT / UNMERGED at `1f0f435c7c15fe314fb89e76cfa4a2843523bc79`. AI B's review of that original head remains **NOT ACCEPTED; changes required** because its public processor API bypassed ingress confirmation.
+- Corrective PR #8 remains OPEN / DRAFT / UNMERGED, mergeable=true, six changed files, stacked on PR #7. Its latest branch commit is a documentation-only traceability correction after the reviewed implementation commit; consult the PR for the live head SHA.
+- AI B submitted two GitHub review records on PR #8. Review `6380830565` accepted the platform-neutral T-002 code implementation at `a2328be9c07e3e356a7beef6b09a58dab2ed832d`; that scoped code acceptance remains intact. A later review `6386743922` withheld acceptance of the then-current documentation head `a0a0b188c0e266581ae289980c387fb1cdd73f5e` because its traceability text conflicted with the Owner correction and accepted PR #10 contract. AI A has now corrected the traceability document at `59a902fe046402fe65a43417bac2f156bbb53e13` and requested independent re-review; acceptance of this corrected PR head is pending. There are zero inline review threads.
+- The review verified the processor execution class is file-private and ingress-owned; public execution is available only through `accept(TerminalCommandObservation)`, requiring confirmed observation, known source identity, designated assistant-message scope and fully captured current message text under the later Owner correction and accepted PR #10 amendment; V01–V13 remain covered plus repeated-pause regression; and `versionName` is restored to `0.1.0` with `versionCode = 1`.
+- Workflow #141 / run `49910162246` completed SUCCESS on implementation commit `a2328be9c07e3e356a7beef6b09a58dab2ed832d`. Verify job `153820876950` passed setup, checkout, Java/Gradle setup, JVM unit tests, debug APK assembly and artifact upload. A subsequent documentation-only status correction was committed; its own workflow is separate and must not be conflated with #141.
+- Exact-head artifact `17049394895`, `shouter-debug-apk`, 820,597 bytes, SHA-256 `f655d3bb6e1dc8492585c9b26d7cf3bf6f7301bc31c14fbacbcb0dc0256f231e`, expires 2027-03-16. [Workflow #141](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49910162246) · [Artifact](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49910162246/artifacts/17049394895).
+- Earlier workflow #140 / run `49909517799` passed on code/test commit `2637b9e840d827f4e96f020881b383ac98cba81e`; its artifact is historical and is not substituted for exact-head workflow #141.
+- Exact latest-branch-head CI is now complete: workflow #143 / run `49911261728` passed on documentation-only head `c7f89fe081c02bc85e653fbd98441ed1cc8883f8`. Verify job `153824805139` passed JVM unit tests, debug APK assembly and artifact upload. Artifact `17051627263` (`shouter-debug-apk`), 820,598 bytes, SHA-256 `31fe09a6f5ea58e18794a8a4dcd8137b7a11fc95560fd872ab64f6147a5472a7`, expires 2027-03-16. [Workflow #143](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49911261728) · [Artifact](https://github.com/eagleofthunderbolt-del/Shouter/actions/runs/49911261728/artifacts/17051627263).
+
+No merge, release or deployment occurred.
+
+### T-002 acceptance boundary and evidence
+- **T-002 implementation is accepted by AI B at implementation commit `a2328be9c07e3e356a7beef6b09a58dab2ed832d`.** The subsequent change is documentation-only. The original PR #7 head remains not accepted as a standalone implementation.
+- CI establishes JVM unit tests, debug APK assembly and artifact upload only. It does not establish Android instrumentation, production notifications, durable pause/clearance, Chrome/Android producers, composer insertion, Auto Follow, background/split-screen behavior or real device/browser operation.
+- The current producer evidence requirement is the five-field command-observation contract recorded in the controlling amendment below: source identity, designated assistant-message text snapshot, observation disposition, designated assistant-message scope and text-capture disposition. Each platform producer must establish the designated message and full available text capture, and fail closed when source, scope or capture is unknown, mixed, clipped, truncated or ambiguous. Generation completion and whole-response finality are not prerequisites.
+- Production Owner notification delivery, durable pause across process death and explicit clearance, Chrome and ChatGPT Android integrations, guarded composer insertion, Auto Follow, Android lifecycle/background/split-screen behavior, and instrumentation/device testing remain outstanding integrated-product requirements.
+- The current in-memory pause is not production durability evidence. Automatic message submission remains disabled.
+- TC-003–TC-009 remain NOT PROMOTED / NOT ASSIGNED / NOT STARTED. The Owner's breadth-first integrated implementation direction controls sequencing but does not waive HEI task-start or action-specific gates.
+- No live external submission, message send, permission change, device installation, merge, release or deployment occurred.
+- Concept C logo/launcher integration remains deferred and is not a T-002 acceptance blocker.
+
+### Authoritative links
+- Repository: https://github.com/eagleofthunderbolt-del/Shouter
+- Original PR #7: https://github.com/eagleofthunderbolt-del/Shouter/pull/7
+- Corrective PR #8: https://github.com/eagleofthunderbolt-del/Shouter/pull/8
+
+---
+
+
+## HISTORICAL SNAPSHOT — SUPERSEDED (retained for audit)
+
+This section records an earlier checkpoint before AI B's corrective PR #8 review and before the latest branch-head CI. Its statements that PR #8 review was pending and that the correction was not accepted are historical only. The authoritative status is the current summary at the top of this file.
+
+### Latest corrective work
+- Corrective branch: `hei-pilot-002/shouter-ingress-boundary-fix`, based on reviewed PR #7 head `1f0f435c7c15fe314fb89e76cfa4a2843523bc79`.
+- The processor execution class is now file-private in `ShouterCommandIngress.kt`; the public `ShouterCommandProcessor` type and direct `process(String)` API have been removed. The public ingress constructs and owns the private processor, and command execution can only be reached through `accept(TerminalCommandObservation)`.
+- Processor behavior tests have been moved behind ingress observations. V01–V13 remain covered; an additional regression exercises repeated paused commands.
+- The unexplained `versionName` bump from `0.1.0` to `0.2.0` has been reverted; `versionCode` remains 1.
+- These commits are on a separate corrective branch. Exact-head push workflow #140 / run `49909517799` completed SUCCESS on `2637b9e840d827f4e96f020881b383ac98cba81e`; its verify job passed JVM unit tests, debug APK assembly and artifact upload. Artifact `17049658133` is 820,598 bytes, SHA-256 `1d5f20469e7af391088c5f10d73e947687592d333c53f408b649a3769be48016`, expires 2027-03-16. This is not Android instrumentation or device evidence.
+- Corrective PR #8 is OPEN / DRAFT / UNMERGED, six changed files, mergeable=true. No AI B review has been submitted on PR #8; independent review remains pending. The correction is not accepted yet.
+- Original PR #7 remains OPEN / DRAFT / UNMERGED and its implementation remains NOT ACCEPTED pending independent review of the correction.
+
+### Original PR #7 review state
+- GitHub PR review API has one submitted AI B review, state `COMMENTED`, with explicit disposition **NOT ACCEPTED; changes required**. There are zero inline review threads. The platform rejected `REQUEST_CHANGES` because the connected reviewer identity is also the PR author; the substantive disposition remains a comment, not acceptance.
+- Original PR #7 exact-head workflow #133 passed JVM unit tests and debug APK assembly only. It does not establish Android instrumentation or product integration evidence.
 
 ### Repository and disposition
 - Repository: https://github.com/eagleofthunderbolt-del/Shouter
@@ -13,7 +58,7 @@ This is the sole current-state summary. Historical snapshots below are retained 
 - Shared-ingress implementation commit: `41bdd9dcc6b800c0b9d12e90a8722ba416ca9e04`; executable ingress-test commit: `d93e808b4e012daf210ec49475c7ebf63f3730db`.
 - Shared contract v1.0 and the corrected vector classification are committed in the current branch history. The exact branch tip and its CI evidence are maintained in the PR #7 authoritative live-status block; this file does not embed the SHA of its own containing commit.
 - PR #7 remains OPEN / DRAFT / UNMERGED; GitHub reports `mergeable=true`. No merge, release, or deployment.
-- GitHub PR review API has zero submitted review records; AI B's independent dispositions are recorded in the Notion Task Record.
+- GitHub PR review API has one submitted AI B review (COMMENTED), explicitly NOT ACCEPTED; zero inline review threads. See the current review-state section above.
 
 ### Owner product contract
 - Shouter is command-driven: the AI appends a designated Shouter command at the end of its response; Shouter recognises it and performs its defined action.
@@ -27,7 +72,7 @@ This is the sole current-state summary. Historical snapshots below are retained 
 
 ### Implemented bounded core
 - `ShouterCommandParser.kt` parses configured exact terminal tokens and rejects malformed/ambiguous/non-terminal command-like text.
-- `ShouterCommandProcessor.kt` maps the three Owner-defined commands to the semantics above.
+- Command execution is implemented as a file-private processor in `ShouterCommandIngress.kt`; the separate `ShouterCommandProcessor.kt` contains only result types and the Owner-clearance gate contract. No public processor constructor or direct execution method is exposed.
 - `ShouterCommandIngress.kt` is the shared platform-neutral producer gate. It invokes the processor only when response completion and terminal finality are both explicitly `CONFIRMED`; `NOT_CONFIRMED` and `AMBIGUOUS` return without command action.
 - `docs/SHOUTER-CONTRACT-v1.0.md` freezes the semantic contract and vectors V01-V16. V01-V13 have executable JVM counterparts; V14-V16 are future platform acceptance vectors only.
 - `Shouter-ImDeactivating` produces the exact payload `Wake up and read`.
@@ -187,3 +232,53 @@ The following obligations remain mandatory:
 ### Reconciliation status
 
 AI B's architectural disposition is **ACCEPT WITH REQUIRED CHANGES**. This addendum incorporates the requested per-vector map, revised boundary, durable-pause transfer and retained correctness obligations. The Task Record is reconciled at the specification level subject to AI B's verification of this incorporated amendment. This is not acceptance of PR #7 or the Shouter product. PR #7 remains NOT ACCEPTED pending independent review of the revised traceability and implementation evidence.
+
+
+## Controlling Owner correction — observed-message contract (2026-12-17)
+
+This addendum is the current controlling T-002 contract for this traceability file. It implements the Owner's explicit correction and aligns this record with AI B's accepted PR #10 platform-neutral implementation at `df074c0b7aebf93f681bb416ac33ba7f92f89425`. It supersedes conflicting completion/finality wording in the earlier T-002 reconciliation addendum and any earlier review description. Those earlier passages remain unchanged as historical records; they are not current requirements.
+
+### Current five-field observation contract
+
+Every producer observation supplied to the shared ingress carries these five independently inspectable fields:
+
+1. **Source identity:** identifies the intended supported ChatGPT surface/source. Unknown or wrong source fails closed.
+2. **Designated assistant-message text snapshot:** the text snapshot for one designated assistant-authored message, not an aggregate of user and assistant text or multiple messages.
+3. **Observation disposition:** must be `CONFIRMED`; `NOT_CONFIRMED` or `AMBIGUOUS` fails closed.
+4. **Designated assistant-message scope:** must establish that the snapshot belongs to one designated assistant-authored message. User, mixed, unknown, missing or ambiguous scope fails closed.
+5. **Text-capture disposition:** must be `FULLY_CAPTURED` for the available text of that designated message in the current snapshot. Missing, clipped, truncated, unavailable or ambiguous capture fails closed.
+
+Ingress accepts a command only when all five conditions are satisfied. `FULLY_CAPTURED` means that all text from the designated assistant message available in that current snapshot was captured. It does not mean, infer or prove that the assistant response or model generation has completed.
+
+### Command grammar and terminal position
+
+The parser evaluates the exact existing literal command grammar within the designated assistant-message text snapshot. A command must occupy the required terminal position within that observed text, subject to the existing literal separator and whitespace rules. Terminal position is a property of the observed message text; it is not evidence that generation has ended.
+
+The exact command/action contract remains unchanged:
+
+- `Shouter-NotifyButContinue`: notify the Owner, then continue.
+- `Shouter-NotifyOwner`: notify the Owner and pause until explicit Owner clearance.
+- `Shouter-ImDeactivating`: insert the exact payload `Wake up and read`; do not infer shutdown or pause.
+
+Malformed, ordinary, attached, non-terminal or ambiguous command-like text remains a no-op. No alternate spelling, wrapper, sentinel, Stop-button heuristic, quiet-period timer, response-finished event or inferred generation-finality rule is introduced.
+
+### Downstream producer qualification
+
+- **TC-005 / Chrome:** establish the intended ChatGPT Web source, isolate one designated assistant-authored message, and demonstrate complete capture of that message's available text. Aggregating multiple assistant nodes, mixing user/assistant content, or relying on clipped/truncated DOM text is not acceptable. A browser response-finished event or proof of generation completion is not required.
+- **TC-006 / Android:** establish the intended ChatGPT Android source, isolate one designated assistant-authored message, and demonstrate complete capture of that message's available text. A bounded accessibility-tree scan that cannot identify the message boundary or establish full capture must remain ambiguous and produce no action. A response-finished event or proof of generation completion is not required.
+- Both producers must preserve the exact command grammar and terminal-position semantics and pass the fail-closed cases above. Platform instrumentation, real Chrome/Android producer behavior and device validation remain unverified until separately executed and reviewed.
+
+### Verification boundary
+
+AI B's PR #10 acceptance is limited to the platform-neutral ingress/parser/tests and the five-field observation contract. It does not establish that either live platform producer supplies valid evidence. Android instrumentation, physical-device behavior, process-death durability, notification delivery, composer insertion, Auto Follow and end-to-end product behavior remain unverified or outstanding. No downstream task is promoted or started by this documentation correction.
+
+### Explicit supersession map
+
+The following earlier statements are retained as historical text only and must not be used as current acceptance criteria:
+
+- The earlier claim that both response completion and terminal finality must be independently `CONFIRMED`.
+- The earlier four-field contract described as source, response text, completion disposition and terminal-finality disposition.
+- The earlier T01/T02/T09 descriptions assigning response-completion or terminal-finality proof to TC-005/TC-006.
+- Any requirement to detect a response-finished event, wait for a quiet period, infer generation completion, or prove whole-response finality before recognizing a command.
+
+The current requirements are exclusively the five-field observed-message contract and command semantics in this controlling amendment. All earlier records remain preserved for audit.

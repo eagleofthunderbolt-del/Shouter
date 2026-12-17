@@ -22,65 +22,64 @@ class ShouterCommandIngressTest {
     )
 
     private fun ingress(gate: MutableClearanceGate = MutableClearanceGate()) =
-        ShouterCommandIngress(ShouterCommandProcessor(gate))
+        ShouterCommandIngress(gate)
 
     @Test fun v01_confirmedReactivationProducesExactPayloadWithoutPause() {
-        val processor = ShouterCommandProcessor(MutableClearanceGate())
-        val result = ShouterCommandIngress(processor).accept(observation("Shouter-ImDeactivating"))
+        val ingress = ingress()
         assertEquals(
             ShouterIngressResult.Processed(
                 ShouterObservationSource.TEST,
                 ShouterExecutionResult.ReactivationRequested("Wake up and read")
             ),
-            result
+            ingress.accept(observation("Shouter-ImDeactivating"))
         )
-        assertFalse(processor.isPausedForOwner)
+        assertFalse(ingress.isPausedForOwner)
     }
 
     @Test fun v02_confirmedNotifyOwnerRequestsNotificationAndEntersPause() {
-        val processor = ShouterCommandProcessor(MutableClearanceGate())
+        val ingress = ingress()
         assertEquals(
             ShouterIngressResult.Processed(
                 ShouterObservationSource.TEST,
                 ShouterExecutionResult.OwnerNotificationRequested(true)
             ),
-            ShouterCommandIngress(processor).accept(observation("Shouter-NotifyOwner"))
+            ingress.accept(observation("Shouter-NotifyOwner"))
         )
-        assertTrue(processor.isPausedForOwner)
+        assertTrue(ingress.isPausedForOwner)
     }
 
     @Test fun v03_confirmedNotifyButContinueRequestsNotificationWithoutPause() {
-        val processor = ShouterCommandProcessor(MutableClearanceGate())
+        val ingress = ingress()
         assertEquals(
             ShouterIngressResult.Processed(
                 ShouterObservationSource.TEST,
                 ShouterExecutionResult.OwnerNotificationRequested(false)
             ),
-            ShouterCommandIngress(processor).accept(observation("Shouter-NotifyButContinue"))
+            ingress.accept(observation("Shouter-NotifyButContinue"))
         )
-        assertFalse(processor.isPausedForOwner)
+        assertFalse(ingress.isPausedForOwner)
     }
 
     @Test fun v04_incompleteGenerationFailsClosed() {
-        val processor = ShouterCommandProcessor(MutableClearanceGate())
+        val ingress = ingress()
         assertEquals(
             ShouterIngressResult.NotConfirmed(ShouterObservationSource.TEST),
-            ShouterCommandIngress(processor).accept(
+            ingress.accept(
                 observation("Shouter-NotifyOwner", completion = ShouterObservationDisposition.NOT_CONFIRMED)
             )
         )
-        assertFalse(processor.isPausedForOwner)
+        assertFalse(ingress.isPausedForOwner)
     }
 
     @Test fun v05_unconfirmedTerminalFinalityFailsClosed() {
-        val processor = ShouterCommandProcessor(MutableClearanceGate())
+        val ingress = ingress()
         assertEquals(
             ShouterIngressResult.NotConfirmed(ShouterObservationSource.TEST),
-            ShouterCommandIngress(processor).accept(
+            ingress.accept(
                 observation("Shouter-NotifyOwner", finality = ShouterObservationDisposition.NOT_CONFIRMED)
             )
         )
-        assertFalse(processor.isPausedForOwner)
+        assertFalse(ingress.isPausedForOwner)
     }
 
     @Test fun v06_ambiguousCompletionFailsClosed() {
@@ -122,9 +121,8 @@ class ShouterCommandIngressTest {
         )
     }
 
-    @Test fun v11_pausedProcessorSuppressesSubsequentCommandWithoutClearance() {
-        val processor = ShouterCommandProcessor(MutableClearanceGate())
-        val ingress = ShouterCommandIngress(processor)
+    @Test fun v11_pausedIngressSuppressesSubsequentCommandWithoutClearance() {
+        val ingress = ingress()
         ingress.accept(observation("Shouter-NotifyOwner"))
 
         assertEquals(
@@ -134,12 +132,11 @@ class ShouterCommandIngressTest {
             ),
             ingress.accept(observation("Shouter-ImDeactivating"))
         )
-        assertTrue(processor.isPausedForOwner)
+        assertTrue(ingress.isPausedForOwner)
     }
 
     @Test fun v12_notifyButContinueCannotClearAnExistingPause() {
-        val processor = ShouterCommandProcessor(MutableClearanceGate())
-        val ingress = ShouterCommandIngress(processor)
+        val ingress = ingress()
         ingress.accept(observation("Shouter-NotifyOwner"))
 
         assertEquals(
@@ -149,13 +146,12 @@ class ShouterCommandIngressTest {
             ),
             ingress.accept(observation("Shouter-NotifyButContinue"))
         )
-        assertTrue(processor.isPausedForOwner)
+        assertTrue(ingress.isPausedForOwner)
     }
 
     @Test fun v13_explicitOwnerClearanceReleasesPauseOnce() {
         val gate = MutableClearanceGate()
-        val processor = ShouterCommandProcessor(gate)
-        val ingress = ShouterCommandIngress(processor)
+        val ingress = ingress(gate)
         ingress.accept(observation("Shouter-NotifyOwner"))
         gate.cleared = true
 
@@ -166,7 +162,20 @@ class ShouterCommandIngressTest {
             ),
             ingress.accept(observation("Shouter-ImDeactivating"))
         )
-        assertFalse(processor.isPausedForOwner)
+        assertFalse(ingress.isPausedForOwner)
         assertFalse(gate.cleared)
+    }
+
+    @Test fun pauseRemainsLatchedAcrossMultipleConfirmedCommandsWithoutClearance() {
+        val ingress = ingress()
+        ingress.accept(observation("Shouter-NotifyOwner"))
+
+        repeat(3) {
+            assertTrue(
+                (ingress.accept(observation("Shouter-ImDeactivating")) as ShouterIngressResult.Processed)
+                    .result is ShouterExecutionResult.CommandSuppressedWhilePaused
+            )
+        }
+        assertTrue(ingress.isPausedForOwner)
     }
 }
