@@ -95,6 +95,31 @@ class DiagnosticServiceManifestTest {
     }
 
     @Test
+    fun freshInstallOwnerControlsStartWithObservationOffAndConsentUnset() {
+        context.getSharedPreferences("shouter_runtime", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+        context.getSharedPreferences("shouter_owner_control", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+
+        val intent = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = instrumentation.startActivitySync(intent)
+
+        try {
+            val preferences = ShouterRuntimePreferences(context)
+            assertFalse(preferences.masterEnabled())
+            assertFalse(preferences.accessibilityDisclosureAccepted())
+            assertFalse(preferences.autoFollowConfigured())
+        } finally {
+            activity.finish()
+        }
+    }
+
+    @Test
     fun ownerControlsActivityCanLaunchInTheEmulator() {
         val intent = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
