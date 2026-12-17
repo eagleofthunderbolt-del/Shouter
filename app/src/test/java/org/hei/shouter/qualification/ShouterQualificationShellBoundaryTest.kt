@@ -186,8 +186,10 @@ class ShouterQualificationShellBoundaryTest {
 
         // The shell requires explicit runtime state; fresh-install defaults
         // and legacy migration are covered by the state-core tests.
-        val shell = shell(FakeObservation(null), state = ShouterRuntimeState(false, true))
-        assertEquals(ShellProcessResult.NoSnapshot, shell.processNextSnapshot())
+        val observation = FakeObservation(null)
+        val shell = shell(observation, state = ShouterRuntimeState(false, true))
+        assertEquals(ShellProcessResult.NoCommand, shell.processNextSnapshot())
+        assertEquals(0, observation.reads)
         assertFalse(shell.state.masterEnabled)
     }
 }
