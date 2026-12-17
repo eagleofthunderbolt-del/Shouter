@@ -31,12 +31,10 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         }
 
         // Read both gates before inspecting any event properties. Any storage failure denies.
-        val eligible = try {
-            preferences.masterEnabled() &&
-                preferences.accessibilityDisclosureAccepted()
-        } catch (_: RuntimeException) {
-            false
-        }
+        val eligible = DiagnosticObservationGate.preferencesAllowObservation(
+            readMasterEnabled = { preferences.masterEnabled() },
+            readDisclosureAccepted = { preferences.accessibilityDisclosureAccepted() }
+        )
         if (!eligible) {
             DiagnosticObserverStatus.recordIgnored()
             return
@@ -98,6 +96,15 @@ object DiagnosticObserverStatus {
 
 /** Pure gate to make the fail-closed eligibility rule unit-testable. */
 internal object DiagnosticObservationGate {
+    fun preferencesAllowObservation(
+        readMasterEnabled: () -> Boolean,
+        readDisclosureAccepted: () -> Boolean
+    ): Boolean = try {
+        readMasterEnabled() && readDisclosureAccepted()
+    } catch (_: RuntimeException) {
+        false
+    }
+
     fun accepts(
         masterEnabled: Boolean,
         disclosureAccepted: Boolean,
