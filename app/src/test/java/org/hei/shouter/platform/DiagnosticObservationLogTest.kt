@@ -17,8 +17,8 @@ class DiagnosticObservationLogTest {
 
         val observations = DiagnosticObserverStatus.observationsSnapshot()
         assertEquals(100, observations.size)
-        assertEquals("observation-0", observations.first().sourceText)
-        assertEquals("observation-99", observations.last().sourceText)
+        assertEquals("observation-20", observations.first().sourceText)
+        assertEquals("observation-119", observations.last().sourceText)
         DiagnosticObserverStatus.clearHistory()
     }
 
