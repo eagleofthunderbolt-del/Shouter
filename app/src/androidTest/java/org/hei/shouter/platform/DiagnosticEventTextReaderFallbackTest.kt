@@ -23,7 +23,6 @@ class DiagnosticEventTextReaderFallbackTest {
             )
             assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = true, sourceIsEditable = true))
             assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = false, sourceIsEditable = false))
-            assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = false, sourceIsEditable = false))
             event.text.add("second item")
             assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = true, sourceIsEditable = false))
         } finally {
