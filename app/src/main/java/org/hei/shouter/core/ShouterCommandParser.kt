@@ -3,7 +3,7 @@ package org.hei.shouter.core
 /**
  * Parses the Owner-approved command grammar from a supplied conversation-text snapshot.
  * A command must be a standalone, column-zero line beginning exactly with //Shouter-.
- * Nested blockquotes and fenced code are ignored; the reserved single-prefix command line is always active. No generation-completion gate or platform effects.
+ * Nested blockquotes and fenced code are ignored; the reserved column-zero //Shouter- command line is active. No generation-completion gate or platform effects.
  */
 enum class ShouterAction { INSERT_ACTIVATION_TEXT, NOTIFY_OWNER, NOTIFY_BUT_CONTINUE }
 
