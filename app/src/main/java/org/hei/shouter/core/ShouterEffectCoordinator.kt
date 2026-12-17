@@ -32,18 +32,18 @@ fun interface ShouterComposerPort {
     fun requestTextInsertion(text: String): ComposerRequestOutcome
 }
 
-sealed interface ShouterExecutionResult {
-    data object MasterOff : ShouterExecutionResult
-    data object NoCommand : ShouterExecutionResult
-    data class CaptureIncomplete(val reason: String) : ShouterExecutionResult
-    data object CaptureUnavailable : ShouterExecutionResult
-    data class Rejected(val reason: String) : ShouterExecutionResult
-    data class ComposerInsertionRequested(val outcome: ComposerRequestOutcome) : ShouterExecutionResult
-    data class NotificationAttempted(val outcome: NotificationOutcome) : ShouterExecutionResult
+sealed interface ShouterEffectResult {
+    data object MasterOff : ShouterEffectResult
+    data object NoCommand : ShouterEffectResult
+    data class CaptureIncomplete(val reason: String) : ShouterEffectResult
+    data object CaptureUnavailable : ShouterEffectResult
+    data class Rejected(val reason: String) : ShouterEffectResult
+    data class ComposerInsertionRequested(val outcome: ComposerRequestOutcome) : ShouterEffectResult
+    data class NotificationAttempted(val outcome: NotificationOutcome) : ShouterEffectResult
     data class OwnerNotifiedAndDisabled(
         val notification: NotificationOutcome,
         val masterDisabledPersisted: Boolean
-    ) : ShouterExecutionResult
+    ) : ShouterEffectResult
 }
 
 /**
@@ -61,8 +61,8 @@ class ShouterEffectCoordinator(
     private var sessionDisabled = false
 
     @Synchronized
-    fun process(capture: ConversationCapturePort): ShouterExecutionResult {
-        if (sessionDisabled || !masterEnabledSafely()) return ShouterExecutionResult.MasterOff
+    fun process(capture: ConversationCapturePort): ShouterEffectResult {
+        if (sessionDisabled || !masterEnabledSafely()) return ShouterEffectResult.MasterOff
 
         val captured = try {
             capture.capture()
@@ -73,22 +73,22 @@ class ShouterEffectCoordinator(
         val complete = when (captured) {
             is ConversationCaptureResult.Complete -> captured.text
             is ConversationCaptureResult.Incomplete ->
-                return ShouterExecutionResult.CaptureIncomplete(captured.reason)
+                return ShouterEffectResult.CaptureIncomplete(captured.reason)
             ConversationCaptureResult.Unavailable ->
-                return ShouterExecutionResult.CaptureUnavailable
+                return ShouterEffectResult.CaptureUnavailable
         }
 
         // Owner may have switched Shouter OFF while the tree was being read.
-        if (!masterEnabledSafely()) return ShouterExecutionResult.MasterOff
+        if (!masterEnabledSafely()) return ShouterEffectResult.MasterOff
 
         return when (val parsed = parser.parse(complete)) {
-            CommandParseResult.NoCommand -> ShouterExecutionResult.NoCommand
-            is CommandParseResult.Rejected -> ShouterExecutionResult.Rejected(parsed.reason)
+            CommandParseResult.NoCommand -> ShouterEffectResult.NoCommand
+            is CommandParseResult.Rejected -> ShouterEffectResult.Rejected(parsed.reason)
             is CommandParseResult.Recognized -> execute(parsed)
         }
     }
 
-    private fun execute(command: CommandParseResult.Recognized): ShouterExecutionResult =
+    private fun execute(command: CommandParseResult.Recognized): ShouterEffectResult =
         when (command.action) {
             ShouterAction.INSERT_ACTIVATION_TEXT -> {
                 val outcome = try {
@@ -96,7 +96,7 @@ class ShouterEffectCoordinator(
                 } catch (_: RuntimeException) {
                     ComposerRequestOutcome.FAILED
                 }
-                ShouterExecutionResult.ComposerInsertionRequested(outcome)
+                ShouterEffectResult.ComposerInsertionRequested(outcome)
             }
 
             ShouterAction.NOTIFY_OWNER -> {
@@ -111,11 +111,11 @@ class ShouterEffectCoordinator(
                 // Even if persistence fails, this coordinator must not capture
                 // or execute another command during the current service session.
                 sessionDisabled = true
-                ShouterExecutionResult.OwnerNotifiedAndDisabled(notification, disabled)
+                ShouterEffectResult.OwnerNotifiedAndDisabled(notification, disabled)
             }
 
             ShouterAction.NOTIFY_BUT_CONTINUE ->
-                ShouterExecutionResult.NotificationAttempted(
+                ShouterEffectResult.NotificationAttempted(
                     postSafely(requireNotNull(command.payload))
                 )
         }
