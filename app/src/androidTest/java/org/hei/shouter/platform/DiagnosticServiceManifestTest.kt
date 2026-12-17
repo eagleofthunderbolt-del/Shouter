@@ -11,6 +11,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.hei.shouter.MainActivity
 import org.hei.shouter.R
 import android.widget.CheckBox
+import android.widget.Button
+import android.content.ClipboardManager
 import android.widget.RadioButton
 import android.widget.Switch
 import org.junit.Assert.assertEquals
@@ -92,7 +94,7 @@ class DiagnosticServiceManifestTest {
             assertEquals(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, eventTypes)
             assertTrue(canRetrieveWindowContent)
             assertFalse(canRequestFilterKeyEvents)
-            assertEquals("com.openai.chatgpt", packageNames)
+            assertEquals("com.openai.chatgpt,com.android.chrome", packageNames)
         } finally {
             parser.close()
         }
@@ -179,6 +181,57 @@ class DiagnosticServiceManifestTest {
         context.getSharedPreferences("shouter_owner_control", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
+
+    @Test
+    fun copyDiagnosticsButtonCopiesCountersAndExcludesConversationContent() {
+        resetOwnerPreferences()
+        val activity = instrumentation.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        try {
+            val copyButton = activity.findViewById<Button>(R.id.copy_diagnostics_button)
+            assertNotNull(copyButton)
+            instrumentation.runOnMainSync { copyButton.performClick() }
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val copied = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+            assertTrue(copied.contains("Shouter diagnostics"))
+            assertTrue(copied.contains("Rate-limited events:"))
+            assertTrue(copied.contains("Diagnostic service connected:"))
+            assertTrue(copied.contains("Captured conversation text is not included."))
+        } finally {
+            activity.finish()
+        }
+    }
+
+    @Test
+    fun clearHistoryButtonResetsAllDiagnosticCounters() {
+        resetOwnerPreferences()
+        DiagnosticObserverStatus.clearHistory()
+        DiagnosticObserverStatus.recordMatchingEvent(DiagnosticObservationGate.CHATGPT_PACKAGE)
+        DiagnosticObserverStatus.recordMatchingEvent(DiagnosticObservationGate.CHROME_PACKAGE)
+        DiagnosticObserverStatus.recordIgnored()
+        DiagnosticObserverStatus.recordThrottled()
+        DiagnosticObserverStatus.recordRecognizedCommand(org.hei.shouter.core.ShouterAction.INSERT_ACTIVATION_TEXT)
+        DiagnosticObserverStatus.recordRecognizedCommand(org.hei.shouter.core.ShouterAction.NOTIFY_OWNER)
+        DiagnosticObserverStatus.recordRecognizedCommand(org.hei.shouter.core.ShouterAction.NOTIFY_BUT_CONTINUE)
+        val activity = instrumentation.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        try {
+            val clearButton = activity.findViewById<Button>(R.id.clear_history_button)
+            assertNotNull(clearButton)
+            instrumentation.runOnMainSync { clearButton.performClick() }
+            assertEquals(0L, DiagnosticObserverStatus.matchingEvents)
+            assertEquals(0L, DiagnosticObserverStatus.matchingChromeEvents)
+            assertEquals(0L, DiagnosticObserverStatus.ignoredEvents)
+            assertEquals(0L, DiagnosticObserverStatus.throttledEvents)
+            assertEquals(0L, DiagnosticObserverStatus.activationCommandsRecognized)
+            assertEquals(0L, DiagnosticObserverStatus.notifyOwnerCommandsRecognized)
+            assertEquals(0L, DiagnosticObserverStatus.notifyButContinueCommandsRecognized)
+        } finally {
+            activity.finish()
+        }
+    }
 
     @Test
     fun ownerControlsActivityCanLaunchInTheEmulator() {

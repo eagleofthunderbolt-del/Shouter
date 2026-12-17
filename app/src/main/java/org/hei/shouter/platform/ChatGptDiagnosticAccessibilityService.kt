@@ -21,6 +21,7 @@ import org.hei.shouter.core.ShouterCommandParser
  */
 class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
+    private val eventRateLimiter = DiagnosticEventRateLimiter(MIN_EVENT_INTERVAL_MILLIS)
 
     private val commandBridge by lazy {
         ChatGptCommandEventBridge(
@@ -31,7 +32,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                     CommandDefinition("Shouter-NotifyButContinue", ShouterAction.NOTIFY_BUT_CONTINUE)
                 )
             ),
-            expectedPackage = DiagnosticObservationGate.CHATGPT_PACKAGE,
+            expectedPackages = DiagnosticObservationGate.ALLOWED_PACKAGES,
             expectedEventType = AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
             requiredContentChangeType = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT
         )
@@ -41,6 +42,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         try {
             preferences = ShouterRuntimePreferences(this)
+            eventRateLimiter.reset()
             DiagnosticObserverStatus.serviceConnected = true
         } catch (_: RuntimeException) {
             DiagnosticObserverStatus.serviceConnected = false
@@ -59,6 +61,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             readDisclosureAccepted = { preferences.accessibilityDisclosureAccepted() }
         )
         if (!eligible) {
+            eventRateLimiter.reset()
             DiagnosticObserverStatus.recordIgnored()
             return
         }
@@ -86,7 +89,12 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             return
         }
 
-        DiagnosticObserverStatus.recordChatGptEvent()
+        DiagnosticObserverStatus.recordMatchingEvent(packageName)
+        if (!eventRateLimiter.tryAcquire(android.os.SystemClock.elapsedRealtime())) {
+            DiagnosticObserverStatus.recordThrottled()
+            return
+        }
+
         val result = try {
             recognizeChangedNode(event, packageName, eventType, contentChangeTypes)
         } catch (_: RuntimeException) {
@@ -135,8 +143,13 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        eventRateLimiter.reset()
         DiagnosticObserverStatus.serviceConnected = false
         super.onDestroy()
+    }
+
+    companion object {
+        private const val MIN_EVENT_INTERVAL_MILLIS = 500L
     }
 }
 
@@ -148,6 +161,8 @@ object DiagnosticObserverStatus {
         private set
     @Volatile var ignoredEvents: Long = 0
         private set
+    @Volatile var throttledEvents: Long = 0
+        private set
     @Volatile var activationCommandsRecognized: Long = 0
         private set
     @Volatile var notifyOwnerCommandsRecognized: Long = 0
@@ -155,14 +170,36 @@ object DiagnosticObserverStatus {
     @Volatile var notifyButContinueCommandsRecognized: Long = 0
         private set
 
+    @Volatile var matchingChromeEvents: Long = 0
+        private set
+
     @Synchronized
-    internal fun recordChatGptEvent() {
-        matchingEvents++
+    fun clearHistory() {
+        matchingEvents = 0
+        matchingChromeEvents = 0
+        ignoredEvents = 0
+        throttledEvents = 0
+        activationCommandsRecognized = 0
+        notifyOwnerCommandsRecognized = 0
+        notifyButContinueCommandsRecognized = 0
+    }
+
+    @Synchronized
+    internal fun recordMatchingEvent(packageName: String?) {
+        when (packageName) {
+            DiagnosticObservationGate.CHATGPT_PACKAGE -> matchingEvents++
+            DiagnosticObservationGate.CHROME_PACKAGE -> matchingChromeEvents++
+        }
     }
 
     @Synchronized
     internal fun recordIgnored() {
         ignoredEvents++
+    }
+
+    @Synchronized
+    internal fun recordThrottled() {
+        throttledEvents++
     }
 
     @Synchronized
@@ -193,7 +230,9 @@ internal object DiagnosticObservationGate {
     ): Boolean =
         masterEnabled &&
             disclosureAccepted &&
-            eventPackageName == CHATGPT_PACKAGE
+            eventPackageName in ALLOWED_PACKAGES
 
     const val CHATGPT_PACKAGE = "com.openai.chatgpt"
+    const val CHROME_PACKAGE = "com.android.chrome"
+    val ALLOWED_PACKAGES = setOf(CHATGPT_PACKAGE, CHROME_PACKAGE)
 }

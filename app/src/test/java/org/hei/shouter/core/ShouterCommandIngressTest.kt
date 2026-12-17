@@ -17,7 +17,7 @@ class ShouterCommandIngressTest {
                 ShouterObservationSource.TEST,
                 ShouterExecutionResult.ActivationTextRequested("Wake up and read")
             ),
-            ingress().accept(observation("Assistant text\n> //Shouter-ImDeactivating"))
+            ingress().accept(observation("Assistant text\n//Shouter-ImDeactivating"))
         )
     }
 
@@ -30,7 +30,7 @@ class ShouterCommandIngressTest {
                     turnMasterOffAfterAttempt = true
                 )
             ),
-            ingress().accept(observation("> //Shouter-NotifyOwner (App is complete)"))
+            ingress().accept(observation("//Shouter-NotifyOwner (App is complete)"))
         )
     }
 
@@ -43,7 +43,7 @@ class ShouterCommandIngressTest {
                     turnMasterOffAfterAttempt = false
                 )
             ),
-            ingress().accept(observation("> //Shouter-NotifyButContinue (New task received)"))
+            ingress().accept(observation("//Shouter-NotifyButContinue (New task received)"))
         )
     }
 
@@ -54,7 +54,7 @@ class ShouterCommandIngressTest {
                 ShouterExecutionResult.OwnerNotificationRequested("Task complete", true)
             ),
             ingress().accept(
-                observation("> //Shouter-NotifyOwner (Task complete)", ShouterObservationSource.GPT_WEB)
+                observation("//Shouter-NotifyOwner (Task complete)", ShouterObservationSource.GPT_WEB)
             )
         )
         assertEquals(
@@ -63,7 +63,7 @@ class ShouterCommandIngressTest {
                 ShouterExecutionResult.ActivationTextRequested("Wake up and read")
             ),
             ingress().accept(
-                observation("> //Shouter-ImDeactivating", ShouterObservationSource.CHATGPT_ANDROID)
+                observation("//Shouter-ImDeactivating", ShouterObservationSource.CHATGPT_ANDROID)
             )
         )
     }
@@ -75,10 +75,13 @@ class ShouterCommandIngressTest {
         )
     }
 
-    @Test fun plainDoubleSlashCommandHasNoEffect() {
+    @Test fun columnZeroDoubleSlashCommandHasEffect() {
         assertEquals(
-            ShouterIngressResult.NoCommand(ShouterObservationSource.TEST),
-            ingress().accept(observation("//Shouter-NotifyOwner (not active)"))
+            ShouterIngressResult.Processed(
+                ShouterObservationSource.TEST,
+                ShouterExecutionResult.OwnerNotificationRequested("active payload", true)
+            ),
+            ingress().accept(observation("//Shouter-NotifyOwner (active payload)"))
         )
     }
 
@@ -88,7 +91,7 @@ class ShouterCommandIngressTest {
                 ShouterObservationSource.TEST,
                 "Notification command requires one balanced, non-empty parenthesized payload"
             ),
-            ingress().accept(observation("> //Shouter-NotifyOwner missing parentheses"))
+            ingress().accept(observation("//Shouter-NotifyOwner missing parentheses"))
         )
     }
 
@@ -99,7 +102,7 @@ class ShouterCommandIngressTest {
                 "Message contains multiple active command lines"
             ),
             ingress().accept(
-                observation("> //Shouter-ImDeactivating\n> //Shouter-NotifyOwner (ambiguous)")
+                observation("//Shouter-ImDeactivating\n//Shouter-NotifyOwner (ambiguous)")
             )
         )
     }
@@ -111,7 +114,7 @@ class ShouterCommandIngressTest {
                 ShouterExecutionResult.OwnerNotificationRequested("active payload", true)
             ),
             ingress().accept(
-                observation("> quoted text\n> //Shouter-NotifyOwner (active payload)")
+                observation("> quoted text\n//Shouter-NotifyOwner (active payload)")
             )
         )
     }

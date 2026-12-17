@@ -27,10 +27,9 @@ sealed interface ShouterParseResult {
 /**
  * Parses one Shouter command occupying a complete line anywhere in the
  * conversation-content snapshot. Other conversation text may precede or
- * follow that line. The mandatory command introducer is `> //Shouter-` at
- * column zero. A plain `//Shouter-` line is not a command. Fenced code and
- * nested blockquotes are ignored. The exact reserved single-prefix command
- * remains active even after ordinary quoted text. The literal // directly
+ * follow that line. The mandatory command introducer is `//Shouter-` at
+ * column zero. No Markdown blockquote prefix is required. Fenced code and
+ * nested blockquotes are ignored. Column-zero commands remain active after ordinary quoted text. The literal // directly
  * precedes the command name.
  *
  * Notification payload is the exact text inside the outer parenthesized pair.
@@ -57,7 +56,7 @@ object ShouterCommandParserCandidate {
 
     /**
      * Reuse the production-core parser so qualification and implementation
-     * cannot drift on the reserved single-prefix command grammar.
+     * cannot drift on the column-zero double-slash command grammar.
      */
     fun parse(snapshot: String): ShouterParseResult =
         when (val parsed = parser.parse(snapshot)) {

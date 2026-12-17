@@ -9,22 +9,22 @@ class ShouterStateCoreCandidateTest {
     @Test fun parsesCommandsOnCompleteLinesAnywhereInConversationContent() {
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_BUT_CONTINUE, "New task received")),
-            ShouterCommandParserCandidate.parse("answer before\n> //Shouter-NotifyButContinue (New task received)\nadditional answer after")
+            ShouterCommandParserCandidate.parse("answer before\n//Shouter-NotifyButContinue (New task received)\nadditional answer after")
         )
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "App is complete")),
-            ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner (App is complete)\n")
+            ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (App is complete)\n")
         )
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.IM_DEACTIVATING)),
-            ShouterCommandParserCandidate.parse("text before\n> //Shouter-ImDeactivating\ntext after")
+            ShouterCommandParserCandidate.parse("text before\n//Shouter-ImDeactivating\ntext after")
         )
     }
 
     @Test fun preservesPayloadTextIncludingNestedParentheses() {
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "Build (v2) complete")),
-            ShouterCommandParserCandidate.parse("before\n> //Shouter-NotifyOwner (Build (v2) complete)\nafter")
+            ShouterCommandParserCandidate.parse("before\n//Shouter-NotifyOwner (Build (v2) complete)\nafter")
         )
     }
 
@@ -32,13 +32,13 @@ class ShouterStateCoreCandidateTest {
         assertEquals(
             ShouterParseResult.NoCommand,
             ShouterCommandParserCandidate.parse(
-                "~~~kotlin\n> //Shouter-NotifyOwner (quoted fenced example)\n~~~"
+                "~~~kotlin\n//Shouter-NotifyOwner (quoted fenced example)\n~~~"
             )
         )
         assertEquals(
             ShouterParseResult.NoCommand,
             ShouterCommandParserCandidate.parse(
-                "> quoted paragraph\n> > //Shouter-NotifyOwner (nested quoted example)\n"
+                "> quoted paragraph\n> //Shouter-NotifyOwner (nested quoted example)\n"
             )
         )
         assertEquals(
@@ -46,31 +46,31 @@ class ShouterStateCoreCandidateTest {
                 ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "same-level quoted continuation")
             ),
             ShouterCommandParserCandidate.parse(
-                "> quoted paragraph\n> //Shouter-NotifyOwner (same-level quoted continuation)\n"
+                "> quoted paragraph\n//Shouter-NotifyOwner (same-level quoted continuation)\n"
             )
         )
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "active")),
-            ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner (active)")
+            ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (active)")
         )
     }
 
-    @Test fun greaterThanPrefixedCommandsAreRecognizedAndPlainUnprefixedQuoteContinuationIsIgnored() {
+    @Test fun columnZeroDoubleSlashCommandsAreRecognizedAfterQuotedText() {
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "txt")),
-            ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner (txt)")
+            ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (txt)")
         )
         assertEquals(
-            ShouterParseResult.NoCommand,
+            ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "lazy continuation")),
             ShouterCommandParserCandidate.parse("> quoted example\n//Shouter-NotifyOwner (lazy continuation)")
         )
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "after quote")),
-            ShouterCommandParserCandidate.parse("> quoted example\n\n> //Shouter-NotifyOwner (after quote)")
+            ShouterCommandParserCandidate.parse("> quoted example\n\n//Shouter-NotifyOwner (after quote)")
         )
         assertEquals(
-            ShouterParseResult.NoCommand,
-            ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (plain form is not a command)")
+            ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "plain form is active")),
+            ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (plain form is active)")
         )
         assertEquals(
             ShouterParseResult.NoCommand,
@@ -78,7 +78,7 @@ class ShouterStateCoreCandidateTest {
         )
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "active")),
-            ShouterCommandParserCandidate.parse("```text\n//Shouter-ImDeactivating\n```\n> //Shouter-NotifyOwner (active)")
+            ShouterCommandParserCandidate.parse("```text\n//Shouter-ImDeactivating\n```\n//Shouter-NotifyOwner (active)")
         )
     }
 
@@ -87,7 +87,7 @@ class ShouterStateCoreCandidateTest {
             "```text\n" +
             "code example\n" +
             "```\n" +
-            "> //Shouter-NotifyOwner (active after fence)"
+            "//Shouter-NotifyOwner (active after fence)"
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "active after fence")),
             ShouterCommandParserCandidate.parse(snapshot)
@@ -104,7 +104,7 @@ class ShouterStateCoreCandidateTest {
         boundaryLines.forEach { boundary ->
             val snapshot = "> quoted paragraph\n" +
                 boundary + "\n" +
-                "> //Shouter-NotifyOwner (active after boundary)"
+                "//Shouter-NotifyOwner (active after boundary)"
             assertEquals(
                 boundary,
                 ShouterParseResult.Command(
@@ -124,7 +124,7 @@ class ShouterStateCoreCandidateTest {
             "//Shouter-NotifyOwner (active after close)"
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "active after close")),
-            ShouterCommandParserCandidate.parse(snapshot.replace("//Shouter-NotifyOwner (active after close)", "> //Shouter-NotifyOwner (active after close)"))
+            ShouterCommandParserCandidate.parse(snapshot.replace("//Shouter-NotifyOwner (active after close)", "//Shouter-NotifyOwner (active after close)"))
         )
     }
 
@@ -136,14 +136,14 @@ class ShouterStateCoreCandidateTest {
         )
         assertEquals(
             ShouterParseResult.NoCommand,
-            ShouterCommandParserCandidate.parse("text\n > //Shouter-ImDeactivating\ntext")
+            ShouterCommandParserCandidate.parse("text\n //Shouter-ImDeactivating\ntext")
         )
     }
 
     @Test fun multipleConsecutiveCommandLinesAreRejected() {
         assertTrue(
             ShouterCommandParserCandidate.parse(
-                "> //Shouter-ImDeactivating\n> //Shouter-NotifyOwner (x)"
+                "//Shouter-ImDeactivating\n//Shouter-NotifyOwner (x)"
             ) is ShouterParseResult.Rejected
         )
     }
@@ -151,21 +151,21 @@ class ShouterStateCoreCandidateTest {
     @Test fun multipleCommandLinesInSeparateParagraphsAreRejected() {
         assertTrue(
             ShouterCommandParserCandidate.parse(
-                "> //Shouter-ImDeactivating\n\ntext\n\n> //Shouter-NotifyOwner (x)"
+                "//Shouter-ImDeactivating\n\ntext\n\n//Shouter-NotifyOwner (x)"
             ) is ShouterParseResult.Rejected
         )
     }
 
     @Test fun malformedAndUnknownCommandsAreRejected() {
-        assertTrue(ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner") is ShouterParseResult.Rejected)
-        assertTrue(ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner ()") is ShouterParseResult.Rejected)
-        assertTrue(ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner(payload)") is ShouterParseResult.Rejected)
-        assertTrue(ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner (x) trailing)") is ShouterParseResult.Rejected)
-        assertTrue(ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner (x))") is ShouterParseResult.Rejected)
-        assertTrue(ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner (x") is ShouterParseResult.Rejected)
-        assertTrue(ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner (x (y)") is ShouterParseResult.Rejected)
-        assertTrue(ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner (x) (y)") is ShouterParseResult.Rejected)
-        assertTrue(ShouterCommandParserCandidate.parse("> //Shouter-Unknown (x)") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner ()") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner(payload)") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (x) trailing)") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (x))") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (x") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (x (y)") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (x) (y)") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-Unknown (x)") is ShouterParseResult.Rejected)
     }
 
     @Test fun notifyButContinueNotifiesAndKeepsMasterOn() {
@@ -311,13 +311,13 @@ class ShouterStateCoreCandidateTest {
         assertEquals(listOf(ShouterEffect.InsertComposerText("Wake up and read")), disabled.effects)
     }
 
-    @Test fun reservedSinglePrefixCommandRemainsActiveAfterOrdinaryQuotedText() {
+    @Test fun columnZeroCommandRemainsActiveAfterOrdinaryQuotedText() {
         assertEquals(
             ShouterParseResult.Command(
                 ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "active after quote")
             ),
             ShouterCommandParserCandidate.parse(
-                "> ordinary quoted paragraph\n> //Shouter-NotifyOwner (active after quote)"
+                "> ordinary quoted paragraph\n//Shouter-NotifyOwner (active after quote)"
             )
         )
     }
@@ -325,7 +325,7 @@ class ShouterStateCoreCandidateTest {
     @Test fun candidateParserMatchesCoreParserForNestedQuoteAndFenceExclusions() {
         val samples = listOf(
             "> > //Shouter-NotifyOwner (nested)",
-            "```text\n> //Shouter-NotifyOwner (fenced)\n```"
+            "```text\n//Shouter-NotifyOwner (fenced)\n```"
         )
         samples.forEach { sample ->
             assertEquals(ShouterParseResult.NoCommand, ShouterCommandParserCandidate.parse(sample))

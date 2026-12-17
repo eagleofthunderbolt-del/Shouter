@@ -4,12 +4,14 @@
 
 The diagnostic AccessibilityService uses a narrow, single-node text path:
 
-- It is package-filtered to `com.openai.chatgpt`.
+- It is package-filtered to exactly `com.openai.chatgpt` and `com.android.chrome`.
 - It subscribes only to `TYPE_WINDOW_CONTENT_CHANGED` events.
 - It proceeds only when `CONTENT_CHANGE_TYPE_TEXT` is present.
 - After master and disclosure gates pass, it obtains only `event.source` and reads that node's `text` property.
 - It does not call `getRootInActiveWindow()`, inspect sibling or child nodes, walk a hierarchy, inspect window titles, or combine text across events.
 - Source-node handles are released immediately after reading.
+- A process-local monotonic rate limiter permits at most one eligible event every 500 ms (two per second), checked before `event.source` is obtained. Events inside the interval are dropped and counted; throttling therefore reduces node reads and parser work, but can miss a command during rapid UI updates.
+- Android's `notificationTimeout` is also set to 500 ms. The application limiter is a separate hard cap, not a guarantee that Android will deliver one event per interval.
 - Source text is bounded to 100,000 characters and passed directly to the shared `ShouterCommandParser`.
 - Only process-local counts by recognized command type are retained. Text and payloads are not stored, logged, or transmitted.
 
@@ -17,7 +19,7 @@ Master Shouter and affirmative Accessibility disclosure consent must both be ena
 
 The Android platform distinguishes `TYPE_VIEW_TEXT_CHANGED` (text changes in an `EditText`) from `TYPE_WINDOW_CONTENT_CHANGED` (content changes in a source subtree). The latter can identify a text change on a non-editable message view. Shouter uses the event's source node only; it does not read the subtree.
 
-A command is recognized only if its complete command line appears in the text of that one changed node. If the ChatGPT app emits a fragment, no source text, or a command split across nodes/events, Shouter will not reconstruct it. This is intentional.
+A command is recognized only if its complete `//Shouter-...` command line appears at column zero in the text of that one changed node. If the ChatGPT app emits a fragment, no source text, or a command split across nodes/events, Shouter will not reconstruct it. This is intentional.
 
 ## Automated coverage
 
@@ -35,6 +37,8 @@ The instrumentation suite verifies:
 - `canRequestFilterKeyEvents=false`.
 - The package filter is exactly `com.openai.chatgpt`.
 - The Owner controls Activity launches in the emulator.
+- The service manifest allowlist contains exactly ChatGPT and Chrome.
+- The Clear history control resets all process-local diagnostic counters.
 - Fresh-install master and disclosure consent are OFF; Auto Follow is unconfigured.
 - Master cannot be enabled before consent; revoking consent turns master OFF.
 - Auto Follow requires an explicit ON/OFF choice and persists both values.
@@ -87,8 +91,8 @@ Do not enable the service on a personal device as part of unattended CI.
 - It does not prove the ChatGPT Android app emits a complete assistant message as the text of one changed accessibility node.
 - It does not prove message rendering triggers `CONTENT_CHANGE_TYPE_TEXT` rather than subtree-only changes.
 - It does not identify author/message boundaries or reconstruct content across nodes/events.
-- It does not establish duplicate-event behavior on a real ChatGPT build.
+- It does not establish duplicate-event behavior or event timing on a real ChatGPT build. The 500 ms application cap can drop a command-bearing event if it arrives inside the previous event's interval.
 - It does not connect real notification delivery, composer insertion, or Auto Follow.
 - It does not prove physical-device, split-screen, or background-process acceptance.
 
-The next validation question is deliberately small: does ChatGPT expose the complete command line as the text of one changed source node? If not, stop and reassess the narrowest source; do not silently broaden to whole-window traversal.
+The next validation question is deliberately small: does ChatGPT expose the complete column-zero `//Shouter-...` command line as the text of one changed source node? If not, stop and reassess the narrowest source; do not silently broaden to whole-window traversal.

@@ -19,7 +19,7 @@ class ChatGptCommandEventBridgeTest {
     )
     private val bridge = ChatGptCommandEventBridge(
         parser = parser,
-        expectedPackage = "com.openai.chatgpt",
+        expectedPackages = setOf("com.openai.chatgpt", "com.android.chrome"),
         expectedEventType = 2048,
         requiredContentChangeType = 2,
         maxTextCharacters = 100
@@ -30,7 +30,7 @@ class ChatGptCommandEventBridgeTest {
             packageName = "com.openai.chatgpt",
             eventType = 2048,
             contentChangeTypes = 2,
-            sourceText = "Earlier text\n> //Shouter-NotifyOwner (Need help)",
+            sourceText = "Earlier text\n//Shouter-NotifyOwner (Need help)",
             masterEnabled = true,
             disclosureAccepted = true
         )
@@ -40,14 +40,32 @@ class ChatGptCommandEventBridgeTest {
     }
 
     @Test fun ignoresWrongPackageEventTypeAndNonTextChanges() {
-        assertNull(bridge.recognize("other.app", 2048, 2, "> //Shouter-ImDeactivating", true, true))
-        assertNull(bridge.recognize("com.openai.chatgpt", 16, 2, "> //Shouter-ImDeactivating", true, true))
-        assertNull(bridge.recognize("com.openai.chatgpt", 2048, 1, "> //Shouter-ImDeactivating", true, true))
+        assertNull(bridge.recognize("other.app", 2048, 2, "//Shouter-ImDeactivating", true, true))
+        assertNull(bridge.recognize("com.openai.chatgpt", 16, 2, "//Shouter-ImDeactivating", true, true))
+        assertNull(bridge.recognize("com.openai.chatgpt", 2048, 1, "//Shouter-ImDeactivating", true, true))
+    }
+
+    @Test fun recognizesCommandsFromChromeChangedNodeText() {
+        val result = bridge.recognize(
+            packageName = "com.android.chrome",
+            eventType = 2048,
+            contentChangeTypes = 2,
+            sourceText = "Page content\n//Shouter-NotifyButContinue (Chrome task)",
+            masterEnabled = true,
+            disclosureAccepted = true
+        )
+        val recognized = result as CommandParseResult.Recognized
+        assertEquals(ShouterAction.NOTIFY_BUT_CONTINUE, recognized.action)
+        assertEquals("Chrome task", recognized.payload)
+    }
+
+    @Test fun rejectsPackagesOutsideExplicitAllowlist() {
+        assertNull(bridge.recognize("org.mozilla.firefox", 2048, 2, "//Shouter-ImDeactivating", true, true))
     }
 
     @Test fun masterAndDisclosureMustBothBeEnabled() {
-        assertNull(bridge.recognize("com.openai.chatgpt", 2048, 2, "> //Shouter-ImDeactivating", false, true))
-        assertNull(bridge.recognize("com.openai.chatgpt", 2048, 2, "> //Shouter-ImDeactivating", true, false))
+        assertNull(bridge.recognize("com.openai.chatgpt", 2048, 2, "//Shouter-ImDeactivating", false, true))
+        assertNull(bridge.recognize("com.openai.chatgpt", 2048, 2, "//Shouter-ImDeactivating", true, false))
     }
 
     @Test fun rejectsMissingAndOversizedSourceText() {
@@ -67,7 +85,7 @@ class ChatGptCommandEventBridgeTest {
         val fence = 96.toChar().toString().repeat(3)
         assertEquals(
             CommandParseResult.NoCommand,
-            bridge.recognize("com.openai.chatgpt", 2048, 2, "$fence\n> //Shouter-ImDeactivating\n$fence", true, true)
+            bridge.recognize("com.openai.chatgpt", 2048, 2, "$fence\n//Shouter-ImDeactivating\n$fence", true, true)
         )
     }
 
@@ -76,7 +94,7 @@ class ChatGptCommandEventBridgeTest {
             "com.openai.chatgpt",
             2048,
             2,
-            "> //Shouter-NotifyOwner (missing",
+            "//Shouter-NotifyOwner (missing",
             true,
             true
         )
