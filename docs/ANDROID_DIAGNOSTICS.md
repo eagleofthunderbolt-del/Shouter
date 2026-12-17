@@ -16,6 +16,9 @@ The instrumentation suite verifies:
 - Its package filter is exactly `com.openai.chatgpt`.
 - `canRetrieveWindowContent` and `canRequestFilterKeyEvents` are both false.
 - The Owner controls Activity can launch in the emulator.
+- The master switch cannot enable observation before consent is accepted.
+- Revoking consent disables the master switch.
+- Auto Follow remains unconfigured until an explicit ON or OFF selection, and both choices persist.
 
 The tests do not enable the AccessibilityService, change Android settings, inspect another app's UI, or access conversation text.
 
