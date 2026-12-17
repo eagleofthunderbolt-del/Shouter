@@ -23,8 +23,9 @@ class DiagnosticEventTextReaderFallbackTest {
             )
             assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = true, sourceIsEditable = true))
             assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = false, sourceIsEditable = false))
+            assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = false, sourceIsEditable = false))
             event.text.add("second item")
-            assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceIsEditable = false))
+            assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = true, sourceIsEditable = false))
         } finally {
             event.recycle()
         }
@@ -37,10 +38,10 @@ class DiagnosticEventTextReaderFallbackTest {
             event.text.add("//Shouter-NotifyOwner (view event)")
             assertEquals(
                 "//Shouter-NotifyOwner (view event)",
-                DiagnosticEventTextReader.singleTextPayload(event, sourceIsEditable = false).toString()
+                DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = true, sourceIsEditable = false).toString()
             )
             event.text.add("fragment")
-            assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceIsEditable = false))
+            assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = true, sourceIsEditable = false))
         } finally {
             event.recycle()
         }
@@ -51,8 +52,8 @@ class DiagnosticEventTextReaderFallbackTest {
         val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
         try {
             event.text.add("//Shouter-ImDeactivating")
-            assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceIsEditable = false))
-            assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceIsEditable = true))
+            assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = true, sourceIsEditable = false))
+            assertNull(DiagnosticEventTextReader.singleTextPayload(event, sourceAvailable = true, sourceIsEditable = true))
         } finally {
             event.recycle()
         }
