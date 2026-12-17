@@ -34,7 +34,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             ),
             expectedPackages = DiagnosticObservationGate.ALLOWED_PACKAGES,
             expectedEventType = AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
-            requiredContentChangeType = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT
+            requiredContentChangeType = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT,
+            additionalExpectedEventType = AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
         )
     }
 
@@ -82,8 +83,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 masterEnabled = true,
                 disclosureAccepted = true,
                 eventPackageName = packageName
-            ) || eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
-            contentChangeTypes and AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT == 0
+            ) || !DiagnosticEventTextReader.acceptsEvent(eventType, contentChangeTypes)
         ) {
             DiagnosticObserverStatus.recordIgnored()
             return
@@ -126,27 +126,21 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         val source = try {
             event.source
         } catch (_: RuntimeException) {
-            DiagnosticObserverStatus.recordObservation(
-                packageName, eventType, contentChangeTypes, observedAtMillis,
-                null, "SOURCE_ACCESS_FAILED"
+            return recordEventTextFallback(
+                event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_ACCESS_FAILED"
             )
-            return null
         }
         if (source == null) {
-            DiagnosticObserverStatus.recordObservation(
-                packageName, eventType, contentChangeTypes, observedAtMillis,
-                null, "SOURCE_UNAVAILABLE"
+            return recordEventTextFallback(
+                event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_UNAVAILABLE"
             )
-            return null
         }
         return try {
             val sourceText = source.text
             if (sourceText == null) {
-                DiagnosticObserverStatus.recordObservation(
-                    packageName, eventType, contentChangeTypes, observedAtMillis,
-                    null, "SOURCE_TEXT_NULL"
+                recordEventTextFallback(
+                    event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_TEXT_NULL"
                 )
-                null
             } else {
                 val result = if (sourceText.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
                     null
@@ -180,6 +174,26 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun recordEventTextFallback(
+        event: AccessibilityEvent, packageName: String?, eventType: Int,
+        contentChangeTypes: Int, observedAtMillis: Long, sourceFailure: String
+    ): CommandParseResult? {
+        val eventText = DiagnosticEventTextReader.singleTextPayload(event)
+        if (eventText == null) {
+            DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes, observedAtMillis,
+                null, "$sourceFailure; EVENT_TEXT_UNAVAILABLE_OR_AMBIGUOUS")
+            return null
+        }
+        if (eventText.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
+            DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes, observedAtMillis,
+                eventText, "EVENT_TEXT_TOO_LARGE: exceeds 100,000-character parser limit")
+            return null
+        }
+        val result = commandBridge.recognize(packageName, eventType, contentChangeTypes, eventText, true, true)
+        DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes, observedAtMillis,
+            eventText, "EVENT_TEXT_FALLBACK ($sourceFailure): ${describeResult(result)}")
+        return result
+    }
     private fun describeResult(result: CommandParseResult?): String = when (result) {
         null -> "NOT_PROCESSED"
         CommandParseResult.NoCommand -> "NO_COMMAND"
