@@ -1,13 +1,11 @@
 package org.hei.shouter.core
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Test-only adapters. They model the contract boundary; they do not observe
- * ChatGPT Web or Android and are not production evidence for either platform.
+ * Test-only adapters. These exercise the contract boundary; they do not
+ * observe ChatGPT Web or Android and are not platform verification.
  */
 class CommandObservationAdapterContractTest {
     private class FakeGptWebAdapter : GptWebCommandObservationAdapter {
@@ -20,19 +18,12 @@ class CommandObservationAdapterContractTest {
             ChatGptAndroidCommandObservation(snapshot)
     }
 
-    private fun snapshot(
-        text: String,
-        disposition: ShouterObservationDisposition = ShouterObservationDisposition.CONFIRMED,
-        scope: ShouterMessageScope = ShouterMessageScope.DESIGNATED_ASSISTANT_MESSAGE,
-        capture: ShouterTextCaptureDisposition = ShouterTextCaptureDisposition.FULLY_CAPTURED
-    ) = AssistantMessageTextSnapshot(text, disposition, scope, capture)
-
     private fun ingress() = ShouterCommandIngress(OwnerClearanceGate { false })
 
     @Test
-    fun gptWebContractBindsWebIdentityAndRoutesThroughIngress() {
+    fun gptWebSnapshotPassesDirectlyToIngressWithTypedAdapterIdentity() {
         val observation = FakeGptWebAdapter()
-            .adapt(snapshot("Shouter-NotifyOwner"))
+            .adapt(AssistantMessageTextSnapshot("Shouter-NotifyOwner"))
             .toTerminalCommandObservation()
 
         assertEquals(ShouterObservationSource.GPT_WEB, observation.source)
@@ -46,9 +37,9 @@ class CommandObservationAdapterContractTest {
     }
 
     @Test
-    fun androidContractBindsAndroidIdentityAndPreservesExactActivationPayload() {
+    fun androidSnapshotPassesDirectlyToIngressAndPreservesExactActivationPayload() {
         val observation = FakeChatGptAndroidAdapter()
-            .adapt(snapshot("Shouter-ImDeactivating"))
+            .adapt(AssistantMessageTextSnapshot("Shouter-ImDeactivating"))
             .toTerminalCommandObservation()
 
         assertEquals(ShouterObservationSource.CHATGPT_ANDROID, observation.source)
@@ -59,69 +50,5 @@ class CommandObservationAdapterContractTest {
             ),
             ingress().accept(observation)
         )
-    }
-
-    @Test
-    fun adapterContractCannotTurnUnconfirmedEvidenceIntoAnAction() {
-        val observation = FakeGptWebAdapter().adapt(
-            snapshot(
-                "Shouter-NotifyOwner",
-                disposition = ShouterObservationDisposition.NOT_CONFIRMED
-            )
-        ).toTerminalCommandObservation()
-
-        assertEquals(
-            ShouterIngressResult.NotConfirmed(ShouterObservationSource.GPT_WEB),
-            ingress().accept(observation)
-        )
-    }
-
-    @Test
-    fun adapterContractPreservesMixedScopeAndTruncatedCaptureAsFailClosedEvidence() {
-        val ingress = ingress()
-        val adapter = FakeChatGptAndroidAdapter()
-
-        val mixed = adapter.adapt(
-            snapshot(
-                "Shouter-NotifyOwner",
-                scope = ShouterMessageScope.USER_OR_MIXED_OR_UNKNOWN
-            )
-        ).toTerminalCommandObservation()
-        val truncated = adapter.adapt(
-            snapshot(
-                "Shouter-NotifyOwner",
-                capture = ShouterTextCaptureDisposition.CLIPPED_OR_TRUNCATED
-            )
-        ).toTerminalCommandObservation()
-
-        assertTrue(ingress.accept(mixed) is ShouterIngressResult.Ambiguous)
-        assertEquals(
-            ShouterIngressResult.NotConfirmed(ShouterObservationSource.CHATGPT_ANDROID),
-            ingress.accept(truncated)
-        )
-        assertFalse(ingress.isPausedForOwner)
-    }
-
-    @Test
-    fun adapterContractPreservesAmbiguousObservationAndCapture() {
-        val ingress = ingress()
-        val adapter = FakeGptWebAdapter()
-
-        val ambiguousObservation = adapter.adapt(
-            snapshot(
-                "Shouter-NotifyOwner",
-                disposition = ShouterObservationDisposition.AMBIGUOUS
-            )
-        ).toTerminalCommandObservation()
-        val ambiguousCapture = adapter.adapt(
-            snapshot(
-                "Shouter-NotifyOwner",
-                capture = ShouterTextCaptureDisposition.AMBIGUOUS
-            )
-        ).toTerminalCommandObservation()
-
-        assertTrue(ingress.accept(ambiguousObservation) is ShouterIngressResult.Ambiguous)
-        assertTrue(ingress.accept(ambiguousCapture) is ShouterIngressResult.Ambiguous)
-        assertFalse(ingress.isPausedForOwner)
     }
 }
