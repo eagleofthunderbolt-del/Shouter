@@ -178,7 +178,7 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
                 }
             }
         }
-        if (closingIndex < 0 || depth != 0) return null
+        if (closingIndex < 0 || depth != 0 || escaped) return null
         val payload = value.substring(1, closingIndex)
         return payload.takeIf { it.isNotBlank() }
     }
