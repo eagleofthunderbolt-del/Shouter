@@ -18,11 +18,10 @@ import org.hei.shouter.core.ComposerRequestOutcome
 /**
  * Minimal text-only command observer.
  *
- * Command recognition reads only one changed non-editable source node. On TYPE_VIEW_TEXT_CHANGED,
- * exactly one event text item may be read only when a source node is available and confirmed non-editable.
- * For ImDeactivating only, the effect adapter locates the focused input in the same app and inserts
- * into it only when it is editable, focused, and empty. It never submits or sends. A bounded
- * in-memory log retains observed event text for diagnostics. Notifications remain disconnected.
+ * Recognition reads one changed non-editable source node. If its text is null,
+ * exactly one text item from that same event may be used, but only after the
+ * source is available and confirmed non-editable. ImDeactivating may insert
+ * into an empty focused input in the origin app; it never submits or sends.
  */
 class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
@@ -82,7 +81,6 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             return
         }
 
-        // Read both gates before inspecting event metadata or obtaining its source node.
         val eligible = DiagnosticObservationGate.preferencesAllowObservation(
             readMasterEnabled = { preferences.masterEnabled() },
             readDisclosureAccepted = { preferences.accessibilityDisclosureAccepted() }
@@ -105,11 +103,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (!DiagnosticObservationGate.accepts(
-                masterEnabled = true,
-                disclosureAccepted = true,
-                eventPackageName = packageName
-            ) || !DiagnosticEventTextReader.acceptsEvent(eventType, contentChangeTypes)
+        if (!DiagnosticObservationGate.accepts(true, true, packageName) ||
+            !DiagnosticEventTextReader.acceptsEvent(eventType, contentChangeTypes)
         ) {
             DiagnosticObserverStatus.recordIgnored()
             return
@@ -120,12 +115,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         if (!eventRateLimiter.tryAcquire(android.os.SystemClock.elapsedRealtime())) {
             DiagnosticObserverStatus.recordThrottled()
             DiagnosticObserverStatus.recordObservation(
-                packageName = packageName,
-                eventType = eventType,
-                contentChangeTypes = contentChangeTypes,
-                observedAtMillis = observedAt,
-                sourceText = null,
-                outcome = "SKIPPED: 500 ms rate limit; source text was not read"
+                packageName, eventType, contentChangeTypes, observedAt, null,
+                "SKIPPED: 50 ms rate limit; source text was not read"
             )
             return
         }
@@ -136,7 +127,6 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             DiagnosticObserverStatus.recordIgnored()
             return
         }
-
         if (result is CommandParseResult.Recognized) {
             DiagnosticObserverStatus.recordRecognizedCommand(result.action)
         }
@@ -177,10 +167,10 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 val sourceText = source.text
                 if (sourceText == null) {
                     recordEventTextFallback(
-                        event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_TEXT_NULL", sourceIsEditable
+                        event, packageName, eventType, contentChangeTypes,
+                        observedAtMillis, "SOURCE_TEXT_NULL", sourceIsEditable
                     )
-                } else {
-                if (sourceText.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
+                } else if (sourceText.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
                     DiagnosticObserverStatus.recordObservation(
                         packageName, eventType, contentChangeTypes, observedAtMillis,
                         null, "SOURCE_TEXT_TOO_LARGE: exceeds 100,000-character parser limit"
@@ -188,7 +178,6 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                     null
                 } else {
                     processObservedText(packageName, eventType, contentChangeTypes, observedAtMillis, sourceText)
-                }
                 }
             }
         } catch (_: RuntimeException) {
@@ -204,17 +193,22 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
 
     private fun recordEventTextFallback(
         event: AccessibilityEvent, packageName: String?, eventType: Int,
-        contentChangeTypes: Int, observedAtMillis: Long, sourceFailure: String, sourceIsEditable: Boolean
+        contentChangeTypes: Int, observedAtMillis: Long, sourceFailure: String,
+        sourceIsEditable: Boolean
     ): CommandParseResult? {
         val eventText = DiagnosticEventTextReader.singleTextPayload(event, sourceIsEditable)
         if (eventText == null) {
-            DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes, observedAtMillis,
-                null, "$sourceFailure; EVENT_TEXT_UNAVAILABLE_OR_AMBIGUOUS")
+            DiagnosticObserverStatus.recordObservation(
+                packageName, eventType, contentChangeTypes, observedAtMillis,
+                null, "$sourceFailure; EVENT_TEXT_UNAVAILABLE_OR_AMBIGUOUS"
+            )
             return null
         }
         if (eventText.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
-            DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes, observedAtMillis,
-                eventText, "EVENT_TEXT_TOO_LARGE: exceeds 100,000-character parser limit")
+            DiagnosticObserverStatus.recordObservation(
+                packageName, eventType, contentChangeTypes, observedAtMillis,
+                null, "EVENT_TEXT_TOO_LARGE: exceeds 100,000-character parser limit"
+            )
             return null
         }
         return processObservedText(
@@ -222,6 +216,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             prefix = "EVENT_TEXT_FALLBACK ($sourceFailure)"
         )
     }
+
     private fun processObservedText(
         packageName: String?,
         eventType: Int,
@@ -264,13 +259,9 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     }
 
     @Suppress("DEPRECATION")
-    private fun releaseSourceNode(node: AccessibilityNodeInfo) {
-        node.recycle()
-    }
+    private fun releaseSourceNode(node: AccessibilityNodeInfo) { node.recycle() }
 
-    override fun onInterrupt() {
-        // No ongoing interaction or captured content to interrupt.
-    }
+    override fun onInterrupt() {}
 
     override fun onUnbind(intent: Intent?): Boolean {
         DiagnosticObserverStatus.serviceConnected = false
@@ -284,7 +275,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private const val MIN_EVENT_INTERVAL_MILLIS = 500L
+        private const val MIN_EVENT_INTERVAL_MILLIS = 50L
     }
 }
 
@@ -304,7 +295,6 @@ object DiagnosticObserverStatus {
         private set
     @Volatile var notifyButContinueCommandsRecognized: Long = 0
         private set
-
     @Volatile var matchingChromeEvents: Long = 0
         private set
 
@@ -315,27 +305,17 @@ object DiagnosticObserverStatus {
 
     @Synchronized
     fun recordObservation(
-        packageName: String?,
-        eventType: Int,
-        contentChangeTypes: Int,
-        observedAtMillis: Long,
-        sourceText: CharSequence?,
-        outcome: String
+        packageName: String?, eventType: Int, contentChangeTypes: Int,
+        observedAtMillis: Long, sourceText: CharSequence?, outcome: String
     ) {
         val originalLength = sourceText?.length ?: 0
         val truncated = originalLength > MAX_RECORDED_TEXT_CHARACTERS
         val capturedText = sourceText?.let {
-            if (truncated) it.subSequence(0, MAX_RECORDED_TEXT_CHARACTERS).toString()
-            else it.toString()
+            if (truncated) it.subSequence(0, MAX_RECORDED_TEXT_CHARACTERS).toString() else it.toString()
         }
         observations += DiagnosticObservation(
-            packageName = packageName ?: "unknown",
-            eventType = eventType,
-            contentChangeTypes = contentChangeTypes,
-            observedAtMillis = observedAtMillis,
-            sourceText = capturedText,
-            textTruncated = truncated,
-            outcome = outcome
+            packageName ?: "unknown", eventType, contentChangeTypes,
+            observedAtMillis, capturedText, truncated, outcome
         )
         while (observations.size > MAX_OBSERVATIONS) observations.removeAt(0)
     }
@@ -364,14 +344,10 @@ object DiagnosticObserverStatus {
     }
 
     @Synchronized
-    internal fun recordIgnored() {
-        ignoredEvents++
-    }
+    internal fun recordIgnored() { ignoredEvents++ }
 
     @Synchronized
-    internal fun recordThrottled() {
-        throttledEvents++
-    }
+    internal fun recordThrottled() { throttledEvents++ }
 
     @Synchronized
     internal fun recordRecognizedCommand(action: ShouterAction) {
@@ -398,20 +374,10 @@ internal object DiagnosticObservationGate {
     fun preferencesAllowObservation(
         readMasterEnabled: () -> Boolean,
         readDisclosureAccepted: () -> Boolean
-    ): Boolean = try {
-        readMasterEnabled() && readDisclosureAccepted()
-    } catch (_: RuntimeException) {
-        false
-    }
+    ): Boolean = try { readMasterEnabled() && readDisclosureAccepted() } catch (_: RuntimeException) { false }
 
-    fun accepts(
-        masterEnabled: Boolean,
-        disclosureAccepted: Boolean,
-        eventPackageName: String?
-    ): Boolean =
-        masterEnabled &&
-            disclosureAccepted &&
-            eventPackageName in ALLOWED_PACKAGES
+    fun accepts(masterEnabled: Boolean, disclosureAccepted: Boolean, eventPackageName: String?): Boolean =
+        masterEnabled && disclosureAccepted && eventPackageName in ALLOWED_PACKAGES
 
     const val CHATGPT_PACKAGE = "com.openai.chatgpt"
     const val CHROME_PACKAGE = "com.android.chrome"
