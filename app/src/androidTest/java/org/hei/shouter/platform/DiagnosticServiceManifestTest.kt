@@ -207,6 +207,13 @@ class DiagnosticServiceManifestTest {
     fun clearHistoryButtonResetsAllDiagnosticCounters() {
         resetOwnerPreferences()
         DiagnosticObserverStatus.clearHistory()
+        DiagnosticObserverStatus.recordMatchingEvent(DiagnosticObservationGate.CHATGPT_PACKAGE)
+        DiagnosticObserverStatus.recordMatchingEvent(DiagnosticObservationGate.CHROME_PACKAGE)
+        DiagnosticObserverStatus.recordIgnored()
+        DiagnosticObserverStatus.recordThrottled()
+        DiagnosticObserverStatus.recordRecognizedCommand(org.hei.shouter.core.ShouterAction.INSERT_ACTIVATION_TEXT)
+        DiagnosticObserverStatus.recordRecognizedCommand(org.hei.shouter.core.ShouterAction.NOTIFY_OWNER)
+        DiagnosticObserverStatus.recordRecognizedCommand(org.hei.shouter.core.ShouterAction.NOTIFY_BUT_CONTINUE)
         val activity = instrumentation.startActivitySync(
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
