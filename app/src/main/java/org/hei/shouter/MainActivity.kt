@@ -200,7 +200,7 @@ class MainActivity : Activity() {
             append(if (DiagnosticObserverStatus.serviceConnected) "connected" else "not connected")
             append("\nRecent text observations: ")
             append(DiagnosticObserverStatus.observationsSnapshot().size)
-            append("\nSee Copy diagnostics for the actual observed text and parser result.")
+            append("\nSee Copy diagnostics for event details and parser results; message text is not retained.")
         }
         rendering = false
     }
@@ -226,8 +226,7 @@ class MainActivity : Activity() {
             appendLine("Event type: " + eventTypeLabel(observation.eventType))
             appendLine("Content-change flags: " + contentChangeLabels(observation.contentChangeTypes))
             appendLine("Parser result: " + observation.outcome)
-            appendLine("Observed text" + (if (observation.textTruncated) " (first 100,000 chars; TRUNCATED)" else "") + ":")
-            appendLine(observation.sourceText ?: "<not available or not read>")
+            appendLine("Text content: not retained (parsed in memory only)")
         }
         appendLine()
         appendLine("OBSERVATION SUMMARY")
@@ -239,7 +238,7 @@ class MainActivity : Activity() {
         appendLine("Recognized NotifyOwner: " + DiagnosticObserverStatus.notifyOwnerCommandsRecognized)
         appendLine("Recognized NotifyButContinue: " + DiagnosticObserverStatus.notifyButContinueCommandsRecognized)
         appendLine()
-        appendLine("Privacy: this copied report contains observed event/source text and may include private content.")
+        appendLine("Privacy: event text is processed in memory for command recognition, then discarded. Diagnostic history contains no message text.")
         appendLine("The in-app observation log is memory-only, bounded to 100 entries, and cleared by Clear history.")
     }
 
