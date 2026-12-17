@@ -10,6 +10,8 @@ The diagnostic AccessibilityService uses a narrow, single-node text path:
 - After master and disclosure gates pass, it obtains only `event.source` and reads that node's `text` property.
 - It does not call `getRootInActiveWindow()`, inspect sibling or child nodes, walk a hierarchy, inspect window titles, or combine text across events.
 - Source-node handles are released immediately after reading.
+- A process-local monotonic rate limiter permits at most one eligible event every 500 ms (two per second), checked before `event.source` is obtained. Events inside the interval are dropped and counted; throttling therefore reduces node reads and parser work, but can miss a command during rapid UI updates.
+- Android's `notificationTimeout` is also set to 500 ms. The application limiter is a separate hard cap, not a guarantee that Android will deliver one event per interval.
 - Source text is bounded to 100,000 characters and passed directly to the shared `ShouterCommandParser`.
 - Only process-local counts by recognized command type are retained. Text and payloads are not stored, logged, or transmitted.
 
@@ -87,7 +89,7 @@ Do not enable the service on a personal device as part of unattended CI.
 - It does not prove the ChatGPT Android app emits a complete assistant message as the text of one changed accessibility node.
 - It does not prove message rendering triggers `CONTENT_CHANGE_TYPE_TEXT` rather than subtree-only changes.
 - It does not identify author/message boundaries or reconstruct content across nodes/events.
-- It does not establish duplicate-event behavior on a real ChatGPT build.
+- It does not establish duplicate-event behavior or event timing on a real ChatGPT build. The 500 ms application cap can drop a command-bearing event if it arrives inside the previous event's interval.
 - It does not connect real notification delivery, composer insertion, or Auto Follow.
 - It does not prove physical-device, split-screen, or background-process acceptance.
 
