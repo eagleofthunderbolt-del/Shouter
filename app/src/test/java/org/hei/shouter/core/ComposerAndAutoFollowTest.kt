@@ -78,7 +78,6 @@ class AutoFollowControllerTest {
 
     @Test
     fun composerInsertionDoesNotStealTranscriptFollowState() {
-        val controller = AutoFollowController()
         val controller = AutoFollowController(initiallyFollowing = false)
         controller.onComposerInsertionCompleted()
         assertFalse(controller.shouldFollowOutputUpdate())
