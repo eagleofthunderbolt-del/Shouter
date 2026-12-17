@@ -158,6 +158,17 @@ class ShouterCommandParserTest {
         assertTrue(parser.parse("> //Shouter-Unknown") is CommandParseResult.Rejected)
     }
 
+    @Test fun ignoresCommandAfterQuotedLazyContinuationLine() {
+        assertEquals(
+            CommandParseResult.NoCommand,
+            parser.parse("> quoted paragraph\nlazy continuation text\n> //$notifyOwner (still quoted)")
+        )
+    }
+
+    @Test fun rejectsNotificationCommandWithoutPayload() {
+        assertTrue(parser.parse("> //$notifyOwner") is CommandParseResult.Rejected)
+    }
+
     @Test fun rejectsDuplicateTokenConfiguration() {
         val thrown = runCatching {
             ShouterCommandParser(
