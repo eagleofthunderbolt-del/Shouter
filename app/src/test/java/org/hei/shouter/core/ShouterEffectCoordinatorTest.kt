@@ -89,6 +89,36 @@ class ShouterEffectCoordinatorTest {
         assertEquals(listOf("from Chrome"), fixture.notifications.payloads)
     }
 
+    @Test fun passesEnvelopeOriginToOriginAwareComposer() {
+        val notifications = FakeNotifications()
+        val observedOrigins = mutableListOf<CommandOrigin>()
+        val composer = object : ShouterOriginAwareComposerPort {
+            override fun requestTextInsertion(text: String, origin: CommandOrigin): ComposerRequestOutcome {
+                observedOrigins += origin
+                return ComposerRequestOutcome.ACCEPTED
+            }
+        }
+        val fixture = Fixture()
+        val coordinator = ShouterEffectCoordinator(
+            ShouterCommandParser(listOf(CommandDefinition("Shouter-ImDeactivating", ShouterAction.INSERT_ACTIVATION_TEXT))),
+            fixture.master, notifications, composer
+        )
+        val envelope = CommandEnvelope(
+            CommandParseResult.Recognized(
+                action = ShouterAction.INSERT_ACTIVATION_TEXT,
+                commandToken = "Shouter-ImDeactivating",
+                responseText = "//Shouter-ImDeactivating",
+                payload = null
+            ),
+            CommandOrigin.CHROME_ANDROID,
+            123L,
+            16
+        )
+        val result = coordinator.process(envelope)
+        assertEquals(ShouterEffectResult.ComposerInsertionRequested(ComposerRequestOutcome.ACCEPTED), result.result)
+        assertEquals(listOf(CommandOrigin.CHROME_ANDROID), observedOrigins)
+    }
+
     @Test fun masterOffShortCircuitsBeforeCapture() {
         val fixture = Fixture(master = FakeMaster(enabled = false))
         val result = fixture.coordinator.process {
