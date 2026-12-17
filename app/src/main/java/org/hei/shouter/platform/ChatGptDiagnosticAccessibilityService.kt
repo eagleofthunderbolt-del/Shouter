@@ -200,8 +200,9 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         val parsed = envelope?.command
         var outcome = describeResult(parsed)
         if (prefix != null) outcome = "$prefix: $outcome"
+        // Parse the event text in memory, then discard it. Diagnostics retain no message content.
         DiagnosticObserverStatus.recordObservation(
-            packageName, eventType, contentChangeTypes, observedAtMillis, text, outcome
+            packageName, eventType, contentChangeTypes, observedAtMillis, null, outcome
         )
         return parsed
     }
@@ -263,14 +264,10 @@ object DiagnosticObserverStatus {
         packageName: String?, eventType: Int, contentChangeTypes: Int,
         observedAtMillis: Long, sourceText: CharSequence?, outcome: String
     ) {
-        val originalLength = sourceText?.length ?: 0
-        val truncated = originalLength > MAX_RECORDED_TEXT_CHARACTERS
-        val capturedText = sourceText?.let {
-            if (truncated) it.subSequence(0, MAX_RECORDED_TEXT_CHARACTERS).toString() else it.toString()
-        }
+        // Event text is parser input only; never retain it in diagnostic history.
         observations += DiagnosticObservation(
             packageName ?: "unknown", eventType, contentChangeTypes,
-            observedAtMillis, capturedText, truncated, outcome
+            observedAtMillis, null, false, outcome
         )
         while (observations.size > MAX_OBSERVATIONS) observations.removeAt(0)
     }
@@ -288,7 +285,6 @@ object DiagnosticObserverStatus {
     }
 
     private const val MAX_OBSERVATIONS = 100
-    private const val MAX_RECORDED_TEXT_CHARACTERS = 100_000
 
     @Synchronized
     internal fun recordMatchingEvent(packageName: String?) {
