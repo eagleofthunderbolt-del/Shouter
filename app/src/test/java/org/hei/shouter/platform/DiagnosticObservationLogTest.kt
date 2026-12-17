@@ -27,11 +27,11 @@ class DiagnosticObservationLogTest {
         DiagnosticObserverStatus.clearHistory()
         DiagnosticObserverStatus.recordObservation(
             "com.android.chrome", 2048, 2, 1L,
-            "x".repeat(4_001), "NO_COMMAND"
+            "x".repeat(100_001), "NO_COMMAND"
         )
 
         val observation = DiagnosticObserverStatus.observationsSnapshot().single()
-        assertEquals(4_000, observation.sourceText?.length)
+        assertEquals(100_000, observation.sourceText?.length)
         assertTrue(observation.textTruncated)
         DiagnosticObserverStatus.clearHistory()
     }
