@@ -19,7 +19,7 @@ The diagnostic AccessibilityService uses a narrow, single-node text path:
 - Copy diagnostics includes the observed text. It can therefore contain private page or conversation content and should be shared carefully.
 - Clear history erases both observations and counters. The log is not written to disk or transmitted.
 
-Master Shouter and affirmative Accessibility disclosure consent must both be enabled before the service inspects event metadata or obtains a source node. Fresh-install master and consent defaults remain OFF. The service is never enabled automatically; the Owner must manually enable it in Android Accessibility Settings.
+Master Shouter and affirmative Accessibility disclosure consent must both be enabled before the service inspects event metadata or obtains a source node. Fresh-install master and consent defaults remain OFF. The observed-text diagnostic disclosure is versioned; acceptance of the older counters-only disclosure is invalidated. On upgrade, Master becomes effectively OFF until the Owner accepts the revised disclosure and separately turns Master ON. Accepting the revised disclosure itself always writes Master OFF. The service is never enabled automatically; the Owner must manually enable it in Android Accessibility Settings.
 
 The diagnostic report is now an observation record, not merely a counter dump. Each retained entry says what app/event was received, what text was exposed by that one source node, and what the parser concluded. Entries are bounded to the most recent 25, with source text capped at 100,000 characters each. A truncated entry is explicitly marked. Events skipped by the rate limiter show that source text was not read. Copying diagnostics deliberately exports the observed text to the clipboard, so the report may contain private page or conversation content. Clear history removes all entries and counters.
 
@@ -47,7 +47,8 @@ The instrumentation suite verifies:
 - The Clear history control resets all process-local diagnostic counters and observation entries.
 - Observation logging retains the latest 25 source-node records, truncates text at 100,000 characters, and copies observed text into the diagnostics clipboard report.
 - Fresh-install master and disclosure consent are OFF; Auto Follow is unconfigured.
-- Master cannot be enabled before consent; revoking consent turns master OFF.
+- Master cannot be enabled before current-version consent; revoking consent turns master OFF.
+- Old counters-only consent is invalidated; accepting the revised disclosure does not reactivate Master.
 - Auto Follow requires an explicit ON/OFF choice and persists both values.
 
 JVM tests verify the single-source-text bridge, package/event/content-change filtering, master/consent gating, missing and oversized source text, exact parser behavior, and no-action cases. They use synthetic text values, not the live ChatGPT app.
