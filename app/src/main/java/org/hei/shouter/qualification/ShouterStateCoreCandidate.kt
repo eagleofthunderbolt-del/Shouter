@@ -67,22 +67,39 @@ object ShouterCommandParserCandidate {
         var fenceCharacter: Char? = null
         var fenceLength = 0
 
+        val openingFence = Regex("^ {0,3}(`{3,}|~{3,})(.*)$")
+        val closingFence = Regex("^ {0,3}(`{3,}|~{3,})[ \\t]*$")
+
         for (rawLine in snapshot.split('\n')) {
             val line = rawLine.removeSuffix("\r")
-            val fenceMatch = Regex("^ {0,3}(`{3,}|~{3,}).*$").matchEntire(line)
-            if (fenceMatch != null) {
-                val marker = fenceMatch.groupValues[1]
-                val markerChar = marker.first()
-                if (fenceCharacter == null) {
-                    fenceCharacter = markerChar
-                    fenceLength = marker.length
-                } else if (markerChar == fenceCharacter && marker.length >= fenceLength) {
-                    fenceCharacter = null
-                    fenceLength = 0
+
+            if (fenceCharacter != null) {
+                // A closing fence may contain only the matching marker (at
+                // least as long as the opener) and optional trailing whitespace.
+                // A fence-like line with an info string is still code content.
+                val closingMatch = closingFence.matchEntire(line)
+                if (closingMatch != null) {
+                    val marker = closingMatch.groupValues[1]
+                    if (marker.first() == fenceCharacter && marker.length >= fenceLength) {
+                        fenceCharacter = null
+                        fenceLength = 0
+                    }
                 }
                 continue
             }
-            if (fenceCharacter != null) continue
+
+            val openingMatch = openingFence.matchEntire(line)
+            if (openingMatch != null) {
+                val marker = openingMatch.groupValues[1]
+                val infoString = openingMatch.groupValues[2]
+                // CommonMark forbids backticks in the info string of a
+                // backtick fence opener. Tilde-fence info strings are unrestricted.
+                if (marker.first() != '`' || '`' !in infoString) {
+                    fenceCharacter = marker.first()
+                    fenceLength = marker.length
+                }
+                continue
+            }
 
             // Markdown blockquote content is explanatory text, never an active command.
             if (line.startsWith(">")) continue
