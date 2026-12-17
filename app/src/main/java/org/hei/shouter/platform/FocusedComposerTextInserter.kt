@@ -5,7 +5,6 @@ import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 import org.hei.shouter.core.CommandOrigin
 import org.hei.shouter.core.ComposerRequestOutcome
-import org.hei.shouter.core.ShouterEffectCoordinator
 import org.hei.shouter.core.ShouterOriginAwareComposerPort
 
 /**
