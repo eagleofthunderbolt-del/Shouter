@@ -14,14 +14,17 @@ class ShouterRuntimePreferences(context: Context) {
     private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun masterEnabled(): Boolean =
-        (readBoolean(KEY_MASTER) ?: false) && accessibilityDisclosureAccepted()
+        (storedBoolean(KEY_MASTER) as? StoredBooleanState.Value)?.value == true &&
+            accessibilityDisclosureAccepted()
 
-    fun autoFollowConfigured(): Boolean = readBoolean(KEY_AUTO_FOLLOW) != null
+    fun autoFollowConfigured(): Boolean =
+        storedBoolean(KEY_AUTO_FOLLOW) is StoredBooleanState.Value
 
-    fun autoFollowEnabled(): Boolean = readBoolean(KEY_AUTO_FOLLOW) ?: false
+    fun autoFollowEnabled(): Boolean =
+        (storedBoolean(KEY_AUTO_FOLLOW) as? StoredBooleanState.Value)?.value ?: false
 
     fun accessibilityDisclosureAccepted(): Boolean =
-        readBoolean(KEY_ACCESSIBILITY_DISCLOSURE_ACCEPTED) ?: false
+        (storedBoolean(KEY_ACCESSIBILITY_DISCLOSURE_ACCEPTED) as? StoredBooleanState.Value)?.value ?: false
 
     @Synchronized
     fun setAccessibilityDisclosureAccepted(accepted: Boolean) {
@@ -49,8 +52,22 @@ class ShouterRuntimePreferences(context: Context) {
      */
     @Synchronized
     fun migrateLegacyStateIfNeeded(): MigrationResult {
-        val existing = readBoolean(KEY_MASTER)
-        if (existing != null) return MigrationResult.AlreadyMigrated(existing)
+        when (val existing = storedBoolean(KEY_MASTER)) {
+            is StoredBooleanState.Value ->
+                return MigrationResult.AlreadyMigrated(existing.value)
+            StoredBooleanState.Corrupt -> {
+                // A malformed current value is not the same as a fresh install.
+                // Never let an old ACTIVE value turn a corrupted current state ON.
+                runCatching {
+                    prefs.edit()
+                        .putBoolean(KEY_MASTER, false)
+                        .putBoolean(KEY_MIGRATION_DONE, false)
+                        .commit()
+                }
+                return MigrationResult.Failed
+            }
+            StoredBooleanState.Missing -> Unit
+        }
 
         val legacy = app.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
         val legacyState = when {
@@ -72,7 +89,7 @@ class ShouterRuntimePreferences(context: Context) {
                 .putBoolean(KEY_MASTER, migrated)
                 .putBoolean(KEY_MIGRATION_DONE, true)
                 .commit()
-            if (!committed || readBoolean(KEY_MASTER) != migrated ||
+            if (!committed || storedBoolean(KEY_MASTER) != StoredBooleanState.Value(migrated) ||
                 prefs.getBoolean(KEY_MIGRATION_DONE, false).not()
             ) {
                 // Best-effort fail-closed repair. Migration remains incomplete.
@@ -87,15 +104,16 @@ class ShouterRuntimePreferences(context: Context) {
         }
     }
 
-    private fun readBoolean(key: String): Boolean? = try {
-        if (!prefs.contains(key)) null else prefs.getBoolean(key, false)
-    } catch (_: RuntimeException) {
-        null
+    private fun storedBoolean(key: String): StoredBooleanState {
+        if (!prefs.contains(key)) return StoredBooleanState.Missing
+        return StoredBooleanState.read { prefs.getBoolean(key, false) }
     }
 
     private fun writeAndVerify(key: String, value: Boolean) {
         check(prefs.edit().putBoolean(key, value).commit()) { "Could not persist $key" }
-        check(readBoolean(key) == value) { "Persistence verification failed for $key" }
+        check(storedBoolean(key) == StoredBooleanState.Value(value)) {
+            "Persistence verification failed for $key"
+        }
     }
 
     sealed class MigrationResult {
