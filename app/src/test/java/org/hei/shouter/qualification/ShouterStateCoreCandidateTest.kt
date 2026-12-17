@@ -46,7 +46,7 @@ class ShouterStateCoreCandidateTest {
     @Test fun fenceLikeLineWithTrailingTextDoesNotCloseAnOpenFence() {
         val snapshot = "~~~kotlin\n" +
             "//Shouter-NotifyOwner (inside code)\n" +
-            "```not-a-closer\n" +
+            "~~~not-a-closer\n" +
             "//Shouter-ImDeactivating\n" +
             "~~~~   \n" +
             "//Shouter-NotifyOwner (active after close)"
