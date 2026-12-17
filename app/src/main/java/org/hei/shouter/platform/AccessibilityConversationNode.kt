@@ -32,6 +32,7 @@ internal class AccessibilityConversationNode private constructor(
         return node.getChild(index)?.let(::AccessibilityConversationNode)
     }
 
+    @Suppress("DEPRECATION")
     override fun release() {
         if (!released) {
             released = true
