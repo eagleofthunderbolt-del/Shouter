@@ -84,14 +84,20 @@ class ShouterCommandIngressTest {
 
     @Test fun invalidNotificationPayloadHasNoEffect() {
         assertEquals(
-            ShouterIngressResult.NoCommand(ShouterObservationSource.TEST),
+            ShouterIngressResult.Rejected(
+                ShouterObservationSource.TEST,
+                "Notification command requires one balanced, non-empty parenthesized payload"
+            ),
             ingress().accept(observation("> //Shouter-NotifyOwner missing parentheses"))
         )
     }
 
     @Test fun multipleActiveCommandsHaveNoEffect() {
         assertEquals(
-            ShouterIngressResult.NoCommand(ShouterObservationSource.TEST),
+            ShouterIngressResult.Rejected(
+                ShouterObservationSource.TEST,
+                "Message contains multiple active command lines"
+            ),
             ingress().accept(
                 observation("> //Shouter-ImDeactivating\n> //Shouter-NotifyOwner (ambiguous)")
             )
