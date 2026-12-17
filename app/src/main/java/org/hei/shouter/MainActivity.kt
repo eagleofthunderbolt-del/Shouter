@@ -101,7 +101,7 @@ class MainActivity : Activity() {
             setPadding(0, 22, 0, 6)
         })
         content.addView(TextView(this).apply {
-            text = "Shouter's planned ChatGPT observer will inspect visible conversation text only while master is ON and this consent remains accepted. It will recognize explicit Shouter commands, place the exact text “Wake up and read” in the composer without sending it, and optionally follow new content. NotifyOwner will display its validated parenthesized payload as a local notification. Captured conversation text will not be stored or transmitted by Shouter.\n\nCurrent diagnostic build: the service receives ChatGPT event metadata only. It does not read conversation text, window content, or accessibility nodes. Command execution, notifications, and composer insertion are not connected."
+            text = "Shouter's planned ChatGPT observer will inspect visible conversation text only while master is ON and this consent remains accepted. It will recognize explicit Shouter commands, place the exact text “Wake up and read” in the composer without sending it, and optionally follow new content. NotifyOwner will display its validated parenthesized payload as a local notification. Captured conversation text will not be stored or transmitted by Shouter.\n\nCurrent diagnostic build: while master is ON and this consent remains accepted, the service reads only a single text value attached to a ChatGPT text-change accessibility event (maximum 100,000 characters) and passes it directly to the shared command parser. It does not retrieve window or accessibility-node trees or combine text across events. The recognized command type is counted locally only; notifications, composer insertion, and Auto Follow are not connected. Event text is processed transiently and is not stored or transmitted."
             textSize = 14f
         })
         consent = CheckBox(this).apply {
@@ -179,7 +179,13 @@ class MainActivity : Activity() {
             append(DiagnosticObserverStatus.matchingEvents)
             append("\nIgnored events this process: ")
             append(DiagnosticObserverStatus.ignoredEvents)
-            append("\nNo conversation content is accessed or retained.")
+            append("\nRecognized ImDeactivating: ")
+            append(DiagnosticObserverStatus.activationCommandsRecognized)
+            append("\nRecognized NotifyOwner: ")
+            append(DiagnosticObserverStatus.notifyOwnerCommandsRecognized)
+            append("\nRecognized NotifyButContinue: ")
+            append(DiagnosticObserverStatus.notifyButContinueCommandsRecognized)
+            append("\nEvent text is transient; no conversation text is stored or transmitted.")
         }
         rendering = false
     }
