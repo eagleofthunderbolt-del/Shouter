@@ -45,7 +45,7 @@ Migration is idempotent when a new-format master state already exists. The new s
 2. Master OFF produces zero observation reads and zero notification/composer/Auto Follow effects.
 3. All five legacy migration states map exactly as above.
 4. Migration is idempotent and only completes after persistence verification.
-5. Quoted blockquote and fenced-code command examples are ignored; active commands outside them remain parseable.
+5. Quoted blockquote and fenced-code command examples are ignored; active commands outside them remain parseable. A fence-like line with trailing non-whitespace text does not close an open fence; a valid matching closer (same marker, at least opener length, optional trailing whitespace only) does.
 6. Parse all three exact examples and extract exact notification bodies.
 7. Recognize command lines with other conversation text before and after the command.
 8. Preserve nested parentheses in payload text.
