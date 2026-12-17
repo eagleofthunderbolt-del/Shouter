@@ -1,0 +1,153 @@
+name: Shouter Android Integration CI
+
+on:
+  # Do not use workflow-level paths filters: the integration check must exist
+  # on every candidate push and supported PR target. The job-level detector
+  # decides whether emulator execution is required and fails closed.
+  push:
+    branches:
+      - main
+      - "hei-pilot-002/**"
+  pull_request:
+    branches:
+      - main
+      - "hei-pilot-002/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A core run and an Android integration run on the same ref must never cancel
+# each other. Supersession is limited to newer runs of this workflow.
+concurrency:
+  group: shouter-android-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-integration:
+    name: android-integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out source and history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect Android-affecting changes (fail closed)
+        id: detect
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before || '' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || '' }}
+          PUSH_HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          run_android=false
+          reason="No Android-affecting paths changed"
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            run_android=true
+            reason="Manual Android integration dispatch"
+          else
+            if [[ "$EVENT_NAME" == "push" ]]; then
+              base="$BEFORE_SHA"
+              head="$PUSH_HEAD_SHA"
+              if [[ -z "$base" || "$base" =~ ^0+$ ]]; then
+                run_android=true
+                reason="New branch or unavailable push base; fail closed"
+              fi
+            else
+              base="$BASE_SHA"
+              head="$PR_HEAD_SHA"
+              if [[ -z "$base" || -z "$head" ]]; then
+                run_android=true
+                reason="PR base/head SHA unavailable; fail closed"
+              fi
+            fi
+
+            if [[ "$run_android" != "true" ]]; then
+              if ! git diff --name-only "$base" "$head" > changed-files.txt; then
+                run_android=true
+                reason="Unable to calculate changed paths; fail closed"
+              else
+                while IFS= read -r path; do
+                  case "$path" in
+                    app/src/main/*|app/src/androidTest/*|app/src/*/AndroidManifest.xml|app/src/*/res/*|app/*.gradle|app/*.gradle.kts|app/proguard-rules.pro|app/consumer-rules.pro|build.gradle|build.gradle.kts|settings.gradle|settings.gradle.kts|gradle.properties|gradle/*|gradlew|gradlew.bat|buildSrc/*|build-logic/*|.github/workflows/*|.github/actions/*)
+                      run_android=true
+                      reason="Android-affecting path changed: $path"
+                      break
+                      ;;
+                  esac
+                done < changed-files.txt
+              fi
+            fi
+          fi
+
+          echo "run_android=$run_android" >> "$GITHUB_OUTPUT"
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
+          echo "Android integration required: $run_android"
+          echo "Reason: $reason"
+          if [[ -f changed-files.txt ]]; then
+            echo "Changed paths:"
+            cat changed-files.txt
+          fi
+
+      - name: Report that emulator verification is not needed
+        if: steps.detect.outputs.run_android != 'true'
+        run: echo "The always-present android-integration check passed path classification; no Android-affecting paths changed."
+
+      - name: Set up Java
+        if: steps.detect.outputs.run_android == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        if: steps.detect.outputs.run_android == 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Run Android instrumentation tests
+        if: steps.detect.outputs.run_android == 'true'
+        timeout-minutes: 30
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          script: |
+            set -o pipefail
+            gradle --no-daemon --stacktrace --info connectedDebugAndroidTest 2>&1 | tee instrumentation-gradle.log
+
+      - name: Capture emulator and instrumentation diagnostics
+        if: always() && steps.detect.outputs.run_android == 'true'
+        continue-on-error: true
+        run: |
+          mkdir -p ci-diagnostics
+          adb devices -l > ci-diagnostics/adb-devices.txt 2>&1 || true
+          adb shell getprop > ci-diagnostics/emulator-getprop.txt 2>&1 || true
+          adb shell dumpsys activity > ci-diagnostics/activity-dumpsys.txt 2>&1 || true
+          adb logcat -d -v threadtime > ci-diagnostics/emulator-logcat.txt 2>&1 || true
+          gradle --status > ci-diagnostics/gradle-status.txt 2>&1 || true
+          if [ -f instrumentation-gradle.log ]; then cp instrumentation-gradle.log ci-diagnostics/; fi
+          if [ -d app/build/reports ]; then cp -R app/build/reports ci-diagnostics/; fi
+          if [ -d app/build/outputs/androidTest-results ]; then cp -R app/build/outputs/androidTest-results ci-diagnostics/; fi
+          if [ -d app/build/test-results ]; then cp -R app/build/test-results ci-diagnostics/; fi
+
+      - name: Upload Android integration diagnostics
+        if: always() && steps.detect.outputs.run_android == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: shouter-android-integration-diagnostics
+          path: ci-diagnostics/
+          if-no-files-found: warn
+          retention-days: 14
