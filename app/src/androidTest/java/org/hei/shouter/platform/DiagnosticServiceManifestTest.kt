@@ -94,7 +94,7 @@ class DiagnosticServiceManifestTest {
             assertEquals(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, eventTypes)
             assertTrue(canRetrieveWindowContent)
             assertFalse(canRequestFilterKeyEvents)
-            assertEquals("com.openai.chatgpt", packageNames)
+            assertEquals("com.openai.chatgpt,com.android.chrome", packageNames)
         } finally {
             parser.close()
         }
@@ -198,6 +198,29 @@ class DiagnosticServiceManifestTest {
             assertTrue(copied.contains("Rate-limited events:"))
             assertTrue(copied.contains("Diagnostic service connected:"))
             assertTrue(copied.contains("Captured conversation text is not included."))
+        } finally {
+            activity.finish()
+        }
+    }
+
+    @Test
+    fun clearHistoryButtonResetsAllDiagnosticCounters() {
+        resetOwnerPreferences()
+        DiagnosticObserverStatus.clearHistory()
+        val activity = instrumentation.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        try {
+            val clearButton = activity.findViewById<Button>(R.id.clear_history_button)
+            assertNotNull(clearButton)
+            instrumentation.runOnMainSync { clearButton.performClick() }
+            assertEquals(0L, DiagnosticObserverStatus.matchingEvents)
+            assertEquals(0L, DiagnosticObserverStatus.matchingChromeEvents)
+            assertEquals(0L, DiagnosticObserverStatus.ignoredEvents)
+            assertEquals(0L, DiagnosticObserverStatus.throttledEvents)
+            assertEquals(0L, DiagnosticObserverStatus.activationCommandsRecognized)
+            assertEquals(0L, DiagnosticObserverStatus.notifyOwnerCommandsRecognized)
+            assertEquals(0L, DiagnosticObserverStatus.notifyButContinueCommandsRecognized)
         } finally {
             activity.finish()
         }
