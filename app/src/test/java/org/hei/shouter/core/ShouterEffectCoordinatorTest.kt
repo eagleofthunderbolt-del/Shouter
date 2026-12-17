@@ -171,6 +171,21 @@ class ShouterEffectCoordinatorTest {
         assertEquals(1, master.disables)
     }
 
+    @Test fun notifyOwnerLatchesSessionOffWhenMasterPersistenceFails() {
+        val master = FakeMaster().apply { disableResult = false }
+        val fixture = Fixture(master = master)
+        val first = fixture.coordinator.process {
+            ConversationCaptureResult.Complete("> //Shouter-NotifyOwner (Need your input)")
+        }
+        assertTrue(first is ShouterExecutionResult.OwnerNotifiedAndDisabled)
+
+        val second = fixture.coordinator.process {
+            throw AssertionError("Session must remain disabled after NotifyOwner")
+        }
+        assertEquals(ShouterExecutionResult.MasterOff, second)
+        assertEquals(1, master.disables)
+    }
+
     @Test fun notifyOwnerDisablesMasterAfterDeniedAndFailedPost() {
         for (outcome in listOf(NotificationOutcome.DENIED, NotificationOutcome.FAILED)) {
             val notifications = FakeNotifications().apply { this.outcome = outcome }
