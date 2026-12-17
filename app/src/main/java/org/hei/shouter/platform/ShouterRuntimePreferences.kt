@@ -1,7 +1,6 @@
 package org.hei.shouter.platform
 
 import android.content.Context
-import android.content.SharedPreferences
 
 /**
  * Durable Owner controls.
@@ -14,7 +13,8 @@ class ShouterRuntimePreferences(context: Context) {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun masterEnabled(): Boolean = readBoolean(KEY_MASTER) ?: false
+    fun masterEnabled(): Boolean =
+        (readBoolean(KEY_MASTER) ?: false) && accessibilityDisclosureAccepted()
 
     fun autoFollowConfigured(): Boolean = readBoolean(KEY_AUTO_FOLLOW) != null
 
