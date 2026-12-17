@@ -44,9 +44,9 @@ sealed interface ShellProcessResult {
 }
 
 /**
- * Qualification-only coordinator. Initial state is mandatory so this class
- * cannot silently decide the unresolved fresh-install default or legacy
- * migration policy. Quoted/fenced-code handling remains an unresolved policy.
+ * Qualification-only coordinator. The production integration remains out of
+ * scope; the candidate state model defaults fresh installs to master OFF.
+ * Quoted and fenced-code occurrences are excluded by the parser.
  */
 class ShouterQualificationShell(
     private val observation: ConversationContentPort,
@@ -65,6 +65,9 @@ class ShouterQualificationShell(
     }
 
     fun processNextSnapshot(): ShellProcessResult {
+        // Master OFF stops observation itself, not merely downstream effects.
+        if (!state.masterEnabled) return ShellProcessResult.NoCommand
+
         val snapshot = observation.nextSnapshot() ?: return ShellProcessResult.NoSnapshot
 
         // Inspect received conversation text directly. Eligibility is defined
@@ -86,13 +89,15 @@ class ShouterQualificationShell(
             when (effect) {
                 is ShouterEffect.NotifyOwner -> {
                     val postResult = notifications.post(effect.text)
-                    if (postResult != NotificationPostResult.POSTED) {
-                        return if (command.kind == ShouterCommandKind.NOTIFY_OWNER) {
-                            // Deliberately do not choose the unresolved failure policy.
-                            ShellProcessResult.OwnerDecisionRequiredAfterNotifyFailure
-                        } else {
-                            ShellProcessResult.NotificationNotPosted(postResult)
+                    if (command.kind == ShouterCommandKind.NOTIFY_OWNER) {
+                        // Owner decision: shut down after every notification attempt,
+                        // regardless of local post result. A post result is not receipt.
+                        state = state.copy(masterEnabled = false)
+                        if (postResult != NotificationPostResult.POSTED) {
+                            return ShellProcessResult.Applied(command)
                         }
+                    } else if (postResult != NotificationPostResult.POSTED) {
+                        return ShellProcessResult.NotificationNotPosted(postResult)
                     }
                 }
                 is ShouterEffect.InsertComposerText -> {
