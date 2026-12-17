@@ -19,7 +19,7 @@ Master Shouter and affirmative Accessibility disclosure consent must both be ena
 
 The Android platform distinguishes `TYPE_VIEW_TEXT_CHANGED` (text changes in an `EditText`) from `TYPE_WINDOW_CONTENT_CHANGED` (content changes in a source subtree). The latter can identify a text change on a non-editable message view. Shouter uses the event's source node only; it does not read the subtree.
 
-A command is recognized only if its complete command line appears in the text of that one changed node. If the ChatGPT app emits a fragment, no source text, or a command split across nodes/events, Shouter will not reconstruct it. This is intentional.
+A command is recognized only if its complete `//Shouter-...` command line appears at column zero in the text of that one changed node. If the ChatGPT app emits a fragment, no source text, or a command split across nodes/events, Shouter will not reconstruct it. This is intentional.
 
 ## Automated coverage
 
@@ -93,4 +93,4 @@ Do not enable the service on a personal device as part of unattended CI.
 - It does not connect real notification delivery, composer insertion, or Auto Follow.
 - It does not prove physical-device, split-screen, or background-process acceptance.
 
-The next validation question is deliberately small: does ChatGPT expose the complete command line as the text of one changed source node? If not, stop and reassess the narrowest source; do not silently broaden to whole-window traversal.
+The next validation question is deliberately small: does ChatGPT expose the complete column-zero `//Shouter-...` command line as the text of one changed source node? If not, stop and reassess the narrowest source; do not silently broaden to whole-window traversal.
