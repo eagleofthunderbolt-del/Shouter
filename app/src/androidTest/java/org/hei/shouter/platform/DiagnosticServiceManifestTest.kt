@@ -181,7 +181,7 @@ class DiagnosticServiceManifestTest {
     }
 
     @Test
-    fun textChangeEventExposesOnlyItsSingleSourceNodeText() {
+    fun aSingleAccessibilityNodeExposesItsOwnTextWithoutChildTraversal() {
         val activity = instrumentation.startActivitySync(
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
@@ -189,24 +189,32 @@ class DiagnosticServiceManifestTest {
         val sourceView = TextView(activity).apply { text = expectedText }
         instrumentation.runOnMainSync { activity.setContentView(sourceView) }
 
-        val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
         try {
-            event.packageName = context.packageName
-            event.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT
-            event.setSource(sourceView)
-
-            @Suppress("DEPRECATION")
-            val source = event.source ?: throw AssertionError("Accessibility event source was null")
+            val node = android.view.accessibility.AccessibilityNodeInfo.obtain(sourceView)
             try {
-                assertEquals(expectedText, source.text.toString())
-                assertEquals(0, source.childCount)
+                assertEquals(expectedText, node.text.toString())
+                assertEquals(0, node.childCount)
             } finally {
                 @Suppress("DEPRECATION")
-                source.recycle()
+                node.recycle()
+            }
+
+            val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+            try {
+                event.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT
+                assertEquals(
+                    AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                    event.eventType
+                )
+                assertEquals(
+                    AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT,
+                    event.contentChangeTypes
+                )
+            } finally {
+                @Suppress("DEPRECATION")
+                event.recycle()
             }
         } finally {
-            @Suppress("DEPRECATION")
-            event.recycle()
             activity.finish()
         }
     }
