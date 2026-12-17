@@ -10,10 +10,13 @@ sealed interface StoredBooleanState {
     data class Value(val value: Boolean) : StoredBooleanState
 
     companion object {
-        fun read(readValue: () -> Boolean): StoredBooleanState = try {
-            Value(readValue())
-        } catch (_: RuntimeException) {
-            Corrupt
+        fun read(present: Boolean, readValue: () -> Boolean): StoredBooleanState {
+            if (!present) return Missing
+            return try {
+                Value(readValue())
+            } catch (_: RuntimeException) {
+                Corrupt
+            }
         }
     }
 }
