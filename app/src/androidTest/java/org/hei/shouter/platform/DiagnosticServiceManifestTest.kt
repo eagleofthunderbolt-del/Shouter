@@ -158,8 +158,8 @@ class DiagnosticServiceManifestTest {
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
         try {
-            val on = activity.findViewById<RadioButton>(5101)
-            val off = activity.findViewById<RadioButton>(5102)
+            val on = activity.findViewById<RadioButton>(R.id.auto_follow_on)
+            val off = activity.findViewById<RadioButton>(R.id.auto_follow_off)
             assertFalse(ShouterRuntimePreferences(context).autoFollowConfigured())
 
             instrumentation.runOnMainSync { on.performClick() }
