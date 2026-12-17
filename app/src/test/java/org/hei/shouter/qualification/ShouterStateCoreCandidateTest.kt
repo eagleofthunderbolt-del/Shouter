@@ -81,10 +81,10 @@ class ShouterStateCoreCandidateTest {
     }
 
     @Test fun topLevelFenceTerminatesQuotedParagraphBeforeActiveCommand() {
-        val snapshot = "> quoted paragraph\\n" +
-            "```text\\n" +
-            "code example\\n" +
-            "```\\n" +
+        val snapshot = "> quoted paragraph\n" +
+            "```text\n" +
+            "code example\n" +
+            "```\n" +
             "> //Shouter-NotifyOwner (active after fence)"
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "active after fence")),
@@ -100,8 +100,8 @@ class ShouterStateCoreCandidateTest {
             "1. new ordered item"
         )
         boundaryLines.forEach { boundary ->
-            val snapshot = "> quoted paragraph\\n" +
-                boundary + "\\n" +
+            val snapshot = "> quoted paragraph\n" +
+                boundary + "\n" +
                 "> //Shouter-NotifyOwner (active after boundary)"
             assertEquals(
                 boundary,
