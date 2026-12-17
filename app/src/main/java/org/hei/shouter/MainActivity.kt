@@ -187,7 +187,4 @@ class MainActivity : Activity() {
     private fun showError(message: String?) {
         if (::status.isInitialized) status.text = "Could not save setting: ${message ?: "unknown error"}"
     }
-
-    companion object {
-    }
 }
