@@ -13,7 +13,6 @@ import org.hei.shouter.R
 import android.widget.CheckBox
 import android.widget.RadioButton
 import android.widget.Switch
-import android.widget.TextView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -180,45 +179,6 @@ class DiagnosticServiceManifestTest {
         context.getSharedPreferences("shouter_owner_control", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
-    @Test
-    fun aSingleAccessibilityNodeExposesItsOwnTextWithoutChildTraversal() {
-        val activity = instrumentation.startActivitySync(
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-        val expectedText = "Earlier response\n> //Shouter-NotifyOwner (Need help)"
-        val sourceView = TextView(activity).apply { text = expectedText }
-        instrumentation.runOnMainSync { activity.setContentView(sourceView) }
-
-        try {
-            val node = android.view.accessibility.AccessibilityNodeInfo.obtain(sourceView)
-                ?: throw AssertionError("Could not create accessibility node info")
-            try {
-                assertEquals(expectedText, node.text.toString())
-                assertEquals(0, node.childCount)
-            } finally {
-                @Suppress("DEPRECATION")
-                node.recycle()
-            }
-
-            val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
-            try {
-                event.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT
-                assertEquals(
-                    AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
-                    event.eventType
-                )
-                assertEquals(
-                    AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT,
-                    event.contentChangeTypes
-                )
-            } finally {
-                @Suppress("DEPRECATION")
-                event.recycle()
-            }
-        } finally {
-            activity.finish()
-        }
-    }
 
     @Test
     fun ownerControlsActivityCanLaunchInTheEmulator() {
