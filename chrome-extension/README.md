@@ -16,12 +16,14 @@ Choose **Stop** to disconnect the page observer.
 ## Current behavior and limits
 
 - Runs only on the ChatGPT web origin.
-- Observes visible assistant message DOM nodes using the current `data-message-author-role="assistant"` attribute.
-- Debounces DOM changes and caps each transient capture at 20,000 characters.
+- Collects visible assistant-role DOM text using the current `data-message-author-role="assistant"` attribute.
+- Debounces DOM changes and caps each transient aggregate capture at 20,000 characters.
+- The current candidate aggregates multiple assistant message nodes; it does not yet isolate one designated assistant message or prove that its text snapshot is fully captured.
 - The extension worker discards response text and retains only a capture length and observation timestamp in memory.
-- Every observation is explicitly marked `responseCompletion=AMBIGUOUS` and `terminalFinality=AMBIGUOUS`.
-- It does not execute Shouter commands, insert into the composer, submit messages, or connect to Android/native ingress.
+- The candidate is not connected to the amended T-002 command ingress and does not execute Shouter commands, insert into the composer, submit messages, or connect to Android/native ingress.
 - DOM structure is not a stable public API. Selector changes may stop observation and require maintenance.
 - The extension is a development observer, not a qualified GPT Web adapter or accepted product release.
 
-A browser mutation, quiet period, disappearance of a Stop control, or visible final-looking text is not proof of response completion or terminal-command finality. The extension therefore fails closed.
+**Command recognition does not require proof that ChatGPT generation or the whole response has completed.** The future producer must instead establish the intended ChatGPT surface, one designated assistant-authored message, and whether the current message-text snapshot was fully captured or clipped/truncated/ambiguous. A mutation debounce is only an observation scheduling detail; it is not a generation-completion signal or a command-recognition gate.
+
+This candidate does not yet provide the required per-message scope/capture evidence and must remain disconnected from command execution until TC-005 is separately qualified, promoted, assigned and started under HEI.
