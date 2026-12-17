@@ -165,7 +165,7 @@ object ShouterCommandParserCandidate {
 
 data class ShouterRuntimeState(
     val masterEnabled: Boolean = false,
-    val autoFollowEnabled: Boolean = true
+    val autoFollowEnabled: Boolean
 ) {
     val autoFollowActive: Boolean get() = masterEnabled && autoFollowEnabled
 }
