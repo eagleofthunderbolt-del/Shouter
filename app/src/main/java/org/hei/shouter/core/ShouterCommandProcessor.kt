@@ -8,10 +8,19 @@ sealed class ShouterExecutionResult {
     data class OwnerNotificationRequested(val pauseSubsequentCommands: Boolean) : ShouterExecutionResult()
 }
 
+/** Result of the separate, explicit Owner Resume Shouter operation. */
+sealed class ShouterOwnerResumeResult {
+    data object NotPaused : ShouterOwnerResumeResult()
+    data object AuthenticationRejected : ShouterOwnerResumeResult()
+    data object Resumed : ShouterOwnerResumeResult()
+}
+
 /**
- * Production integration must implement this gate using an explicit,
- * Owner-controlled clearance decision. No timeout or inferred clearance exists.
+ * Production integration implements this gate using the D2 explicit in-app
+ * Resume Shouter flow and Android system authentication. It is called only by
+ * resumeAfterExplicitOwnerClearance(), never by command observation.
  */
 fun interface OwnerClearanceGate {
+    /** Consume one successful, one-shot authentication result for explicit Owner resume. */
     fun consumeExplicitOwnerClearance(): Boolean
 }
