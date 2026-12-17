@@ -68,10 +68,10 @@ class BoundedConversationSnapshotBuilderTest {
     }
 
     @Test fun ignoredWhitespaceDoesNotConsumeASeparatorCharacter() {
-        val root = Node("root", listOf(Node("   ")))
+        val root = Node("abc", listOf(Node("  "), Node("d")))
         assertEquals(
-            ConversationCaptureResult.Complete("root"),
-            BoundedConversationSnapshotBuilder(maxTextCharacters = 4).capture(root)
+            ConversationCaptureResult.Complete("abc\nd"),
+            BoundedConversationSnapshotBuilder(maxTextCharacters = 5).capture(root)
         )
     }
 
