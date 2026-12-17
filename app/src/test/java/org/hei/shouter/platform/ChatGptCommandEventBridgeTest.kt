@@ -22,6 +22,7 @@ class ChatGptCommandEventBridgeTest {
         expectedPackages = setOf("com.openai.chatgpt", "com.android.chrome"),
         expectedEventType = 2048,
         requiredContentChangeType = 2,
+        additionalExpectedEventType = 16,
         maxTextCharacters = 100
     )
 
@@ -45,6 +46,19 @@ class ChatGptCommandEventBridgeTest {
         assertNull(bridge.recognize("com.openai.chatgpt", 2048, 1, "//Shouter-ImDeactivating", true, true))
     }
 
+    @Test fun acceptsViewTextChangedEventWithoutWindowContentFlags() {
+        val result = bridge.recognize(
+            packageName = "com.openai.chatgpt",
+            eventType = 16,
+            contentChangeTypes = 0,
+            sourceText = "//Shouter-NotifyOwner (view text event)",
+            masterEnabled = true,
+            disclosureAccepted = true
+        )
+        val recognized = result as CommandParseResult.Recognized
+        assertEquals(ShouterAction.NOTIFY_OWNER, recognized.action)
+        assertEquals("view text event", recognized.payload)
+    }
     @Test fun recognizesCommandsFromChromeChangedNodeText() {
         val result = bridge.recognize(
             packageName = "com.android.chrome",
