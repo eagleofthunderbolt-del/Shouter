@@ -146,7 +146,7 @@ class ShouterRuntimePreferences(context: Context) {
         private const val KEY_AUTO_FOLLOW = "auto_follow_enabled"
         private const val KEY_ACCESSIBILITY_DISCLOSURE_ACCEPTED = "accessibility_disclosure_accepted"
         private const val KEY_ACCESSIBILITY_DISCLOSURE_VERSION = "accessibility_disclosure_version"
-        private const val CURRENT_ACCESSIBILITY_DISCLOSURE_VERSION = 5
+        private const val CURRENT_ACCESSIBILITY_DISCLOSURE_VERSION = 6
         private const val KEY_MIGRATION_DONE = "legacy_migration_done"
         private const val LEGACY_PREFS = "shouter_owner_control"
         private const val LEGACY_PAUSED = "owner_pause_active"
