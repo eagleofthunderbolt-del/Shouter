@@ -16,7 +16,6 @@ class ChatGptAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
     private lateinit var notifications: OwnerNotificationDelivery
     private val autoFollowController = AutoFollowController()
-    private var autoFollowInitialized = false
     private var pendingComposerInsertionFollow = false
     private var previousMessages: List<String>? = null
 
@@ -30,17 +29,15 @@ class ChatGptAccessibilityService : AccessibilityService() {
         event ?: return
         if (event.packageName?.toString() != CHATGPT_PACKAGE) return
         if (!::preferences.isInitialized) return
+        // Master OFF is a hard privacy boundary: do not acquire or inspect the window tree.
+        if (!preferences.masterEnabled()) {
+            previousMessages = null
+            return
+        }
         val root = rootInActiveWindow ?: return
         if (root.packageName?.toString() != CHATGPT_PACKAGE) return
 
         val viewport = findConversationViewport(root)
-        if (viewport != null && !autoFollowInitialized) {
-            autoFollowController.onUserViewportChanged(isAtBottom(viewport))
-            autoFollowInitialized = true
-        }
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED && viewport != null) {
-            autoFollowController.onUserViewportChanged(isAtBottom(viewport))
-        }
 
         if (preferences.masterEnabled()) {
             val messages = viewport?.let(::readConversationMessages).orEmpty()
@@ -58,7 +55,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
                                 OwnerCommand.INSERT_ACTIVATION_TEXT -> insertActivationText(root)
                                 OwnerCommand.NOTIFY_OWNER -> {
                                     try {
-                                        notifications.deliver()
+                                        notifications.deliver(parsed.value.payload.orEmpty())
                                     } finally {
                                         preferences.setMasterEnabled(false)
                                         previousMessages = null
@@ -71,8 +68,6 @@ class ChatGptAccessibilityService : AccessibilityService() {
                     if (preferences.masterEnabled()) previousMessages = messages
                 }
             }
-        } else {
-            previousMessages = null
         }
 
         val followEvent = event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
@@ -141,9 +136,6 @@ class ChatGptAccessibilityService : AccessibilityService() {
         return fragments.toList()
     }
 
-    private fun isAtBottom(viewport: AccessibilityNodeInfo): Boolean =
-        viewport.maxScrollY <= 0 || viewport.scrollY >= viewport.maxScrollY - SCROLL_BOTTOM_TOLERANCE
-
     private fun followLatestContent(viewport: AccessibilityNodeInfo) {
         repeat(MAX_FOLLOW_SCROLLS) {
             if (!viewport.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) return
@@ -181,6 +173,5 @@ class ChatGptAccessibilityService : AccessibilityService() {
         private const val MAX_TEXT_CHARS = 24_000
         private const val MAX_DEPTH = 20
         private const val MAX_FOLLOW_SCROLLS = 12
-        private const val SCROLL_BOTTOM_TOLERANCE = 24
     }
 }
