@@ -59,6 +59,31 @@ class ChatGptCommandEventBridgeTest {
         assertEquals(ShouterAction.NOTIFY_OWNER, recognized.action)
         assertEquals("view text event", recognized.payload)
     }
+    @Test fun envelopePreservesChatGptAndChromeOriginAndEventMetadata() {
+        val chatGpt = bridge.recognizeEnvelope(
+            packageName = "com.openai.chatgpt", eventType = 16, contentChangeTypes = 0,
+            sourceText = "//Shouter-NotifyOwner (from app)", masterEnabled = true,
+            disclosureAccepted = true, observedAtMillis = 1234L
+        )!!
+        assertEquals(org.hei.shouter.core.CommandOrigin.CHATGPT_ANDROID, chatGpt.origin)
+        assertEquals(1234L, chatGpt.observedAtMillis)
+        assertEquals(16, chatGpt.eventType)
+        assertTrue(chatGpt.command is CommandParseResult.Recognized)
+
+        val chrome = bridge.recognizeEnvelope(
+            packageName = "com.android.chrome", eventType = 2048, contentChangeTypes = 2,
+            sourceText = "//Shouter-NotifyButContinue (from browser)", masterEnabled = true,
+            disclosureAccepted = true, observedAtMillis = 5678L
+        )!!
+        assertEquals(org.hei.shouter.core.CommandOrigin.CHROME_ANDROID, chrome.origin)
+        assertEquals(5678L, chrome.observedAtMillis)
+    }
+
+    @Test fun envelopeRejectsUnknownPackageAndDisabledGates() {
+        assertNull(bridge.recognizeEnvelope("other.app", 2048, 2, "//Shouter-ImDeactivating", true, true, 1L))
+        assertNull(bridge.recognizeEnvelope("com.android.chrome", 2048, 2, "//Shouter-ImDeactivating", false, true, 1L))
+    }
+
     @Test fun recognizesCommandsFromChromeChangedNodeText() {
         val result = bridge.recognize(
             packageName = "com.android.chrome",
