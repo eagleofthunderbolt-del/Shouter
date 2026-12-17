@@ -4,7 +4,7 @@
 
 The diagnostic AccessibilityService uses a narrow, single-node text path:
 
-- It is package-filtered to `com.openai.chatgpt`.
+- It is package-filtered to exactly `com.openai.chatgpt` and `com.android.chrome`.
 - It subscribes only to `TYPE_WINDOW_CONTENT_CHANGED` events.
 - It proceeds only when `CONTENT_CHANGE_TYPE_TEXT` is present.
 - After master and disclosure gates pass, it obtains only `event.source` and reads that node's `text` property.
@@ -37,6 +37,8 @@ The instrumentation suite verifies:
 - `canRequestFilterKeyEvents=false`.
 - The package filter is exactly `com.openai.chatgpt`.
 - The Owner controls Activity launches in the emulator.
+- The service manifest allowlist contains exactly ChatGPT and Chrome.
+- The Clear history control resets all process-local diagnostic counters.
 - Fresh-install master and disclosure consent are OFF; Auto Follow is unconfigured.
 - Master cannot be enabled before consent; revoking consent turns master OFF.
 - Auto Follow requires an explicit ON/OFF choice and persists both values.
