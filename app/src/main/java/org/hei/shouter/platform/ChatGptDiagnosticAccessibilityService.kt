@@ -189,6 +189,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 } else {
                     processObservedText(packageName, eventType, contentChangeTypes, observedAtMillis, sourceText)
                 }
+                }
             }
         } catch (_: RuntimeException) {
             DiagnosticObserverStatus.recordObservation(
