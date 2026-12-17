@@ -23,24 +23,28 @@ class OwnerNotificationDelivery(context: Context) {
     fun deliver(body: String): OwnerNotificationDeliveryResult {
         return try {
             ensureChannel()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return OwnerNotificationDeliveryResult.PermissionNotGranted
-        if (!manager.areNotificationsEnabled()) return OwnerNotificationDeliveryResult.NotificationsDisabled
-        val notification = Notification.Builder(appContext, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("Shouter needs your attention")
-            .setContentText(body)
-            .setStyle(Notification.BigTextStyle().bigText(body))
-            .setCategory(Notification.CATEGORY_STATUS)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setAutoCancel(true)
-            .build()
-        manager.notify(NOTIFICATION_ID, notification)
-        OwnerNotificationDeliveryResult.SubmittedToSystem
-    } catch (_: SecurityException) {
-        OwnerNotificationDeliveryResult.PermissionNotGranted
-    } catch (failure: RuntimeException) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                OwnerNotificationDeliveryResult.PermissionNotGranted
+            } else if (!manager.areNotificationsEnabled()) {
+                OwnerNotificationDeliveryResult.NotificationsDisabled
+            } else {
+                val notification = Notification.Builder(appContext, CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setContentTitle("Shouter needs your attention")
+                    .setContentText(body)
+                    .setStyle(Notification.BigTextStyle().bigText(body))
+                    .setCategory(Notification.CATEGORY_STATUS)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE)
+                    .setAutoCancel(true)
+                    .build()
+                manager.notify(NOTIFICATION_ID, notification)
+                OwnerNotificationDeliveryResult.SubmittedToSystem
+            }
+        } catch (_: SecurityException) {
+            OwnerNotificationDeliveryResult.PermissionNotGranted
+        } catch (failure: RuntimeException) {
             OwnerNotificationDeliveryResult.Failed(failure.message ?: failure.javaClass.simpleName)
         }
     }
