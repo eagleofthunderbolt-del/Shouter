@@ -182,7 +182,7 @@ class ShouterStateCoreCandidateTest {
             existingMasterState = null,
             persistAndVerify = { false }
         )
-        assertTrue(failedWrite.masterEnabled)
+        assertFalse(failedWrite.masterEnabled)
         assertFalse(failedWrite.completed)
         assertFalse(failedWrite.wroteAndVerified)
     }
