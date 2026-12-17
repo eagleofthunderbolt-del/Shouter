@@ -31,6 +31,10 @@ class ChatGptAccessibilityService : AccessibilityService() {
         if (snapshot.isBlank()) return
         val previous = previousSnapshot
         if (snapshot == previous) return
+        if (previous == null) {
+            previousSnapshot = snapshot
+            return
+        }
         previousSnapshot = snapshot
 
         when (val parsed = OwnerApprovedCommandParser.parse(snapshot)) {
