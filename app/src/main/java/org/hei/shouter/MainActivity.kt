@@ -11,12 +11,14 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 import org.hei.shouter.platform.ChatGptAccessibilityService
 import org.hei.shouter.platform.ShouterRuntimePreferences
 
@@ -26,6 +28,7 @@ class MainActivity : Activity() {
     private lateinit var masterSwitch: Switch
     private lateinit var autoFollowChoices: RadioGroup
     private lateinit var status: TextView
+    private lateinit var accessibilityConsent: CheckBox
     private var updatingControls = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,7 +49,17 @@ class MainActivity : Activity() {
             text = "Shouter master"
             textSize = 19f
             setOnCheckedChangeListener { _, checked ->
-                if (!updatingControls) { preferences.setMasterEnabled(checked); refreshStatus() }
+                if (!updatingControls) {
+                    if (checked && !preferences.accessibilityDisclosureAccepted()) {
+                        updatingControls = true
+                        masterSwitch.isChecked = false
+                        updatingControls = false
+                        Toast.makeText(this@MainActivity, "Review and accept the Accessibility disclosure first.", Toast.LENGTH_LONG).show()
+                    } else {
+                        preferences.setMasterEnabled(checked)
+                        refreshStatus()
+                    }
+                }
             }
         }
         content.addView(masterSwitch)
@@ -74,9 +87,33 @@ class MainActivity : Activity() {
         content.addView(autoFollowChoices)
         status = TextView(this).apply { textSize = 15f; setPadding(0, 18, 0, 20) }
         content.addView(status)
+        content.addView(TextView(this).apply {
+            text = "Accessibility disclosure"
+            textSize = 18f
+            setPadding(0, 20, 0, 8)
+        })
+        content.addView(TextView(this).apply {
+            text = "When you accept this disclosure, enable the Shouter Accessibility service in Android Settings, and turn Shouter master ON, Shouter will inspect visible ChatGPT Android conversation text to recognize the exact commands described above. If an activation command is recognized, it inserts the fixed text into the currently focused ChatGPT composer without sending it. If Auto Follow is enabled, it scrolls the ChatGPT conversation as new content appears. A NotifyOwner command displays its validated parenthesized payload in an Android notification. Shouter processes this content on this device and does not store or transmit captured conversation text. It does not inspect other apps or password fields. Turning Shouter master OFF stops window inspection and all Shouter actions; disabling the Android Accessibility service stops its event access."
+            textSize = 13f
+        })
+        accessibilityConsent = CheckBox(this).apply {
+            text = "I have read and consent to this Accessibility access and use."
+            isChecked = preferences.accessibilityDisclosureAccepted()
+            setOnCheckedChangeListener { _, checked ->
+                preferences.setAccessibilityDisclosureAccepted(checked)
+                refreshStatus()
+            }
+        }
+        content.addView(accessibilityConsent)
         content.addView(Button(this).apply {
-            text = "Enable ChatGPT accessibility service"
-            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            text = "Open Android Accessibility Settings"
+            setOnClickListener {
+                if (!preferences.accessibilityDisclosureAccepted()) {
+                    Toast.makeText(this@MainActivity, "Accept the disclosure before enabling the service.", Toast.LENGTH_LONG).show()
+                } else {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+            }
         })
         content.addView(Button(this).apply {
             text = "Grant notification permission"
