@@ -27,7 +27,9 @@ class CommandObservationAdapterContractTest {
         capture: ShouterTextCaptureDisposition = ShouterTextCaptureDisposition.FULLY_CAPTURED
     ) = AssistantMessageTextSnapshot(text, disposition, scope, capture)
 
-    private fun ingress() = ShouterCommandIngress(OwnerClearanceGate { false })
+    private fun ingress() = ShouterCommandIngress(OwnerClearanceGate {
+        OwnerClearanceDecision.AUTHENTICATION_FAILED
+    })
 
     @Test
     fun gptWebContractBindsWebIdentityAndRoutesThroughIngress() {
