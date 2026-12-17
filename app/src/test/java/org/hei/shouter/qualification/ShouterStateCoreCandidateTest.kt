@@ -13,18 +13,18 @@ class ShouterStateCoreCandidateTest {
         )
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "App is complete")),
-            ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (App is complete)\n")
+            ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner (App is complete)\n")
         )
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.IM_DEACTIVATING)),
-            ShouterCommandParserCandidate.parse("text before\n//Shouter-ImDeactivating\ntext after")
+            ShouterCommandParserCandidate.parse("text before\n> //Shouter-ImDeactivating\ntext after")
         )
     }
 
     @Test fun preservesPayloadTextIncludingNestedParentheses() {
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "Build (v2) complete")),
-            ShouterCommandParserCandidate.parse("before\n//Shouter-NotifyOwner (Build (v2) complete)\nafter")
+            ShouterCommandParserCandidate.parse("before\n> //Shouter-NotifyOwner (Build (v2) complete)\nafter")
         )
     }
 
@@ -39,7 +39,11 @@ class ShouterStateCoreCandidateTest {
         )
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "after quote")),
-            ShouterCommandParserCandidate.parse("> quoted example\n\n//Shouter-NotifyOwner (after quote)")
+            ShouterCommandParserCandidate.parse("> quoted example\n\n> //Shouter-NotifyOwner (after quote)")
+        )
+        assertEquals(
+            ShouterParseResult.NoCommand,
+            ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (plain form is not a command)")
         )
         assertEquals(
             ShouterParseResult.NoCommand,
@@ -60,7 +64,7 @@ class ShouterStateCoreCandidateTest {
             "//Shouter-NotifyOwner (active after close)"
         assertEquals(
             ShouterParseResult.Command(ParsedShouterCommand(ShouterCommandKind.NOTIFY_OWNER, "active after close")),
-            ShouterCommandParserCandidate.parse(snapshot)
+            ShouterCommandParserCandidate.parse(snapshot.replace("//Shouter-NotifyOwner (active after close)", "> //Shouter-NotifyOwner (active after close)"))
         )
     }
 
@@ -72,28 +76,28 @@ class ShouterStateCoreCandidateTest {
         )
         assertEquals(
             ShouterParseResult.NoCommand,
-            ShouterCommandParserCandidate.parse("text\n //Shouter-ImDeactivating\ntext")
+            ShouterCommandParserCandidate.parse("text\n > //Shouter-ImDeactivating\ntext")
         )
     }
 
     @Test fun multipleCommandLinesAreRejected() {
         assertTrue(
             ShouterCommandParserCandidate.parse(
-                "//Shouter-ImDeactivating\ntext\n//Shouter-NotifyOwner (x)"
+                "> //Shouter-ImDeactivating\ntext\n> //Shouter-NotifyOwner (x)"
             ) is ShouterParseResult.Rejected
         )
     }
 
     @Test fun malformedAndUnknownCommandsAreRejected() {
-        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner") is ShouterParseResult.Rejected)
-        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner ()") is ShouterParseResult.Rejected)
-        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner(payload)") is ShouterParseResult.Rejected)
-        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (x) trailing)") is ShouterParseResult.Rejected)
-        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (x))") is ShouterParseResult.Rejected)
-        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (x") is ShouterParseResult.Rejected)
-        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (x (y)") is ShouterParseResult.Rejected)
-        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (x) (y)") is ShouterParseResult.Rejected)
-        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-Unknown (x)") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner ()") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner(payload)") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner (x) trailing)") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner (x))") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner (x") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner (x (y)") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("> //Shouter-NotifyOwner (x) (y)") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("> //Shouter-Unknown (x)") is ShouterParseResult.Rejected)
     }
 
     @Test fun notifyButContinueNotifiesAndKeepsMasterOn() {
