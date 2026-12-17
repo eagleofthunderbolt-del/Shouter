@@ -199,7 +199,7 @@ class MainActivity : Activity() {
         integrationStatus.text = buildString {
             append("Diagnostic service: ")
             append(if (DiagnosticObserverStatus.serviceConnected) "connected" else "not connected")
-            append("\nRecent source-node observations: ")
+            append("\nRecent text observations: ")
             append(DiagnosticObserverStatus.observationsSnapshot().size)
             append("\nSee Copy diagnostics for the actual observed text and parser result.")
         }
@@ -217,7 +217,7 @@ class MainActivity : Activity() {
         appendLine("Auto Follow: " + autoFollowState)
         appendLine("Diagnostic service connected: " + DiagnosticObserverStatus.serviceConnected)
         appendLine()
-        appendLine("OBSERVATIONS (latest 100; source text capped at 100,000 characters each)")
+        appendLine("OBSERVATIONS (latest 100; observed text capped at 100,000 characters each)")
         val observations = DiagnosticObserverStatus.observationsSnapshot()
         if (observations.isEmpty()) appendLine("No eligible accessibility observations recorded.")
         observations.forEachIndexed { index, observation ->
@@ -240,7 +240,7 @@ class MainActivity : Activity() {
         appendLine("Recognized NotifyOwner: " + DiagnosticObserverStatus.notifyOwnerCommandsRecognized)
         appendLine("Recognized NotifyButContinue: " + DiagnosticObserverStatus.notifyButContinueCommandsRecognized)
         appendLine()
-        appendLine("Privacy: this copied report contains observed source-node text and may include private content.")
+        appendLine("Privacy: this copied report contains observed event/source text and may include private content.")
         appendLine("The in-app observation log is memory-only, bounded to 100 entries, and cleared by Clear history.")
     }
 
