@@ -51,7 +51,7 @@ class MainActivity : Activity() {
         }
         root.addView(status)
         root.addView(output)
-        root.addView(testButton("Test activation command", "A response with a command:\\n> //Shouter-ImDeactivating"))
+        root.addView(testButton("Test activation command", "A response with a command:\n> //Shouter-ImDeactivating"))
         root.addView(testButton("Test NotifyOwner command", "> //Shouter-NotifyOwner (I need input)"))
         root.addView(testButton("Test NotifyButContinue command", "> //Shouter-NotifyButContinue (Repeated output detected)"))
         root.addView(testButton("Test ordinary response", "This is an ordinary response with no command"))
@@ -67,8 +67,8 @@ class MainActivity : Activity() {
                         status.text = "PASS · ${parsed.action}"
                         output.text = buildString {
                             append("Recognized: ${parsed.commandToken}")
-                            parsed.payload?.let { append("\\nNotification: ").append(it) }
-                            append("\\nOther text: ").append(parsed.responseText)
+                            parsed.payload?.let { append("\nNotification: ").append(it) }
+                            append("\nOther text: ").append(parsed.responseText)
                         }
                     }
                     CommandParseResult.NoCommand -> {
