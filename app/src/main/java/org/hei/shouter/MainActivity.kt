@@ -12,6 +12,8 @@ import android.view.accessibility.AccessibilityManager
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
@@ -22,7 +24,7 @@ import org.hei.shouter.platform.ShouterRuntimePreferences
 class MainActivity : Activity() {
     private lateinit var preferences: ShouterRuntimePreferences
     private lateinit var masterSwitch: Switch
-    private lateinit var autoFollowSwitch: Switch
+    private lateinit var autoFollowChoices: RadioGroup
     private lateinit var status: TextView
     private var updatingControls = false
 
@@ -47,21 +49,30 @@ class MainActivity : Activity() {
                 if (!updatingControls) { preferences.setMasterEnabled(checked); refreshStatus() }
             }
         }
-        autoFollowSwitch = Switch(this).apply {
-            text = "Auto Follow"
-            textSize = 19f
-            setOnCheckedChangeListener { _, checked ->
-                if (!updatingControls) { preferences.setAutoFollowEnabled(checked); refreshStatus() }
+        content.addView(masterSwitch)
+        content.addView(TextView(this).apply {
+            text = "Auto Follow is independent. Choose its initial preference explicitly."
+            textSize = 15f
+            setPadding(0, 18, 0, 6)
+        })
+        autoFollowChoices = RadioGroup(this).apply {
+            orientation = RadioGroup.VERTICAL
+            val on = RadioButton(this@MainActivity).apply { id = ID_AUTO_FOLLOW_ON; text = "Auto Follow ON" }
+            val off = RadioButton(this@MainActivity).apply { id = ID_AUTO_FOLLOW_OFF; text = "Auto Follow OFF" }
+            addView(on)
+            addView(off)
+            setOnCheckedChangeListener { _, checkedId ->
+                if (!updatingControls) {
+                    when (checkedId) {
+                        ID_AUTO_FOLLOW_ON -> preferences.setAutoFollowEnabled(true)
+                        ID_AUTO_FOLLOW_OFF -> preferences.setAutoFollowEnabled(false)
+                    }
+                    refreshStatus()
+                }
             }
         }
-        content.addView(masterSwitch)
-        content.addView(autoFollowSwitch)
-        content.addView(TextView(this).apply {
-            text = "Auto Follow is persisted independently. Master OFF suspends its actions without clearing the preference."
-            textSize = 13f
-            setPadding(0, 4, 0, 18)
-        })
-        status = TextView(this).apply { textSize = 15f; setPadding(0, 12, 0, 20) }
+        content.addView(autoFollowChoices)
+        status = TextView(this).apply { textSize = 15f; setPadding(0, 18, 0, 20) }
         content.addView(status)
         content.addView(Button(this).apply {
             text = "Enable ChatGPT accessibility service"
@@ -90,14 +101,21 @@ class MainActivity : Activity() {
     private fun refreshStatus() {
         updatingControls = true
         masterSwitch.isChecked = preferences.masterEnabled()
-        autoFollowSwitch.isChecked = preferences.autoFollowEnabled()
+        autoFollowChoices.check(
+            when {
+                !preferences.autoFollowConfigured() -> -1
+                preferences.autoFollowEnabled() -> ID_AUTO_FOLLOW_ON
+                else -> ID_AUTO_FOLLOW_OFF
+            }
+        )
         updatingControls = false
         val accessibilityOn = isChatGptObserverEnabled()
         val notificationsAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         status.text = buildString {
             append("Master: "); append(if (preferences.masterEnabled()) "ON" else "OFF")
-            append("\nAuto Follow: "); append(if (preferences.autoFollowEnabled()) "ON" else "OFF")
+            append("\nAuto Follow: ")
+            append(if (!preferences.autoFollowConfigured()) "not chosen" else if (preferences.autoFollowEnabled()) "ON" else "OFF")
             append("\nChatGPT observer: "); append(if (accessibilityOn) "enabled" else "not enabled")
             append("\nNotifications: "); append(if (notificationsAllowed) "permission granted" else "permission not granted")
         }
@@ -111,5 +129,9 @@ class MainActivity : Activity() {
         }
     }
 
-    companion object { private const val REQUEST_NOTIFICATIONS = 41 }
+    companion object {
+        private const val REQUEST_NOTIFICATIONS = 41
+        private const val ID_AUTO_FOLLOW_ON = 4102
+        private const val ID_AUTO_FOLLOW_OFF = 4103
+    }
 }
