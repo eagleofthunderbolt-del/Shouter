@@ -26,8 +26,11 @@ sealed interface ShouterParseResult {
 
 /**
  * Parses one Shouter command occupying a complete line anywhere in the
- * designated assistant-authored message. Other assistant text may precede
- * or follow that line. The literal // must directly precede the command name.
+ * conversation-content snapshot. Other conversation text may precede or
+ * follow that line. The mandatory command introducer is `> //Shouter-` at
+ * column zero. A plain `//Shouter-` line is not a command. Ordinary quoted
+ * blockquote content (including lazy continuation lines) and fenced code
+ * blocks are ignored. The literal // directly precedes the command name.
  *
  * Notification payload is the exact text inside the outer parenthesized pair.
  * No generation-finality or response-completion prerequisite is part of this
@@ -40,9 +43,7 @@ object ShouterCommandParserCandidate {
 
     fun parse(snapshot: String): ShouterParseResult {
         if (snapshot.isEmpty()) return ShouterParseResult.NoCommand
-        val commandLines = snapshot.split('\n')
-            .map { it.removeSuffix("\r") }
-            .filter { it.startsWith("//Shouter-") }
+        val commandLines = activeCommandLines(snapshot)
 
         if (commandLines.isEmpty()) return ShouterParseResult.NoCommand
         if (commandLines.size > 1) {
@@ -61,6 +62,94 @@ object ShouterCommandParserCandidate {
                 ShouterParseResult.Rejected("Notification command requires a parenthesized payload")
             else -> ShouterParseResult.Rejected("Unknown or malformed Shouter command")
         }
+    }
+
+    private fun activeCommandLines(snapshot: String): List<String> {
+        val commands = mutableListOf<String>()
+        var fenceCharacter: Char? = null
+        var fenceLength = 0
+        var blockquoteParagraphActive = false
+
+        val openingFence = Regex("^ {0,3}(`{3,}|~{3,})(.*)$")
+        val closingFence = Regex("^ {0,3}(`{3,}|~{3,})[ \\t]*$")
+
+        for (rawLine in snapshot.split('\n')) {
+            val line = rawLine.removeSuffix("\r")
+
+            if (fenceCharacter != null) {
+                // A closing fence may contain only the matching marker (at
+                // least as long as the opener) and optional trailing whitespace.
+                // A fence-like line with an info string is still code content.
+                val closingMatch = closingFence.matchEntire(line)
+                if (closingMatch != null) {
+                    val marker = closingMatch.groupValues[1]
+                    if (marker.first() == fenceCharacter && marker.length >= fenceLength) {
+                        fenceCharacter = null
+                        fenceLength = 0
+                    }
+                }
+                continue
+            }
+
+            val openingMatch = openingFence.matchEntire(line)
+            if (openingMatch != null) {
+                val marker = openingMatch.groupValues[1]
+                val infoString = openingMatch.groupValues[2]
+                // CommonMark forbids backticks in the info string of a
+                // backtick fence opener. Tilde-fence info strings are unrestricted.
+                if (marker.first() != '`' || '`' !in infoString) {
+                    // A top-level fenced block interrupts the preceding
+                    // blockquote paragraph; a later reserved command is fresh content.
+                    blockquoteParagraphActive = false
+                    fenceCharacter = marker.first()
+                    fenceLength = marker.length
+                }
+                continue
+            }
+
+            // Other top-level block constructs also interrupt lazy continuation.
+            // Do not reset on arbitrary prose: true lazy continuation stays quoted.
+            if (isTopLevelBlockBoundary(line)) {
+                blockquoteParagraphActive = false
+            }
+
+            // The reserved `> //Shouter-...` form is active only as a
+            // standalone command paragraph. A matching line inside an
+            // already-open ordinary blockquote paragraph is still quoted
+            // content and must not escape that paragraph's exclusion.
+            if (line.startsWith("> //Shouter-")) {
+                if (!blockquoteParagraphActive) {
+                    // Reserved command lines are independent active lines. Do
+                    // not turn one into an ordinary quoted paragraph, or the
+                    // next consecutive reserved line would be swallowed.
+                    commands += line.removePrefix("> ")
+                }
+                continue
+            }
+
+            // Ordinary blockquote paragraphs may have unmarked CommonMark
+            // lazy-continuation lines. Keep excluding those until a blank line
+            // ends the paragraph; an explicit `> //` command remains reserved.
+            if (line.startsWith(">")) {
+                blockquoteParagraphActive = true
+                continue
+            }
+            if (line.isBlank()) {
+                blockquoteParagraphActive = false
+                continue
+            }
+            if (blockquoteParagraphActive) continue
+        }
+        return commands
+    }
+
+    private fun isTopLevelBlockBoundary(line: String): Boolean {
+        val heading = Regex("^ {0,3}#{1,6}(?:[ \\t]+.*)?$")
+        val thematicBreak = Regex("^ {0,3}(?:(?:\\*[ \\t]*){3,}|(?:-[ \\t]*){3,}|(?:_[ \\t]*){3,})$")
+        val unorderedListItem = Regex("^ {0,3}[-+*](?:[ \\t]+.*)?$")
+        val orderedListItem = Regex("^ {0,3}[0-9]{1,9}[.)](?:[ \\t]+.*)?$")
+        return heading.matches(line) || thematicBreak.matches(line) ||
+            unorderedListItem.matches(line) || orderedListItem.matches(line)
     }
 
     private fun parseNotification(
@@ -98,10 +187,56 @@ object ShouterCommandParserCandidate {
 }
 
 data class ShouterRuntimeState(
-    val masterEnabled: Boolean = true,
-    val autoFollowEnabled: Boolean = true
+    val masterEnabled: Boolean = false,
+    val autoFollowEnabled: Boolean
 ) {
     val autoFollowActive: Boolean get() = masterEnabled && autoFollowEnabled
+}
+
+
+/** Legacy pause preference states accepted by the one-time master-state migration. */
+enum class LegacyPauseState {
+    ABSENT,
+    PAUSED,
+    ACTIVE,
+    CLEARED_OR_RESUMED,
+    CORRUPT_OR_UNREADABLE
+}
+
+data class MasterStateMigrationResult(
+    val masterEnabled: Boolean,
+    val completed: Boolean,
+    val wroteAndVerified: Boolean
+)
+
+/**
+ * Pure migration decision plus an injected persist-and-verify boundary.
+ * Existing new-format state wins, making repeated migration calls idempotent.
+ */
+object ShouterMasterStateMigrationCandidate {
+    fun migrate(
+        legacy: LegacyPauseState,
+        existingMasterState: Boolean?,
+        persistAndVerify: (Boolean) -> Boolean
+    ): MasterStateMigrationResult {
+        if (existingMasterState != null) {
+            return MasterStateMigrationResult(existingMasterState, completed = true, wroteAndVerified = false)
+        }
+
+        val migratedMaster = when (legacy) {
+            LegacyPauseState.ABSENT,
+            LegacyPauseState.PAUSED,
+            LegacyPauseState.CORRUPT_OR_UNREADABLE -> false
+            LegacyPauseState.ACTIVE,
+            LegacyPauseState.CLEARED_OR_RESUMED -> true
+        }
+        val verified = persistAndVerify(migratedMaster)
+        return MasterStateMigrationResult(
+            masterEnabled = if (verified) migratedMaster else false,
+            completed = verified,
+            wroteAndVerified = verified
+        )
+    }
 }
 
 sealed interface ShouterEffect {

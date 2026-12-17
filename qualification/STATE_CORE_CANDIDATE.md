@@ -4,21 +4,32 @@ Status: **QUALIFICATION EVIDENCE ONLY**. This candidate is not wired into the ap
 
 ## Owner contract represented
 
-- Master Shouter ON/OFF. Master OFF suppresses observation-driven actions, notifications, composer insertion and Auto Follow.
-- Auto Follow has an independent ON/OFF preference. Master OFF overrides it.
-- Commands use the literal // prefix immediately before the command name.
-- A command must occupy a complete line anywhere in the designated assistant-authored message. Assistant text may appear before or after it (Owner decision: Option B, 2026-12-17).
+- Fresh installation defaults master Shouter OFF. No observation or effects begin before manual activation.
+- Master OFF short-circuits before the observation port is read and suppresses notifications, composer insertion and Auto Follow.
+- Auto Follow has an independent ON/OFF preference. The Owner has not selected a fresh-install Auto Follow default; the state constructor requires an explicit Auto Follow value, and app-shell initialization must supply a persisted preference or deliberate explicit value. No implicit ON default is permitted. Master OFF overrides it.
+- Commands require the mandatory column-zero introducer `> //Shouter-` immediately before the command name. A plain `//Shouter-` line is not a command.
+- Shouter inspects the supplied conversation-content snapshot directly; there is no author/source classification layer.
+- A command occupies one complete standalone line at column zero anywhere in the snapshot, and must begin with the mandatory `> //Shouter-` introducer. Other conversation text may appear before or after it.
+- A plain `//Shouter-` line is not a command. The exact `> ` prefix is reserved as the command introducer only when immediately followed by `//Shouter-`.
+- Ordinary Markdown blockquote lines and their unmarked lazy-continuation lines are ignored until the blockquote paragraph ends; fenced-code contents are ignored.
+- Inline mentions and indented lines are ignored.
+- Multiple active command lines in one snapshot are rejected as ambiguous.
+- Notification payloads are validated, nonblank, parenthesized and balanced.
 - //Shouter-NotifyButContinue (text) requests a notification containing exactly the parenthesized payload and leaves master ON.
-- //Shouter-NotifyOwner (text) requests the payload notification first, then turns master OFF.
+- //Shouter-NotifyOwner (text) attempts the payload notification, then turns master OFF after POSTED, DENIED or FAILED. Local post outcome is not proof of receipt or reading.
 - //Shouter-ImDeactivating requests insertion of exactly "Wake up and read".
-- No response-completion or generation-finality prerequisite.
-- No inferred Send, draft replacement or focus behavior.
+- No response-completion or generation-finality prerequisite. No inferred Send, draft replacement or focus behavior.
 
-## Candidate grammar
+## Legacy migration
 
-The parser recognizes exactly one command line in a designated assistant-authored message. The command must occupy the complete line, with no leading or trailing non-command text on that line; other assistant text may precede or follow it. Inline mentions embedded in prose are not commands. Multiple command lines in one message are rejected as ambiguous.
+The one-time legacy pause migration maps:
+- ABSENT -> OFF
+- PAUSED -> OFF
+- ACTIVE / not paused -> ON
+- CLEARED / RESUMED -> ON
+- CORRUPT / UNREADABLE -> OFF
 
-A notification payload must be nonblank and enclosed in one balanced outer pair of parentheses. Inner parentheses are preserved as payload text and must balance; unmatched closing/opening delimiters, multiple top-level parenthesized groups and trailing text after a closed payload are rejected. Unknown or malformed //Shouter- lines are rejected. No response-completion or generation-finality signal is required.
+Migration is idempotent when a new-format master state already exists. The new state must be persisted and verified before migration completes. A failed persistence/verification leaves the candidate master state OFF and migration incomplete.
 
 ## State/effect contract
 
@@ -26,23 +37,28 @@ A notification payload must be nonblank and enclosed in one balanced outer pair 
 - Turning master OFF preserves the Auto Follow preference but disables its effect.
 - Turning master ON restores the saved Auto Follow preference.
 - NotifyButContinue emits only NotifyOwner(payload) and leaves state unchanged.
-- NotifyOwner emits NotifyOwner(payload) before MasterStateChanged(false).
+- NotifyOwner emits NotifyOwner(payload) before MasterStateChanged(false), with shutdown required regardless of local post result.
 - ImDeactivating emits InsertComposerText("Wake up and read"), then FollowComposerAfterInsertion only when Auto Follow is active.
-- When master is OFF, every command yields no effects and is marked suppressed.
+- When master is OFF, the shell does not read a conversation snapshot; the pure state machine also yields no command effects.
 
 ## Deterministic acceptance vectors
 
-1. Parse all three exact examples and extract exact notification bodies.
-2. Recognize command lines with assistant text both before and after the command.
-3. Preserve nested parentheses in payload text.
-4. Ordinary text, quoted inline mentions and indented command-like lines do not execute.
-5. Multiple command lines in one message are rejected as ambiguous.
-6. Missing/blank/malformed payload and unknown prefixed commands are rejected.
-7. NotifyButContinue notifies and leaves master ON.
-8. NotifyOwner notification effect precedes master OFF.
-9. Master OFF suppresses all three command actions.
-10. Auto Follow can be disabled independently; master OFF overrides it; manual master ON restores the stored Auto Follow preference.
-11. ImDeactivating inserts the exact string and follows the composer only when Auto Follow is active.
+1. Fresh runtime state defaults master OFF when initialized with an explicit Auto Follow value. The state model has no zero-argument construction and does not choose an Auto Follow default.
+2. Master OFF produces zero observation reads and zero notification/composer/Auto Follow effects.
+3. All five legacy migration states map exactly as above.
+4. Migration is idempotent and only completes after persistence verification.
+5. The explicit `> //Shouter-NotifyOwner (txt)` form parses as a command. Ordinary blockquote content and lazy continuations remain ignored, while a command after the blockquote paragraph ends parses. Fenced-code command examples remain ignored. A fence-like line with trailing non-whitespace text does not close an open fence; a valid matching closer (same marker, at least opener length, optional trailing whitespace only) does.
+6. Parse all three exact examples only with the mandatory `> //` introducer; verify otherwise-identical plain `//` lines are ignored.
+7. Recognize command lines with other conversation text before and after the command.
+8. Preserve nested parentheses in payload text.
+9. Inline mentions and indented command-like lines do not execute.
+10. Multiple active command lines are rejected as ambiguous.
+11. Missing/blank/malformed payload and unknown prefixed commands are rejected.
+12. NotifyButContinue notifies and leaves master ON.
+13. NotifyOwner shuts master OFF after POSTED, DENIED and FAILED attempts.
+14. Auto Follow can be disabled independently; master OFF overrides it; manual master ON restores the stored Auto Follow preference.
+15. ImDeactivating inserts the exact string and follows the composer only when Auto Follow is active.
+16. Auto Follow preference is required explicitly at state initialization; no implicit ON default or zero-argument state construction exists.
 
 ## Boundaries and verification
 
@@ -51,5 +67,3 @@ A notification payload must be nonblank and enclosed in one balanced outer pair 
 - This candidate does not alter the accepted T-002 implementation.
 - Exact-head CI is required to establish compilation and deterministic JVM test results. Such CI does not establish platform integration or product acceptance.
 - Promotion, task assignment/acknowledgement and explicit task-start remain separate HEI gates.
-
-CI note: the fast core workflow runs on pushes and pull requests targeting main or hei-pilot-002/**. The separate Android integration workflow always provides an android-integration check on those events and runs emulator instrumentation for Android-affecting paths or manual dispatch. See qualification/CI_SPLIT.md for the path boundary, trigger matrix, branch-protection requirement and base-branch bootstrap limitation.
