@@ -104,7 +104,7 @@ class MainActivity : Activity() {
             setPadding(0, 22, 0, 6)
         })
         content.addView(TextView(this).apply {
-            text = "Shouter recognises explicit commands in text exposed by ChatGPT's Android accessibility events. It reads only the text of the single changed source node, with a 100,000-character limit, while master is ON and this consent remains accepted. It does not retrieve the window root, traverse child nodes, reconstruct the conversation, combine separate events, store conversation text, or transmit it. A command is recognised only if its complete command line is present in that one node.\n\nCurrent diagnostic build: the service listens for ChatGPT window-content-changed events marked as text changes. It processes at most one eligible event every 500 ms (two per second), before obtaining the source node. Events inside that interval are dropped and counted; a command may therefore be missed during rapid interface updates. Android also applies a 500 ms event notification timeout. Source-node text is read transiently and passed directly to the shared command parser. Only counters are retained. Notifications, composer insertion, and Auto Follow are not connected."
+            text = "Shouter recognises explicit commands in text exposed by ChatGPT's Android accessibility events. It reads only the text of the single changed source node, with a 100,000-character limit, while master is ON and this consent remains accepted. It does not retrieve the window root, traverse child nodes, reconstruct the conversation, combine separate events, store conversation text, or transmit it. A command is recognised only if its complete command line is present in that one node.\n\nCurrent diagnostic build: the service listens for ChatGPT window-content-changed events marked as text changes. It processes at most one eligible event every 500 ms (two per second), before obtaining the source node. Events inside that interval are dropped and counted; a command may therefore be missed during rapid interface updates. Android also applies a 500 ms event notification timeout. Source-node text is read transiently and passed directly to the shared command parser. Only diagnostic counters are retained. The Clear history button resets these counters; no command or conversation history is stored. Notifications, composer insertion, and Auto Follow are not connected."
             textSize = 14f
         })
         consent = CheckBox(this).apply {
@@ -136,6 +136,15 @@ class MainActivity : Activity() {
             setPadding(0, 22, 0, 0)
         }
         content.addView(integrationStatus)
+        content.addView(Button(this).apply {
+            id = R.id.clear_history_button
+            text = "Clear history"
+            setOnClickListener {
+                DiagnosticObserverStatus.clearHistory()
+                renderControls()
+                Toast.makeText(this@MainActivity, "Diagnostic history cleared", Toast.LENGTH_SHORT).show()
+            }
+        })
         content.addView(Button(this).apply {
             id = R.id.copy_diagnostics_button
             text = "Copy diagnostics"
@@ -190,6 +199,8 @@ class MainActivity : Activity() {
             append(if (DiagnosticObserverStatus.serviceConnected) "connected" else "not connected")
             append("\nMatching ChatGPT events this process: ")
             append(DiagnosticObserverStatus.matchingEvents)
+            append("\nMatching Chrome events this process: ")
+            append(DiagnosticObserverStatus.matchingChromeEvents)
             append("\nIgnored events this process: ")
             append(DiagnosticObserverStatus.ignoredEvents)
             append("\nRate-limited events this process: ")
@@ -216,6 +227,7 @@ class MainActivity : Activity() {
         appendLine("Auto Follow: " + autoFollowState)
         appendLine("Diagnostic service connected: " + DiagnosticObserverStatus.serviceConnected)
         appendLine("Matching ChatGPT events: " + DiagnosticObserverStatus.matchingEvents)
+        appendLine("Matching Chrome events: " + DiagnosticObserverStatus.matchingChromeEvents)
         appendLine("Ignored events: " + DiagnosticObserverStatus.ignoredEvents)
         appendLine("Rate-limited events: " + DiagnosticObserverStatus.throttledEvents)
         appendLine("Recognized ImDeactivating: " + DiagnosticObserverStatus.activationCommandsRecognized)
