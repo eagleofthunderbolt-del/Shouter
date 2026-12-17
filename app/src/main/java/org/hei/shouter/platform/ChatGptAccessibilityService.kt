@@ -10,11 +10,14 @@ import org.hei.shouter.core.TerminalCommandObservation
 import java.util.ArrayDeque
 
 /**
- * Opt-in, read-only observer for the official ChatGPT Android package.
+ * Opt-in, read-only candidate observer for the official ChatGPT Android package.
  *
- * Accessibility events do not prove that generation has completed or that a
- * terminal command is final. Every emitted observation therefore remains
- * AMBIGUOUS and is deliberately never submitted to command ingress here.
+ * This current bounded tree scan does not isolate one designated assistant message
+ * or establish complete text capture. Its candidate observations remain ambiguous
+ * and disconnected from command ingress. Shouter does not require generation-
+ * completion or whole-response-finality proof to recognize a command; the future
+ * producer must instead establish source identity, assistant-message scope and
+ * capture completeness. This file remains candidate-only pending TC-006 gates.
  */
 class ChatGptAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -107,7 +110,9 @@ class ChatGptAccessibilityService : AccessibilityService() {
 
         /**
          * In-process diagnostic observer. Consumers must not persist captured
-         * response text and must retain the AMBIGUOUS confirmation dispositions.
+         * response text. The current candidate still reports legacy AMBIGUOUS
+         * completion/finality fields and must be replaced under TC-006 before
+         * integration with the amended T-002 observation contract.
          */
         @Volatile
         var observer: ((TerminalCommandObservation, Int, Boolean) -> Unit)? = null
