@@ -76,7 +76,7 @@ class ShouterCommandIngress(
      * Complete the separate Owner-initiated Resume Shouter action.
      *
      * The platform UI must call this only from the explicit Resume Shouter flow;
-     * the clearance gate must return true only after successful D2 authentication.
+     * the clearance gate must return FRESH_SUCCESSFUL_SYSTEM_AUTHENTICATION only for the current explicit resume attempt after successful D2 system authentication.
      * Observing another command can never trigger or consume Owner clearance.
      */
     fun resumeAfterExplicitOwnerClearance(): ShouterOwnerResumeResult =
@@ -130,7 +130,9 @@ private class ShouterCommandProcessor(
     @Synchronized
     fun resumeAfterExplicitOwnerClearance(): ShouterOwnerResumeResult {
         if (!isPausedForOwner) return ShouterOwnerResumeResult.NotPaused
-        if (!clearanceGate.consumeExplicitOwnerClearance()) {
+        if (clearanceGate.consumeFreshSuccessfulD2Authentication() !=
+            OwnerClearanceDecision.FRESH_SUCCESSFUL_SYSTEM_AUTHENTICATION
+        ) {
             return ShouterOwnerResumeResult.AuthenticationRejected
         }
         isPausedForOwner = false
