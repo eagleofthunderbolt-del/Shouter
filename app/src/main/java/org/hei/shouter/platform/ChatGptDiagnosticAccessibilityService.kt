@@ -3,6 +3,7 @@ package org.hei.shouter.platform
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import org.hei.shouter.core.CommandDefinition
 import org.hei.shouter.core.CommandParseResult
 import org.hei.shouter.core.ShouterAction
@@ -146,8 +147,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 observedAtMillis, "SOURCE_TEXT_READ_FAILED"
             )
         } finally {
-            @Suppress("DEPRECATION")
-            source.recycle()
+            releaseSourceNode(source)
         }
     }
 
