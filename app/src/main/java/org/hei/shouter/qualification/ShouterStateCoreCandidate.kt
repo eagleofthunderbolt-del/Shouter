@@ -171,7 +171,7 @@ object ShouterMasterStateMigrationCandidate {
         }
         val verified = persistAndVerify(migratedMaster)
         return MasterStateMigrationResult(
-            masterEnabled = migratedMaster,
+            masterEnabled = if (verified) migratedMaster else false,
             completed = verified,
             wroteAndVerified = verified
         )
