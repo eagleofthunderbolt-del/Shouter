@@ -66,17 +66,23 @@ class ChatGptAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     private fun readVisibleText(root: AccessibilityNodeInfo): String {
-        val lines = mutableListOf<String>()
+        val lines = linkedSetOf<String>()
+        var visited = 0
         fun visit(node: AccessibilityNodeInfo, depth: Int) {
-            if (depth > 20 || lines.sumOf { it.length } > 24_000) return
-            if (!node.isPassword) {
+            if (depth > 20 || visited >= MAX_NODES || lines.sumOf { it.length } > MAX_TEXT_CHARS) return
+            visited++
+            // Never interpret text being typed in the user's composer as conversation content.
+            if (node.isVisibleToUser && !node.isPassword && !node.isEditable) {
                 node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let(lines::add)
                 node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let(lines::add)
             }
-            for (i in 0 until node.childCount) node.getChild(i)?.let { visit(it, depth + 1) }
+            for (i in 0 until node.childCount) {
+                if (visited >= MAX_NODES) break
+                node.getChild(i)?.let { visit(it, depth + 1) }
+            }
         }
         visit(root, 0)
-        return lines.joinToString("\n").take(24_000)
+        return lines.joinToString("\n").take(MAX_TEXT_CHARS)
     }
 
     private fun insertActivationText(root: AccessibilityNodeInfo) {
@@ -116,5 +122,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
     companion object {
         const val CHATGPT_PACKAGE = "com.openai.chatgpt"
         private const val ACTIVATION_TEXT = "Wake up and read"
+        private const val MAX_NODES = 600
+        private const val MAX_TEXT_CHARS = 24_000
     }
 }
