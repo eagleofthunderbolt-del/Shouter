@@ -48,7 +48,7 @@ class DiagnosticServiceManifestTest {
     }
 
     @Test
-    fun diagnosticConfigurationIsRestrictedToWindowStateMetadata() {
+    fun diagnosticConfigurationIsRestrictedToChatGptTextChangeEvents() {
         val component = ComponentName(context, ChatGptDiagnosticAccessibilityService::class.java)
         val serviceInfo = context.packageManager.getServiceInfo(
             component,
@@ -89,7 +89,7 @@ class DiagnosticServiceManifestTest {
                 parser.next()
             }
 
-            assertEquals(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, eventTypes)
+            assertEquals(AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED, eventTypes)
             assertFalse(canRetrieveWindowContent)
             assertFalse(canRequestFilterKeyEvents)
             assertEquals("com.openai.chatgpt", packageNames)
