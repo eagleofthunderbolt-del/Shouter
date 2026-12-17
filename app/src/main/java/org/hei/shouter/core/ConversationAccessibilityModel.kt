@@ -6,7 +6,7 @@ data class ConversationMessageSnapshot(val position: Int, val text: String)
 object ConversationMessageSnapshots {
     fun fromDirectChildTextFragments(children: List<List<String>>): List<ConversationMessageSnapshot> =
         children.mapIndexedNotNull { index, fragments ->
-            fragments.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+            fragments.filter { it.isNotBlank() }.joinToString("\n")
                 .takeIf { it.isNotBlank() }?.let { ConversationMessageSnapshot(index, it) }
         }
 }
