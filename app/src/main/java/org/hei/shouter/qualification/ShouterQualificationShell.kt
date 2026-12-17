@@ -3,26 +3,21 @@ package org.hei.shouter.qualification
 /**
  * Testable app-shell boundary for the state-core qualification candidate.
  *
- * This class deliberately has no Android imports and no concrete platform
- * adapters. The observation contract exposes a single snapshot read only:
- * there is no start/enable/permission API for a live observer in this task.
- * Implementations of the effect ports are supplied by the caller; this
- * qualification branch supplies only test fakes.
+ * The coordinator receives a ChatGPT message snapshot and makes only the
+ * assistant-versus-user distinction required by the Owner contract. It has
+ * no Android imports or concrete platform adapters. The observation contract
+ * exposes a single snapshot read only: there is no start/enable/permission API.
+ * Effect ports are injected; this qualification branch supplies only fakes.
  */
-enum class SnapshotSurface { GPT_WEB, CHATGPT_ANDROID, UNKNOWN }
-enum class SnapshotAuthor { ASSISTANT, USER, UNKNOWN }
+enum class MessageAuthor { ASSISTANT, USER }
 
-data class AssistantMessageSnapshot(
-    val surface: SnapshotSurface,
-    val messageId: String,
-    val author: SnapshotAuthor,
-    val designatedAssistantMessage: Boolean,
-    val textFullyCaptured: Boolean,
+data class ChatMessageSnapshot(
+    val author: MessageAuthor,
     val text: String
 )
 
-fun interface AssistantSnapshotPort {
-    fun nextSnapshot(): AssistantMessageSnapshot?
+fun interface MessageSnapshotPort {
+    fun nextSnapshot(): ChatMessageSnapshot?
 }
 
 enum class NotificationPostResult { POSTED, DENIED, FAILED }
@@ -44,7 +39,7 @@ interface AutoFollowRequestPort {
 
 sealed interface ShellProcessResult {
     data object NoSnapshot : ShellProcessResult
-    data object IgnoredUntrustedSnapshot : ShellProcessResult
+    data object IgnoredUserMessage : ShellProcessResult
     data object NoCommand : ShellProcessResult
     data class RejectedCommand(val reason: String) : ShellProcessResult
     data class Applied(val command: ParsedShouterCommand) : ShellProcessResult
@@ -59,7 +54,7 @@ sealed interface ShellProcessResult {
  * migration policy. Quoted/fenced-code handling remains an unresolved policy.
  */
 class ShouterQualificationShell(
-    private val observation: AssistantSnapshotPort,
+    private val observation: MessageSnapshotPort,
     private val notifications: NotificationRequestPort,
     private val composer: ComposerInsertionRequestPort,
     private val autoFollow: AutoFollowRequestPort,
@@ -74,23 +69,18 @@ class ShouterQualificationShell(
 
     fun processNextSnapshot(): ShellProcessResult {
         val snapshot = observation.nextSnapshot() ?: return ShellProcessResult.NoSnapshot
-        if (!snapshot.isTrustedDesignatedAssistantMessage()) {
-            return ShellProcessResult.IgnoredUntrustedSnapshot
+        if (snapshot.author == MessageAuthor.USER) {
+            return ShellProcessResult.IgnoredUserMessage
         }
 
+        // Every assistant-authored message is passed directly to the parser.
+        // Do not add independent source, identity, integrity or trust checks.
         return when (val parsed = ShouterCommandParserCandidate.parse(snapshot.text)) {
             ShouterParseResult.NoCommand -> ShellProcessResult.NoCommand
             is ShouterParseResult.Rejected -> ShellProcessResult.RejectedCommand(parsed.reason)
             is ShouterParseResult.Command -> apply(parsed.value)
         }
     }
-
-    private fun AssistantMessageSnapshot.isTrustedDesignatedAssistantMessage(): Boolean =
-        surface != SnapshotSurface.UNKNOWN &&
-            messageId.isNotBlank() &&
-            author == SnapshotAuthor.ASSISTANT &&
-            designatedAssistantMessage &&
-            textFullyCaptured
 
     private fun apply(command: ParsedShouterCommand): ShellProcessResult {
         val transition = ShouterStateMachineCandidate.execute(state, command)
