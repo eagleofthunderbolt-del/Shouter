@@ -20,15 +20,17 @@ class ChatGptCommandEventBridgeTest {
     private val bridge = ChatGptCommandEventBridge(
         parser = parser,
         expectedPackage = "com.openai.chatgpt",
-        expectedEventType = 17,
+        expectedEventType = 2048,
+        requiredContentChangeType = 2,
         maxTextCharacters = 100
     )
 
-    @Test fun passesOneEligibleEventTextDirectlyToTheSharedParser() {
+    @Test fun passesOneEligibleChangedNodeTextDirectlyToTheSharedParser() {
         val result = bridge.recognize(
             packageName = "com.openai.chatgpt",
-            eventType = 17,
-            eventText = listOf("Earlier text\n> //Shouter-NotifyOwner (Need help)"),
+            eventType = 2048,
+            contentChangeTypes = 2,
+            sourceText = "Earlier text\n> //Shouter-NotifyOwner (Need help)",
             masterEnabled = true,
             disclosureAccepted = true
         )
@@ -37,46 +39,44 @@ class ChatGptCommandEventBridgeTest {
         assertEquals("Need help", recognized.payload)
     }
 
-    @Test fun ignoresWrongPackageAndEventType() {
-        assertNull(bridge.recognize("other.app", 17, listOf("> //Shouter-ImDeactivating"), true, true))
-        assertNull(bridge.recognize("com.openai.chatgpt", 18, listOf("> //Shouter-ImDeactivating"), true, true))
+    @Test fun ignoresWrongPackageEventTypeAndNonTextChanges() {
+        assertNull(bridge.recognize("other.app", 2048, 2, "> //Shouter-ImDeactivating", true, true))
+        assertNull(bridge.recognize("com.openai.chatgpt", 16, 2, "> //Shouter-ImDeactivating", true, true))
+        assertNull(bridge.recognize("com.openai.chatgpt", 2048, 1, "> //Shouter-ImDeactivating", true, true))
     }
 
     @Test fun masterAndDisclosureMustBothBeEnabled() {
-        assertNull(bridge.recognize("com.openai.chatgpt", 17, listOf("> //Shouter-ImDeactivating"), false, true))
-        assertNull(bridge.recognize("com.openai.chatgpt", 17, listOf("> //Shouter-ImDeactivating"), true, false))
+        assertNull(bridge.recognize("com.openai.chatgpt", 2048, 2, "> //Shouter-ImDeactivating", false, true))
+        assertNull(bridge.recognize("com.openai.chatgpt", 2048, 2, "> //Shouter-ImDeactivating", true, false))
     }
 
-    @Test fun rejectsAmbiguousOrMissingEventTextValues() {
-        assertNull(bridge.recognize("com.openai.chatgpt", 17, emptyList(), true, true))
-        assertNull(bridge.recognize("com.openai.chatgpt", 17, listOf("first", "second"), true, true))
-    }
-
-    @Test fun rejectsOversizedEventTextBeforeParsing() {
-        assertNull(bridge.recognize("com.openai.chatgpt", 17, listOf("x".repeat(101)), true, true))
+    @Test fun rejectsMissingAndOversizedSourceText() {
+        assertNull(bridge.recognize("com.openai.chatgpt", 2048, 2, null, true, true))
+        assertNull(bridge.recognize("com.openai.chatgpt", 2048, 2, "x".repeat(101), true, true))
     }
 
     @Test fun parserStillIgnoresQuotedFencedAndOrdinaryText() {
         assertEquals(
             CommandParseResult.NoCommand,
-            bridge.recognize("com.openai.chatgpt", 17, listOf("> > //Shouter-NotifyOwner (quoted)"), true, true)
+            bridge.recognize("com.openai.chatgpt", 2048, 2, "> > //Shouter-NotifyOwner (quoted)", true, true)
         )
         assertEquals(
             CommandParseResult.NoCommand,
-            bridge.recognize("com.openai.chatgpt", 17, listOf("ordinary prose"), true, true)
+            bridge.recognize("com.openai.chatgpt", 2048, 2, "ordinary prose", true, true)
         )
         val fence = 96.toChar().toString().repeat(3)
         assertEquals(
             CommandParseResult.NoCommand,
-            bridge.recognize("com.openai.chatgpt", 17, listOf("$fence\n> //Shouter-ImDeactivating\n$fence"), true, true)
+            bridge.recognize("com.openai.chatgpt", 2048, 2, "$fence\n> //Shouter-ImDeactivating\n$fence", true, true)
         )
     }
 
     @Test fun malformedCommandIsRejectedWithoutAnyActionDispatch() {
         val result = bridge.recognize(
             "com.openai.chatgpt",
-            17,
-            listOf("> //Shouter-NotifyOwner (missing"),
+            2048,
+            2,
+            "> //Shouter-NotifyOwner (missing",
             true,
             true
         )
