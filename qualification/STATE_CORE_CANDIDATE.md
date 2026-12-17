@@ -52,4 +52,4 @@ A notification payload must be nonblank and enclosed in one balanced outer pair 
 - Exact-head CI is required to establish compilation and deterministic JVM test results. Such CI does not establish platform integration or product acceptance.
 - Promotion, task assignment/acknowledgement and explicit task-start remain separate HEI gates.
 
-CI note: this qualification branch is included in the repository's existing hei-pilot-002 push workflow filter.
+CI note: the fast core workflow runs on pushes and pull requests targeting main or hei-pilot-002/**. The separate Android integration workflow always provides an android-integration check on those events and runs emulator instrumentation for Android-affecting paths or manual dispatch. See qualification/CI_SPLIT.md for the path boundary, trigger matrix, branch-protection requirement and base-branch bootstrap limitation.
