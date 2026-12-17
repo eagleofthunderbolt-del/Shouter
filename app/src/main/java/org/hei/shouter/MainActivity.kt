@@ -153,6 +153,7 @@ class MainActivity : Activity() {
             append("Master: "); append(if (preferences.masterEnabled()) "ON" else "OFF")
             append("\nAuto Follow: ")
             append(if (!preferences.autoFollowConfigured()) "not chosen" else if (preferences.autoFollowEnabled()) "ON" else "OFF")
+            append("\nAccessibility consent: "); append(if (preferences.accessibilityDisclosureAccepted()) "accepted" else "not accepted")
             append("\nChatGPT observer: "); append(if (accessibilityOn) "enabled" else "not enabled")
             append("\nNotifications: "); append(if (notificationsAllowed) "permission granted" else "permission not granted")
         }
