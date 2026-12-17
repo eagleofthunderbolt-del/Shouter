@@ -68,6 +68,25 @@ object ShouterCommandParserCandidate {
         }
         val payload = suffix.substring(2, suffix.length - 1)
         if (payload.isBlank()) return ShouterParseResult.Rejected("Notification payload must not be blank")
+
+        // The outermost pair belongs to the command syntax. Inner parentheses
+        // are payload text and must balance without closing the outer pair early.
+        var depth = 0
+        for (character in payload) {
+            when (character) {
+                '(' -> depth++
+                ')' -> {
+                    depth--
+                    if (depth < 0) {
+                        return ShouterParseResult.Rejected("Notification payload has an unmatched closing parenthesis")
+                    }
+                }
+            }
+        }
+        if (depth != 0) {
+            return ShouterParseResult.Rejected("Notification payload has an unmatched opening parenthesis")
+        }
+
         return ShouterParseResult.Command(ParsedShouterCommand(kind, payload))
     }
 }

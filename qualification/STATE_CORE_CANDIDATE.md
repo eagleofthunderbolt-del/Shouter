@@ -15,9 +15,14 @@ Status: **QUALIFICATION EVIDENCE ONLY**. This candidate is not wired into the ap
 
 ## Candidate grammar under review
 
-The parser currently accepts a command on its own final nonblank line. A notification payload must be nonblank and enclosed in parentheses. Payload text is preserved, including nested parentheses. Unknown or malformed //Shouter- lines are rejected; ordinary text and non-final command-like lines produce no command.
+The parser candidate currently accepts a command on its own final nonblank line. This is a provisional conservative placement rule, not a confirmed Owner requirement. A notification payload must be nonblank and enclosed in one balanced outer pair of parentheses. Inner parentheses are preserved as payload text and must balance; unmatched closing/opening delimiters and trailing text after a closed payload are rejected. Unknown or malformed //Shouter- lines are rejected; ordinary text and non-final command-like lines produce no command.
 
-**Open qualification point:** the Owner specified the // prefix and examples but did not separately settle whether commands must occupy a standalone final line or may appear elsewhere in an observed snapshot. AI B is explicitly asked to review this placement rule before production integration. The parser does not wait for response completion or generation finality.
+**Open Owner decision: command placement.** The Owner specified that commands begin with literal // immediately before the command name and gave examples, but did not explicitly specify the allowed position within the designated assistant message. These are the concrete alternatives submitted for decision:
+- **A — Standalone final line (current provisional parser):** command must occupy the final nonblank line of the assistant message; preceding explanatory text is allowed.
+- **B — Standalone line anywhere:** command must occupy a complete line, but may be followed by additional assistant text.
+- **C — Inline occurrence:** command may be recognized anywhere in the designated assistant-message text when the literal // directly precedes the command name, including within a line.
+
+Until the Owner selects a rule, retain A only as an unapproved conservative qualification assumption. Do not silently promote it to product grammar. No response-completion or generation-finality signal is required.
 
 ## State/effect contract
 

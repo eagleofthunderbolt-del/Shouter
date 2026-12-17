@@ -44,6 +44,11 @@ class ShouterStateCoreCandidateTest {
         assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner") is ShouterParseResult.Rejected)
         assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner ()") is ShouterParseResult.Rejected)
         assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner(payload)") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (x) trailing)") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (x))") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (x") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (x (y)") is ShouterParseResult.Rejected)
+        assertTrue(ShouterCommandParserCandidate.parse("//Shouter-NotifyOwner (x) (y)") is ShouterParseResult.Rejected)
         assertTrue(ShouterCommandParserCandidate.parse("//Shouter-Unknown (x)") is ShouterParseResult.Rejected)
         assertTrue(ShouterCommandParserCandidate.parse(" //Shouter-ImDeactivating") is ShouterParseResult.NoCommand)
     }
