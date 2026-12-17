@@ -159,7 +159,7 @@ class DiagnosticServiceManifestTest {
         context.getSharedPreferences("shouter_runtime", Context.MODE_PRIVATE)
             .edit()
             .putBoolean("accessibility_disclosure_accepted", true)
-            .putInt("accessibility_disclosure_version", 2)
+            .putInt("accessibility_disclosure_version", 4)
             .putBoolean("master_enabled", true)
             .commit()
 
