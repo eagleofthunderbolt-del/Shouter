@@ -68,6 +68,10 @@ class ShouterQualificationShell(
     var state: ShouterRuntimeState = initialState
         private set
 
+    fun onNewConversationContent() {
+        if (state.autoFollowActive) autoFollow.followNewConversationContent()
+    }
+
     fun processNextSnapshot(): ShellProcessResult {
         val snapshot = observation.nextSnapshot() ?: return ShellProcessResult.NoSnapshot
         if (!snapshot.isTrustedDesignatedAssistantMessage()) {
