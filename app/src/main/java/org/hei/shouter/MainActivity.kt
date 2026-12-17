@@ -199,9 +199,9 @@ class MainActivity : Activity() {
         integrationStatus.text = buildString {
             append("Diagnostic service: ")
             append(if (DiagnosticObserverStatus.serviceConnected) "connected" else "not connected")
-            append("\\nRecent source-node observations: ")
+            append("\nRecent source-node observations: ")
             append(DiagnosticObserverStatus.observationsSnapshot().size)
-            append("\\nSee Copy diagnostics for the actual observed text and parser result.")
+            append("\nSee Copy diagnostics for the actual observed text and parser result.")
         }
         rendering = false
     }
@@ -217,17 +217,17 @@ class MainActivity : Activity() {
         appendLine("Auto Follow: " + autoFollowState)
         appendLine("Diagnostic service connected: " + DiagnosticObserverStatus.serviceConnected)
         appendLine()
-        appendLine("OBSERVATIONS (latest 25; source text capped at 4,000 characters each)")
+        appendLine("OBSERVATIONS (latest 25; source text capped at 100,000 characters each)")
         val observations = DiagnosticObserverStatus.observationsSnapshot()
         if (observations.isEmpty()) appendLine("No eligible accessibility observations recorded.")
         observations.forEachIndexed { index, observation ->
             appendLine()
             appendLine("#${index + 1} " + DateFormat.getDateTimeInstance().format(Date(observation.observedAtMillis)))
             appendLine("App package: " + observation.packageName)
-            appendLine("Event type: " + observation.eventType)
-            appendLine("Content-change flags: " + observation.contentChangeTypes)
+            appendLine("Event type: " + eventTypeLabel(observation.eventType))
+            appendLine("Content-change flags: " + contentChangeLabels(observation.contentChangeTypes))
             appendLine("Parser result: " + observation.outcome)
-            appendLine("Source text" + if (observation.textTruncated) " (first 4,000 chars; TRUNCATED)" else "" + ":")
+            appendLine("Source text" + (if (observation.textTruncated) " (first 100,000 chars; TRUNCATED)" else "") + ":")
             appendLine(observation.sourceText ?: "<not available or not read>")
         }
         appendLine()
@@ -243,6 +243,16 @@ class MainActivity : Activity() {
         appendLine("Privacy: this copied report contains observed source-node text and may include private content.")
         appendLine("The in-app observation log is memory-only, bounded to 25 entries, and cleared by Clear history.")
     }
+
+    private fun eventTypeLabel(value: Int): String =
+        if (value == android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            "TYPE_WINDOW_CONTENT_CHANGED ($value)"
+        } else value.toString()
+
+    private fun contentChangeLabels(value: Int): String =
+        if (value and android.view.accessibility.AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT != 0) {
+            "CONTENT_CHANGE_TYPE_TEXT ($value)"
+        } else value.toString()
 
     private fun showError(message: String?) {
         if (::status.isInitialized) status.text = "Could not save setting: ${message ?: "unknown error"}"
