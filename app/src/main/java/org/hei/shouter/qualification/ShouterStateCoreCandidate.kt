@@ -104,12 +104,15 @@ object ShouterCommandParserCandidate {
                 continue
             }
 
-            // `> //Shouter-...` is the Owner-approved explicit command form.
-            // It is checked before ordinary blockquote exclusion and is not
-            // interpreted as a quoted example.
+            // The reserved `> //Shouter-...` form is active only as a
+            // standalone command paragraph. A matching line inside an
+            // already-open ordinary blockquote paragraph is still quoted
+            // content and must not escape that paragraph's exclusion.
             if (line.startsWith("> //Shouter-")) {
-                commands += line.removePrefix("> ")
-                blockquoteParagraphActive = false
+                if (!blockquoteParagraphActive) {
+                    commands += line.removePrefix("> ")
+                }
+                blockquoteParagraphActive = true
                 continue
             }
 
