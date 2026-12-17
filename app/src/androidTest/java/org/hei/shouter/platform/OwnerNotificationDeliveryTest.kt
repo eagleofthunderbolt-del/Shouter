@@ -20,7 +20,7 @@ class OwnerNotificationDeliveryTest {
     fun createsPrivateChannelAndReportsActualPermissionGate() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val result = OwnerNotificationDelivery(context).deliver()
+        val result = OwnerNotificationDelivery(context).deliver("Integration test notification payload")
 
         val channel = manager.getNotificationChannel(OwnerNotificationDelivery.CHANNEL_ID)
         assertNotNull(channel)
@@ -42,7 +42,7 @@ class OwnerNotificationDeliveryTest {
     fun notificationChannelHasDefaultImportance() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        OwnerNotificationDelivery(context).deliver()
+        OwnerNotificationDelivery(context).deliver("Integration test notification payload")
         val channel = manager.getNotificationChannel(OwnerNotificationDelivery.CHANNEL_ID)
         assertNotNull(channel)
         assertEquals(NotificationManager.IMPORTANCE_DEFAULT, channel!!.importance)
