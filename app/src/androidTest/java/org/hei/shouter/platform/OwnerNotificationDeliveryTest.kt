@@ -41,8 +41,13 @@ class OwnerNotificationDeliveryTest {
     fun submittedNotificationContainsOnlyGenericTextAndNoPayloadFields() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            InstrumentationRegistry.getInstrumentation().uiAutomation
+                .grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+        assertTrue(manager.areNotificationsEnabled())
         val result = OwnerNotificationDelivery(context).deliver()
-        if (result != OwnerNotificationDeliveryResult.SubmittedToSystem) return
+        assertEquals(OwnerNotificationDeliveryResult.SubmittedToSystem, result)
 
         val notification = manager.activeNotifications
             .firstOrNull { it.id == OwnerNotificationDelivery.NOTIFICATION_ID }?.notification
