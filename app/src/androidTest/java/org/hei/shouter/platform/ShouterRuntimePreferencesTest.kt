@@ -57,6 +57,20 @@ class ShouterRuntimePreferencesTest {
         assertFalse(ShouterRuntimePreferences(context).masterEnabled())
     }
 
+    @Test fun withdrawingAccessibilityConsentTurnsMasterOff() {
+        clearStores()
+        val preferences = ShouterRuntimePreferences(context)
+        preferences.migrateLegacyStateIfNeeded()
+        assertFalse(preferences.accessibilityDisclosureAccepted())
+        preferences.setAccessibilityDisclosureAccepted(true)
+        assertTrue(preferences.accessibilityDisclosureAccepted())
+        preferences.setMasterEnabled(true)
+        assertTrue(preferences.masterEnabled())
+        preferences.setAccessibilityDisclosureAccepted(false)
+        assertFalse(preferences.accessibilityDisclosureAccepted())
+        assertFalse(preferences.masterEnabled())
+    }
+
     @Test fun masterStatePersistsAcrossRuntimeRecreation() {
         clearStores()
         val preferences = ShouterRuntimePreferences(context)
