@@ -5,11 +5,17 @@ package org.hei.shouter.core
  *
  * The adapter must expose only the subtree selected for conversation capture.
  * Implementations must not retain nodes after capture or persist their text.
+ * Ownership of the root passed to [BoundedConversationSnapshotBuilder.capture]
+ * transfers to the builder. Each child returned by [childAt] also transfers
+ * to the builder, which calls [release] exactly once for every acquired node.
  */
 interface ConversationNode {
     val text: CharSequence?
     val childCount: Int
     fun childAt(index: Int): ConversationNode?
+
+    /** Release platform resources held by this node. Pure in-memory nodes may do nothing. */
+    fun release() = Unit
 }
 
 /**
@@ -18,6 +24,9 @@ interface ConversationNode {
  * No partial text is ever returned as Complete. Any cap hit while more content
  * remains, null child, stale-node exception, or unreadable property makes the
  * entire capture Incomplete so the command parser cannot see a truncated view.
+ *
+ * Every acquired node is released, including nodes left on the traversal stack
+ * when capture exits early. A platform adapter must transfer child ownership.
  */
 class BoundedConversationSnapshotBuilder(
     private val maxNodes: Int = DEFAULT_MAX_NODES,
@@ -65,7 +74,7 @@ class BoundedConversationSnapshotBuilder(
                             return incomplete("text character limit reached")
                         }
                         if (!text.isBlank()) {
-                            if (separatorLength == 1) output.append('\n')
+                            if (separatorLength == 1) output.append('\\n')
                             output.append(text)
                         }
                     }
@@ -79,6 +88,7 @@ class BoundedConversationSnapshotBuilder(
 
                 if (frame.nextChildIndex >= frame.childCount) {
                     stack.removeLast()
+                    frame.node.release()
                     continue
                 }
 
@@ -98,6 +108,11 @@ class BoundedConversationSnapshotBuilder(
             }
         } catch (_: RuntimeException) {
             return incomplete("tree became stale or a node could not be read")
+        } finally {
+            // Best-effort cleanup must not mask the capture result or another release failure.
+            while (stack.isNotEmpty()) {
+                runCatching { stack.removeLast().node.release() }
+            }
         }
 
         return ConversationCaptureResult.Complete(output.toString())
