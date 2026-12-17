@@ -1,6 +1,7 @@
 package org.hei.shouter.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BoundedConversationSnapshotBuilderTest {
@@ -9,7 +10,8 @@ class BoundedConversationSnapshotBuilderTest {
         private val children: List<ConversationNode> = emptyList(),
         private val onReadChildCount: (() -> Int)? = null,
         private val onReadText: (() -> CharSequence?)? = null,
-        private val onReadChild: ((Int) -> ConversationNode?)? = null
+        private val onReadChild: ((Int) -> ConversationNode?)? = null,
+        private val onRelease: (() -> Unit)? = null
     ) : ConversationNode {
         override val childCount: Int
             get() = onReadChildCount?.invoke() ?: children.size
@@ -19,6 +21,10 @@ class BoundedConversationSnapshotBuilderTest {
 
         override fun childAt(index: Int): ConversationNode? =
             if (onReadChild != null) onReadChild.invoke(index) else children.getOrNull(index)
+
+        override fun release() {
+            onRelease?.invoke()
+        }
     }
 
     @Test fun capturesTextInDeterministicDepthFirstOrder() {
@@ -120,6 +126,39 @@ class BoundedConversationSnapshotBuilderTest {
             ConversationCaptureResult.Incomplete("tree became stale or a node could not be read"),
             BoundedConversationSnapshotBuilder().capture(root)
         )
+    }
+
+    @Test fun allAcquiredNodesAreReleasedAfterSuccessfulCapture() {
+        var releases = 0
+        val root = Node("root", listOf(Node("child", onRelease = { releases++ })), onRelease = { releases++ })
+
+        assertEquals(
+            ConversationCaptureResult.Complete("root\nchild"),
+            BoundedConversationSnapshotBuilder().capture(root)
+        )
+        assertEquals(2, releases)
+    }
+
+    @Test fun nodesStillOnStackAreReleasedAfterIncompleteCapture() {
+        var releases = 0
+        val child = Node("too long", onRelease = { releases++ })
+        val root = Node("root", listOf(child), onRelease = { releases++ })
+
+        assertEquals(
+            ConversationCaptureResult.Incomplete("text character limit reached"),
+            BoundedConversationSnapshotBuilder(maxTextCharacters = 4).capture(root)
+        )
+        assertEquals(2, releases)
+    }
+
+    @Test fun releaseFailureDoesNotLeakRemainingNodes() {
+        var rootReleased = false
+        val child = Node("child", onRelease = { throw IllegalStateException("release failed") })
+        val root = Node("root", listOf(child), onRelease = { rootReleased = true })
+
+        val result = BoundedConversationSnapshotBuilder().capture(root)
+        assertTrue(result is ConversationCaptureResult.Incomplete)
+        assertTrue(rootReleased)
     }
 
     @Test fun invalidBoundsAreRejected() {
