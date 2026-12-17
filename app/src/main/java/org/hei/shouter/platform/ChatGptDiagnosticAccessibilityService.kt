@@ -1,6 +1,7 @@
 package org.hei.shouter.platform
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
 
 /**
@@ -14,24 +15,38 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        preferences = ShouterRuntimePreferences(this)
-        DiagnosticObserverStatus.serviceConnected = true
+        try {
+            preferences = ShouterRuntimePreferences(this)
+            DiagnosticObserverStatus.serviceConnected = true
+        } catch (_: RuntimeException) {
+            // A broken preference store must never leave the observer marked as connected.
+            DiagnosticObserverStatus.serviceConnected = false
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (!::preferences.isInitialized) return
-
-        // Gate before inspecting any event properties or requesting any accessibility data.
-        if (!preferences.masterEnabled()) {
-            DiagnosticObserverStatus.recordIgnored()
-            return
-        }
-        if (!preferences.accessibilityDisclosureAccepted()) {
+        if (!::preferences.isInitialized) {
             DiagnosticObserverStatus.recordIgnored()
             return
         }
 
-        val packageName = event?.packageName?.toString()
+        // Read both gates before inspecting any event properties. Any storage failure denies.
+        val eligible = try {
+            preferences.masterEnabled() &&
+                preferences.accessibilityDisclosureAccepted()
+        } catch (_: RuntimeException) {
+            false
+        }
+        if (!eligible) {
+            DiagnosticObserverStatus.recordIgnored()
+            return
+        }
+
+        val packageName = try {
+            event?.packageName?.toString()
+        } catch (_: RuntimeException) {
+            null
+        }
         if (!DiagnosticObservationGate.accepts(
                 masterEnabled = true,
                 disclosureAccepted = true,
@@ -48,6 +63,11 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         // No ongoing interaction or captured content to interrupt.
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        DiagnosticObserverStatus.serviceConnected = false
+        return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
