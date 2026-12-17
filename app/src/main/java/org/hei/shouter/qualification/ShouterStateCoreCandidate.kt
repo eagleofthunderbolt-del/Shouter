@@ -27,8 +27,10 @@ sealed interface ShouterParseResult {
 /**
  * Parses one Shouter command occupying a complete line anywhere in the
  * conversation-content snapshot. Other conversation text may precede or
- * follow that line. Quoted blockquote lines and fenced code blocks are ignored.
- * The literal // must directly precede the command name.
+ * follow that line. A complete line beginning `> //Shouter-` is also an
+ * explicit command form; the `> ` prefix is reserved as a command introducer.
+ * Other blockquote content (including lazy continuation lines) and fenced
+ * code blocks are ignored. The literal // directly precedes the command name.
  *
  * Notification payload is the exact text inside the outer parenthesized pair.
  * No generation-finality or response-completion prerequisite is part of this
@@ -66,6 +68,7 @@ object ShouterCommandParserCandidate {
         val commands = mutableListOf<String>()
         var fenceCharacter: Char? = null
         var fenceLength = 0
+        var blockquoteParagraphActive = false
 
         val openingFence = Regex("^ {0,3}(`{3,}|~{3,})(.*)$")
         val closingFence = Regex("^ {0,3}(`{3,}|~{3,})[ \\t]*$")
@@ -101,8 +104,27 @@ object ShouterCommandParserCandidate {
                 continue
             }
 
-            // Markdown blockquote content is explanatory text, never an active command.
-            if (line.startsWith(">")) continue
+            // `> //Shouter-...` is the Owner-approved explicit command form.
+            // It is checked before ordinary blockquote exclusion and is not
+            // interpreted as a quoted example.
+            if (line.startsWith("> //Shouter-")) {
+                commands += line.removePrefix("> ")
+                blockquoteParagraphActive = false
+                continue
+            }
+
+            // Ordinary blockquote paragraphs may have unmarked CommonMark
+            // lazy-continuation lines. Keep excluding those until a blank line
+            // ends the paragraph; an explicit `> //` command remains reserved.
+            if (line.startsWith(">")) {
+                blockquoteParagraphActive = true
+                continue
+            }
+            if (line.isBlank()) {
+                blockquoteParagraphActive = false
+                continue
+            }
+            if (blockquoteParagraphActive) continue
             if (line.startsWith("//Shouter-")) commands += line
         }
         return commands
