@@ -1,22 +1,7 @@
 package org.hei.shouter.core
 
-/**
- * Producer evidence required before the platform-neutral command processor is called.
- *
- * This type does not establish evidence itself. A platform adapter must set CONFIRMED
- * only when it has independently established completed generation and terminal finality.
- */
-enum class ShouterObservationDisposition {
-    CONFIRMED,
-    NOT_CONFIRMED,
-    AMBIGUOUS
-}
-
-enum class ShouterObservationSource {
-    GPT_WEB,
-    CHATGPT_ANDROID,
-    TEST
-}
+enum class ShouterObservationDisposition { CONFIRMED, NOT_CONFIRMED, AMBIGUOUS }
+enum class ShouterObservationSource { GPT_WEB, CHATGPT_ANDROID, TEST }
 
 data class TerminalCommandObservation(
     val source: ShouterObservationSource,
@@ -26,46 +11,25 @@ data class TerminalCommandObservation(
 )
 
 sealed class ShouterIngressResult {
-    data class Processed(
-        val source: ShouterObservationSource,
-        val result: ShouterExecutionResult
-    ) : ShouterIngressResult()
-
+    data class Processed(val source: ShouterObservationSource, val result: ShouterExecutionResult) : ShouterIngressResult()
     data class NotConfirmed(val source: ShouterObservationSource) : ShouterIngressResult()
     data class Ambiguous(val source: ShouterObservationSource) : ShouterIngressResult()
     data class NoCommand(val source: ShouterObservationSource) : ShouterIngressResult()
 }
 
-/**
- * The only production command-execution entry point.
- *
- * The processor is file-private and is constructed only here. Platform adapters
- * cannot instantiate it or call its execution method directly; every execution
- * must pass both independent CONFIRMED checks in accept().
- */
-class ShouterCommandIngress(
-    clearanceGate: OwnerClearanceGate
-) {
-    private val processor = ShouterCommandProcessor(clearanceGate)
-
-    /** Read-only state exposed for diagnostics; it cannot execute or clear commands. */
-    val isPausedForOwner: Boolean
-        get() = processor.isPausedForOwner
+/** The only command-execution entry point for platform producers. */
+class ShouterCommandIngress(pauseStore: OwnerPauseStore) {
+    private val processor = ShouterCommandProcessor(pauseStore)
+    val isPausedForOwner: Boolean get() = processor.isPausedForOwner
 
     fun accept(observation: TerminalCommandObservation): ShouterIngressResult {
-        if (
-            observation.responseCompletion == ShouterObservationDisposition.AMBIGUOUS ||
+        if (observation.responseCompletion == ShouterObservationDisposition.AMBIGUOUS ||
             observation.terminalFinality == ShouterObservationDisposition.AMBIGUOUS
-        ) {
-            return ShouterIngressResult.Ambiguous(observation.source)
-        }
+        ) return ShouterIngressResult.Ambiguous(observation.source)
 
-        if (
-            observation.responseCompletion != ShouterObservationDisposition.CONFIRMED ||
+        if (observation.responseCompletion != ShouterObservationDisposition.CONFIRMED ||
             observation.terminalFinality != ShouterObservationDisposition.CONFIRMED
-        ) {
-            return ShouterIngressResult.NotConfirmed(observation.source)
-        }
+        ) return ShouterIngressResult.NotConfirmed(observation.source)
 
         val result = processor.process(observation.responseText)
         return if (result == ShouterExecutionResult.NoCommand) {
@@ -76,13 +40,7 @@ class ShouterCommandIngress(
     }
 }
 
-/**
- * Intentionally private to this source file. Do not move execution behind a
- * public/internal API: platform producers must enter through ShouterCommandIngress.
- */
-private class ShouterCommandProcessor(
-    private val clearanceGate: OwnerClearanceGate
-) {
+private class ShouterCommandProcessor(private val pauseStore: OwnerPauseStore) {
     private val parser = ShouterCommandParser(
         listOf(
             CommandDefinition("Shouter-ImDeactivating", ShouterAction.REACTIVATE),
@@ -91,36 +49,26 @@ private class ShouterCommandProcessor(
         )
     )
 
-    var isPausedForOwner: Boolean = false
-        private set
+    val isPausedForOwner: Boolean get() = pauseStore.isPausedForOwner()
 
     @Synchronized
     fun process(response: String): ShouterExecutionResult {
         val parsed = parser.parse(response)
-        if (parsed !is CommandParseResult.Recognized) {
-            return ShouterExecutionResult.NoCommand
-        }
+        if (parsed !is CommandParseResult.Recognized) return ShouterExecutionResult.NoCommand
 
-        if (isPausedForOwner) {
-            if (!clearanceGate.consumeExplicitOwnerClearance()) {
-                return ShouterExecutionResult.CommandSuppressedWhilePaused(parsed.action)
-            }
-            isPausedForOwner = false
+        if (pauseStore.isPausedForOwner() && !pauseStore.consumeExplicitOwnerClearance()) {
+            return ShouterExecutionResult.CommandSuppressedWhilePaused(parsed.action)
         }
 
         return when (parsed.action) {
             ShouterAction.REACTIVATE ->
                 ShouterExecutionResult.ReactivationRequested("Wake up and read")
             ShouterAction.NOTIFY_OWNER_PAUSE -> {
-                isPausedForOwner = true
-                ShouterExecutionResult.OwnerNotificationRequested(
-                    pauseSubsequentCommands = true
-                )
+                pauseStore.setPausedForOwner(true)
+                ShouterExecutionResult.OwnerNotificationRequested(true)
             }
             ShouterAction.NOTIFY_OWNER_CONTINUE ->
-                ShouterExecutionResult.OwnerNotificationRequested(
-                    pauseSubsequentCommands = false
-                )
+                ShouterExecutionResult.OwnerNotificationRequested(false)
         }
     }
 }
