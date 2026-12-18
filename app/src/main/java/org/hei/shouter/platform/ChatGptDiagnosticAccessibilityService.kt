@@ -20,6 +20,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private val pendingCommandEnvelopes = mutableMapOf<String, CommandEnvelope>()
     private val lastActivationEnvelopeByPackage = mutableMapOf<String, CommandEnvelope>()
     private val contextRecoveryInProgress = mutableSetOf<String>()
+    /** Retry counts belong to the execution ID, so a delayed retry never becomes a new recognition. */
+    private val activationRetryCountByExecutionId = mutableMapOf<String, Int>()
     private var pendingCommandGeneration = 0L
     private val contextWindowRecovery by lazy { ContextWindowFullRecovery(this) }
     private val conversationRecorder by lazy { ConversationHistoryRecorder(this) }
@@ -150,6 +152,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             // pending command sends. Turning Master back on must not revive stale work.
             pendingCommandGeneration++
             lastActivationEnvelopeByPackage.clear()
+            activationRetryCountByExecutionId.clear()
         }
         if (reason != null) {
             pendingCommandEnvelopes.values.forEach { envelope ->
@@ -266,11 +269,34 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                         return@Runnable
                     }
                     val activationNeedsRetry = isActivationCommand &&
-                        !outcome.contains("SEND_ACTION_DISPATCHED") && !outcome.contains("COMPOSER_INSERTION_AND_SEND: SENT")
-                    if (!activationNeedsRetry) {
-                        // NotifyButContinue must never repeat its owner notification
-                        // merely because its composer send could not be confirmed.
+                        (outcome.contains("COMPOSER_TEXT_NOT_CONFIRMED") || outcome.contains("SEND_NOT_CONFIRMED"))
+                    val retryCount = activationRetryCountByExecutionId[envelope.executionId] ?: 0
+                    if (activationNeedsRetry && retryCount < MAX_CHATGPT_ACTIVATION_RETRIES &&
+                        envelope.origin == CommandOrigin.CHATGPT_ANDROID && preferences.masterEnabled()) {
+                        val nextRetry = retryCount + 1
+                        activationRetryCountByExecutionId[envelope.executionId] = nextRetry
+                        pendingCommandIdentityByWindow[key] = commandIdentity
+                        pendingCommandEnvelopes[key] = envelope
+                        DiagnosticObserverStatus.recordCommandExecution(
+                            envelope.executionId, envelope.origin.packageName,
+                            recognizedCommand?.commandToken.orEmpty(), envelope.eventType,
+                            envelope.observedAtMillis, "RETRYING: SAME_EXECUTION attempt=$nextRetry/$MAX_CHATGPT_ACTIVATION_RETRIES",
+                            windowId = envelope.windowId
+                        )
+                        DiagnosticObserverStatus.recordObservation(
+                            envelope.origin.packageName, envelope.eventType, 0, System.currentTimeMillis(),
+                            "ACTIVATION_RETRY_SCHEDULED: SAME_EXECUTION attempt=$nextRetry",
+                            textSource = "DELAYED_COMMAND"
+                        )
+                        schedulePendingCommand(key, CHATGPT_ACTIVATION_RETRY_DELAY_MS)
+                        return@Runnable
+                    }
+                    if (!activationNeedsRetry || retryCount >= MAX_CHATGPT_ACTIVATION_RETRIES ||
+                        outcome.contains("SEND_ACTION_DISPATCHED") || outcome.contains("COMPOSER_INSERTION_AND_SEND: SENT")) {
+                        // A final result consumes this occurrence. A retryable outcome stays
+                        // pending under the original identity and execution ID.
                         lastCommandIdentityByWindow[key] = commandIdentity
+                        activationRetryCountByExecutionId.remove(envelope.executionId)
                     }
                     DiagnosticObserverStatus.recordObservation(
                         envelope.origin.packageName, envelope.eventType, 0, System.currentTimeMillis(),
@@ -341,7 +367,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                         ),
                         observedAtMillis = System.currentTimeMillis(),
                         occurrenceId = "context-replay:${targetPackage}:${windowId}:${System.currentTimeMillis()}",
-                        executionId = java.util.UUID.randomUUID().toString().take(12),
+                        // Context recovery is another attempt in the same command lifecycle.
+                        executionId = envelope.executionId,
                         windowId = windowId
                     )
                     DiagnosticObserverStatus.recordCommandExecution(
@@ -647,6 +674,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     companion object {
         private const val MAX_SCREEN_NODES = 3000
         private const val COMMAND_EXECUTION_DELAY_MS = 0L
+        private const val CHATGPT_ACTIVATION_RETRY_DELAY_MS = 500L
+        private const val MAX_CHATGPT_ACTIVATION_RETRIES = 3
         private const val WINDOW_FOCUS_SETTLE_DELAY_MS = 100L
         private const val ORIGIN_WINDOW_RETRY_DELAY_MS = 1_000L
         private const val CONTEXT_RECOVERY_SETTLE_DELAY_MS = 1_000L
