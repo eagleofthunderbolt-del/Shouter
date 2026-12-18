@@ -183,7 +183,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                         pendingCommandEnvelopes[chatGptKey] = redirectedEnvelope
                         try {
                             launchIntent!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                            startActivity(launchIntent)
+                            startActivity(launchIntent!!)
                             DiagnosticObserverStatus.recordObservation(
                                 DiagnosticObservationGate.CHATGPT_PACKAGE, envelope.eventType, 0,
                                 System.currentTimeMillis(),
