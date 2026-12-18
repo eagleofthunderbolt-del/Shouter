@@ -125,7 +125,7 @@ internal class FocusedComposerTextInserter(
                 }
                 if (!target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
                     if (origin.packageName != CHATGPT_PACKAGE ||
-                        !tryChatGptFocusedInsertion(target, text, origin.packageName)
+                        !tryChatGptFocusedInsertion(text, origin.packageName)
                     ) return ComposerRequestOutcome.INSERTION_FAILED
                 }
             }
@@ -187,56 +187,100 @@ internal class FocusedComposerTextInserter(
 
     /**
      * Native ChatGPT can reject SET_TEXT on an unfocused Compose editor.
-     * Only after the keyboard-free attempt fails, focus that already uniquely
-     * selected empty composer, reacquire it, set the exact command, verify it,
-     * then dismiss the IME before the Send control is searched.
+     * Always reacquire the originating window and editor before focusing.
+     * Accessibility nodes from before New chat or a Compose redraw are stale;
+     * never click or type through one of those old references.
      */
     private fun tryChatGptFocusedInsertion(
-        originalTarget: AccessibilityNodeInfo,
         text: String,
         packageName: String
     ): Boolean {
         if (packageName != CHATGPT_PACKAGE) return false
-        return try {
-            val before = composerText(originalTarget, packageName)
-            if (!before.isNullOrEmpty() && before != text) return false
-            diagnostic("CHATGPT_FOCUSED_INSERTION_FALLBACK")
-            if (!originalTarget.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return false
+        var root: AccessibilityNodeInfo? = null
+        val editors = mutableListOf<AccessibilityNodeInfo>()
+        try {
+            root = targetRoot(packageName)
+                ?: run {
+                    diagnostic("CHATGPT_FOCUSED_INSERTION_FAILED reason=ROOT_UNAVAILABLE")
+                    return false
+                }
+            collectEditableNodes(root!!, packageName, editors)
+            var editor = selectChatGptEditor(editors)
+                ?: run {
+                    diagnostic("CHATGPT_FOCUSED_INSERTION_FAILED reason=NO_UNIQUE_EDITOR")
+                    return false
+                }
+            var current = composerText(editor, packageName)
+            if (!current.isNullOrEmpty() && current != text) {
+                diagnostic("CHATGPT_FOCUSED_INSERTION_FAILED reason=NONMATCHING_DRAFT")
+                return false
+            }
+            if (current != text) {
+                diagnostic("CHATGPT_FOCUSED_INSERTION_FALLBACK")
+                if (!editor.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    diagnostic("CHATGPT_FOCUSED_INSERTION_FAILED reason=FOCUS_ACTION_REJECTED")
+                    return false
+                }
 
-            var root: AccessibilityNodeInfo? = null
-            val editors = mutableListOf<AccessibilityNodeInfo>()
-            try {
-                root = targetRoot(packageName) ?: return false
+                // Focusing can replace the Compose editor and its containing tree.
+                // Discard every old node before attempting SET_TEXT.
+                editors.forEach { runCatching { it.recycle() } }
+                editors.clear()
+                root?.recycle()
+                root = targetRoot(packageName)
+                    ?: run {
+                        diagnostic("CHATGPT_FOCUSED_INSERTION_FAILED reason=ROOT_LOST_AFTER_FOCUS")
+                        return false
+                    }
                 collectEditableNodes(root!!, packageName, editors)
-                val editor = selectChatGptEditor(editors) ?: return false
-                val current = composerText(editor, packageName)
-                if (!current.isNullOrEmpty() && current != text) return false
+                editor = selectChatGptEditor(editors)
+                    ?: run {
+                        diagnostic("CHATGPT_FOCUSED_INSERTION_FAILED reason=EDITOR_LOST_AFTER_FOCUS")
+                        return false
+                    }
+                current = composerText(editor, packageName)
+                if (!current.isNullOrEmpty() && current != text) {
+                    diagnostic("CHATGPT_FOCUSED_INSERTION_FAILED reason=DRAFT_CHANGED_AFTER_FOCUS")
+                    return false
+                }
                 if (current != text) {
                     val args = Bundle().apply {
                         putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
                     }
-                    if (!editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return false
+                    if (!editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                        diagnostic("CHATGPT_FOCUSED_INSERTION_FAILED reason=SET_TEXT_REJECTED")
+                        return false
+                    }
                 }
-                // Reacquire the accessibility tree after SET_TEXT. The old
-                // AccessibilityNodeInfo instances can retain pre-action text.
-                editors.forEach { runCatching { it.recycle() } }
-                editors.clear()
-                root?.recycle()
-                root = targetRoot(packageName) ?: return false
-                collectEditableNodes(root!!, packageName, editors)
-                val verified = editors.count { composerText(it, packageName) == text } == 1
-                if (!verified) return false
-                // The fallback may open Samsung's IME. Dismiss it after the draft
-                // is verified so Send can be found without leaving the keyboard up.
-                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-                diagnostic("CHATGPT_FOCUSED_INSERTION_VERIFIED_IME_DISMISSED")
-                true
-            } finally {
-                editors.forEach { runCatching { it.recycle() } }
-                root?.recycle()
             }
+
+            // SET_TEXT may trigger another Compose redraw. Verify against a new tree.
+            editors.forEach { runCatching { it.recycle() } }
+            editors.clear()
+            root?.recycle()
+            root = targetRoot(packageName)
+                ?: run {
+                    diagnostic("CHATGPT_FOCUSED_INSERTION_FAILED reason=ROOT_LOST_AFTER_INSERT")
+                    return false
+                }
+            collectEditableNodes(root!!, packageName, editors)
+            val matchingDrafts = editors.count { composerText(it, packageName) == text }
+            if (matchingDrafts != 1) {
+                diagnostic("CHATGPT_FOCUSED_INSERTION_FAILED reason=VERIFY_MISMATCH matches=$matchingDrafts editors=${editors.size}")
+                return false
+            }
+
+            // This helper is reached only after the keyboard-free insertion path
+            // failed. Close the IME opened by ACTION_CLICK before locating Send.
+            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            diagnostic("CHATGPT_FOCUSED_INSERTION_VERIFIED_IME_DISMISSED")
+            return true
         } catch (_: RuntimeException) {
-            false
+            diagnostic("CHATGPT_FOCUSED_INSERTION_FAILED reason=ACCESSIBILITY_EXCEPTION")
+            return false
+        } finally {
+            editors.forEach { runCatching { it.recycle() } }
+            root?.recycle()
         }
     }
 
