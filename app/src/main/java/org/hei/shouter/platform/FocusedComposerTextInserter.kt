@@ -147,7 +147,9 @@ internal class FocusedComposerTextInserter(
         fun walk(node: AccessibilityNodeInfo): Boolean {
             if (++visited > MAX_NODES) return false
             return try {
-                if (node.isVisibleToUser && !node.isEditable && node.text?.toString() == text) return true
+                if (node.isVisibleToUser && !node.isEditable &&
+                    (node.text?.toString() == text || node.contentDescription?.toString() == text)
+                ) return true
                 for (index in 0 until node.childCount) {
                     if (visited >= MAX_NODES) break
                     val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
