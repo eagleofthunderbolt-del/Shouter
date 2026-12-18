@@ -206,57 +206,29 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             // Event text can become unavailable while the target UI is updating.
         }
     }
+    /**
+     * Event source nodes are partial subtrees, not authoritative window snapshots.
+     * Record them for diagnostics/history, but only the periodic full-window tree
+     * is allowed to trigger a command. This prevents a fragment from overriding
+     * the bottommost-command rule or clearing per-window deduplication.
+     */
     private fun recognizeChangedNode(
         event: AccessibilityEvent, packageName: String?, eventType: Int,
         contentChangeTypes: Int, observedAtMillis: Long
     ): CommandParseResult? {
-        val source = try { event.source } catch (_: RuntimeException) {
-            return recordEventTextFallback(event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_ACCESS_FAILED")
-        }
-        if (source == null) {
-            return recordEventTextFallback(
-                event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_UNAVAILABLE"
-            )
-        }
-        return try {
-            // Editable and non-editable source text are both captured and parsed.
-            val text = source.text
-            when {
-                text == null -> recordEventTextFallback(
-                    event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_TEXT_NULL"
-                )
-                text.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS -> {
-                    DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes,
-                        observedAtMillis, "SOURCE_TEXT_TOO_LARGE: exceeds 100,000-character parser limit")
-                    null
-                }
-                else -> processObservedEnvelope(packageName, eventType, contentChangeTypes, observedAtMillis, text, windowId = event.windowId)
-            }
-        } catch (_: RuntimeException) {
-            recordEventTextFallback(event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_TEXT_READ_FAILED")
-        } finally { releaseSourceNode(source) }
-    }
-
-    private fun recordEventTextFallback(
-        event: AccessibilityEvent, packageName: String?, eventType: Int,
-        contentChangeTypes: Int, observedAtMillis: Long, sourceFailure: String
-    ): CommandParseResult? {
-        val items = DiagnosticEventTextReader.textPayloads(event)
-        if (items.isEmpty()) {
-            DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes,
-                observedAtMillis, sourceFailure + "; EVENT_TEXT_EMPTY")
-            return null
-        }
-        val candidates = items.filter {
-            it.length <= ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS
-        }
-        val results = candidates.mapNotNull {
-            processObservedEnvelope(
-                packageName, eventType, contentChangeTypes, observedAtMillis, it,
-                textSource = "ACCESSIBILITY_EVENT_TEXT", windowId = event.windowId
-            )
-        }
-        return results.lastOrNull()
+        val source = try { event.source } catch (_: RuntimeException) { null }
+        val sourceText = try { source?.text?.toString() } catch (_: RuntimeException) { null }
+        source?.let(::releaseSourceNode)
+        val eventText = runCatching { DiagnosticEventTextReader.textPayloads(event).joinToString("\\n") }.getOrNull()
+        val hasAnyText = !sourceText.isNullOrBlank() || !eventText.isNullOrBlank()
+        DiagnosticObserverStatus.recordObservation(
+            packageName, eventType, contentChangeTypes, observedAtMillis,
+            if (hasAnyText) "PARTIAL_EVENT_RECORDED_ONLY: command execution waits for full-window snapshot"
+            else "PARTIAL_EVENT_EMPTY: command execution waits for full-window snapshot",
+            observedText = sourceText ?: eventText,
+            textSource = "ACCESSIBILITY_EVENT_PARTIAL"
+        )
+        return null
     }
 
     private fun processObservedEnvelope(
