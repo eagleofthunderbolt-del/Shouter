@@ -34,6 +34,12 @@ internal class FocusedComposerTextInserter(
     /** Exact Android accessibility window ID captured with the command snapshot. */
     @Volatile var targetWindowId: Int = -1
 
+    /** Clear delivery state from the previous conversation before replaying into New chat. */
+    fun prepareForNewConversation(packageName: String) {
+        pendingSendByPackage.remove(packageName)
+        diagnostic("PENDING_SEND_RESET package=$packageName reason=NEW_CONVERSATION")
+    }
+
     private fun targetRoot(packageName: String): AccessibilityNodeInfo? {
         val expectedId = targetWindowId
         if (expectedId < 0) {
@@ -118,7 +124,9 @@ internal class FocusedComposerTextInserter(
                     putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
                 }
                 if (!target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-                    return ComposerRequestOutcome.INSERTION_FAILED
+                    if (origin.packageName != CHATGPT_PACKAGE ||
+                        !tryChatGptFocusedInsertion(target, text, origin.packageName)
+                    ) return ComposerRequestOutcome.INSERTION_FAILED
                 }
             }
 
@@ -134,9 +142,20 @@ internal class FocusedComposerTextInserter(
             // Re-identify our exact draft by value instead of blindly selecting the
             // current bottommost candidate, which could now be a different field.
             val matchingDrafts = freshEditors.filter { composerText(it, origin.packageName) == text }
-            if (matchingDrafts.size != 1) {
-                diagnostic("POST_INSERT_DRAFT_MATCHES package=${origin.packageName} count=${matchingDrafts.size} editors=${freshEditors.size}")
-                return if (matchingDrafts.size > 1) ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
+            if (matchingDrafts.size != 1 && origin.packageName == CHATGPT_PACKAGE &&
+                matchingDrafts.isEmpty() && tryChatGptFocusedInsertion(target, text, origin.packageName)
+            ) {
+                freshEditors.forEach { runCatching { it.recycle() } }
+                freshEditors.clear()
+                freshRoot?.recycle()
+                freshRoot = targetRoot(origin.packageName)
+                    ?: return ComposerRequestOutcome.COMPOSER_TEXT_NOT_CONFIRMED
+                collectEditableNodes(freshRoot!!, origin.packageName, freshEditors)
+            }
+            val confirmedDrafts = freshEditors.filter { composerText(it, origin.packageName) == text }
+            if (confirmedDrafts.size != 1) {
+                diagnostic("POST_INSERT_DRAFT_MATCHES package=${origin.packageName} count=${confirmedDrafts.size} editors=${freshEditors.size}")
+                return if (confirmedDrafts.size > 1) ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
                     else ComposerRequestOutcome.COMPOSER_TEXT_NOT_CONFIRMED
             }
 
@@ -163,6 +182,54 @@ internal class FocusedComposerTextInserter(
             freshEditors.forEach { runCatching { it.recycle() } }
             initialRoot?.recycle()
             freshRoot?.recycle()
+        }
+    }
+
+    /**
+     * Native ChatGPT can reject SET_TEXT on an unfocused Compose editor.
+     * Only after the keyboard-free attempt fails, focus that already uniquely
+     * selected empty composer, reacquire it, set the exact command, verify it,
+     * then dismiss the IME before the Send control is searched.
+     */
+    private fun tryChatGptFocusedInsertion(
+        originalTarget: AccessibilityNodeInfo,
+        text: String,
+        packageName: String
+    ): Boolean {
+        if (packageName != CHATGPT_PACKAGE) return false
+        return try {
+            val before = composerText(originalTarget, packageName)
+            if (!before.isNullOrEmpty() && before != text) return false
+            diagnostic("CHATGPT_FOCUSED_INSERTION_FALLBACK")
+            if (!originalTarget.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return false
+
+            var root: AccessibilityNodeInfo? = null
+            val editors = mutableListOf<AccessibilityNodeInfo>()
+            try {
+                root = targetRoot(packageName) ?: return false
+                collectEditableNodes(root!!, packageName, editors)
+                val editor = selectChatGptEditor(editors) ?: return false
+                val current = composerText(editor, packageName)
+                if (!current.isNullOrEmpty() && current != text) return false
+                if (current != text) {
+                    val args = Bundle().apply {
+                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                    }
+                    if (!editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return false
+                }
+                val verified = editors.any { composerText(it, packageName) == text }
+                if (!verified) return false
+                // The fallback may open Samsung's IME. Dismiss it after the draft
+                // is verified so Send can be found without leaving the keyboard up.
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                diagnostic("CHATGPT_FOCUSED_INSERTION_VERIFIED_IME_DISMISSED")
+                true
+            } finally {
+                editors.forEach { runCatching { it.recycle() } }
+                root?.recycle()
+            }
+        } catch (_: RuntimeException) {
+            false
         }
     }
 
