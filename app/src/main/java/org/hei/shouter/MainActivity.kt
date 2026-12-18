@@ -130,12 +130,12 @@ class MainActivity : Activity() {
         frequencyValue = frequencyPair.second
 
         content.addView(TextView(this).apply {
-            text = "ImDeactivating injection text"
+            text = "Reaction text"
             textSize = 20f
             setPadding(0, 24, 0, 6)
         })
         content.addView(TextView(this).apply {
-            text = "Text Shouter inserts and sends after detecting //Shouter-ImDeactivating."
+            text = "Text Shouter inserts and sends after detecting //Shouter-ImDeactivating or //Shouter-NotifyButContinue."
             textSize = 14f
         })
         activationTextEditor = EditText(this).apply {
@@ -148,11 +148,11 @@ class MainActivity : Activity() {
         }
         content.addView(activationTextEditor)
         content.addView(Button(this).apply {
-            text = "Save injection text"
+            text = "Save reaction text"
             setOnClickListener {
                 runCatching { preferences.setActivationText(activationTextEditor.text.toString()) }
                     .onSuccess {
-                        Toast.makeText(this@MainActivity, "Injection text saved", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@MainActivity, "Reaction text saved", Toast.LENGTH_SHORT).show()
                     }
                     .onFailure { showError(it.message) }
             }
