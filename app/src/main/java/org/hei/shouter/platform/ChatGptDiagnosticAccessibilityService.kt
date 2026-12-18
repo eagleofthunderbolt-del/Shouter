@@ -219,7 +219,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         val source = try { event.source } catch (_: RuntimeException) { null }
         val sourceText = try { source?.text?.toString() } catch (_: RuntimeException) { null }
         source?.let(::releaseSourceNode)
-        val eventText = runCatching { DiagnosticEventTextReader.textPayloads(event).joinToString("\\n") }.getOrNull()
+        val eventText = runCatching { DiagnosticEventTextReader.textPayloads(event).joinToString("\n") }.getOrNull()
         val hasAnyText = !sourceText.isNullOrBlank() || !eventText.isNullOrBlank()
         DiagnosticObserverStatus.recordObservation(
             packageName, eventType, contentChangeTypes, observedAtMillis,
