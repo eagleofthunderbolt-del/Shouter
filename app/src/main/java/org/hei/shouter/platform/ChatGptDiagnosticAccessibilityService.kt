@@ -33,6 +33,17 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         0, // Posted-message updates may be reported as subtree or other content changes.
         AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
     ) }
+    private val composerInserter by lazy { FocusedComposerTextInserter(this, diagnostic = { detail ->
+        DiagnosticObserverStatus.recordObservation(
+            null,
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+            0,
+            System.currentTimeMillis(),
+            detail,
+            textSource = "COMPOSER_TARGET_METADATA",
+            bypassDelay = true
+        )
+    }) }
     private val effectCoordinator by lazy { ShouterEffectCoordinator(
         parser,
         object : ShouterMasterPort {
@@ -40,17 +51,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             override fun disable() = runCatching { preferences.setMasterEnabled(false); true }.getOrDefault(false)
         },
         AndroidShouterNotificationPort(this),
-        FocusedComposerTextInserter(this, diagnostic = { detail ->
-            DiagnosticObserverStatus.recordObservation(
-                null,
-                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
-                0,
-                System.currentTimeMillis(),
-                detail,
-                textSource = "COMPOSER_TARGET_METADATA",
-                bypassDelay = true
-            )
-        }),
+        composerInserter,
         activationText = { preferences.activationText() }
     ) }
 
@@ -160,43 +161,27 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * A command that belongs to a background window stays pending without a timer.
-     * Android window-state events and the periodic active-tree scan call this method
-     * when focus returns. The exact window ID is required except for an intentional
-     * post-New-chat replay, whose key uses -1 as a same-package wildcard.
+     * Legacy wake-up hook. Pending commands are now dispatched directly against their
+     * originating AccessibilityWindowInfo, so they do not wait for focus to return.
      */
     private fun resumePendingCommandForActiveWindow() {
         if (!preferences.masterEnabled()) {
             cancelPendingCommands("MASTER_OFF")
             return
         }
-        val root = try { rootInActiveWindow } catch (_: RuntimeException) { null } ?: return
-        try {
-            val packageName = try { root.packageName?.toString() } catch (_: RuntimeException) { null } ?: return
-            val windowId = try { root.windowId } catch (_: RuntimeException) { return }
-            resumePendingCommandForActiveWindow(packageName, windowId)
-        } finally {
-            releaseSourceNode(root)
+        pendingCommandEnvelopes.keys.toList().forEach { key ->
+            if (!pendingCommandRunnables.containsKey(key)) {
+                schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
+            }
         }
     }
 
     private fun resumePendingCommandForActiveWindow(packageName: String?, windowId: Int) {
         if (packageName.isNullOrBlank() || !preferences.masterEnabled()) return
-        val exactKey = "$packageName:$windowId"
-        val replayKey = "$packageName:-1"
-        val key = when {
-            pendingCommandEnvelopes.containsKey(exactKey) -> exactKey
-            pendingCommandEnvelopes.containsKey(replayKey) -> replayKey
-            else -> return
+        val key = "$packageName:$windowId"
+        if (pendingCommandEnvelopes.containsKey(key) && !pendingCommandRunnables.containsKey(key)) {
+            schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
         }
-        if (pendingCommandRunnables.containsKey(key)) return
-        val envelope = pendingCommandEnvelopes[key] ?: return
-        DiagnosticObserverStatus.recordObservation(
-            envelope.origin.packageName, envelope.eventType, 0, System.currentTimeMillis(),
-            "ORIGIN_WINDOW_REACTIVATED: RESUMING_PENDING_COMMAND",
-            textSource = "DELAYED_COMMAND"
-        )
-        schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
     }
 
     private fun schedulePendingCommand(key: String, delayMillis: Long) {
@@ -213,42 +198,23 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                     cancelPendingCommands("MASTER_OFF")
                     return@Runnable
                 }
-                // A command belongs to the exact package/window that exposed it.
-                // Never redirect it into whichever app happens to be active now.
-                val activeRoot = try { rootInActiveWindow } catch (_: RuntimeException) { null }
-                val activePackage = try { activeRoot?.packageName?.toString() } catch (_: RuntimeException) { null }
-                val expectedWindowId = key.substringAfterLast(':').toIntOrNull()
-                val activeWindowId = try { activeRoot?.windowId } catch (_: RuntimeException) { null }
-                val sameOriginWindow = activeRoot != null &&
-                    activePackage == envelope.origin.packageName &&
-                    (expectedWindowId == null || activeWindowId == expectedWindowId)
-                // Intentional ChatGPT-to-Chrome handoff: only allow the active Chrome
-                // window when its browser URL bar proves it is chatgpt.com / chat.openai.com.
-                val verifiedChromeHandoff = activeRoot != null &&
-                    envelope.origin == CommandOrigin.CHATGPT_ANDROID &&
-                    activePackage == DiagnosticObservationGate.CHROME_PACKAGE &&
-                    composerInserter.isChatGptChromeWindow(activeRoot)
-                val targetStillActive = sameOriginWindow || verifiedChromeHandoff
-                activeRoot?.let(::releaseSourceNode)
-                if (!targetStillActive) {
-                    DiagnosticObserverStatus.recordObservation(
-                        envelope.origin.packageName, envelope.eventType, 0, System.currentTimeMillis(),
-                        "DELAYED_COMMAND_HELD: ORIGIN_WINDOW_NOT_ACTIVE; waiting for window activation",
-                        textSource = "DELAYED_COMMAND"
-                    )
-                    return@Runnable
-                }
-
+                // Target the exact originating accessibility window, even when it is
+                // not the active window. Android exposes roots for visible windows through
+                // AccessibilityService.windows; the inserter performs all edits against
+                // that window ID and never redirects to the foreground app.
+                val expectedWindowId = key.substringAfterLast(':').toIntOrNull() ?: -1
                 pendingCommandEnvelopes.remove(key)
                 pendingCommandIdentityByWindow.remove(key)
                 if (preferences.masterEnabled()) {
-                    val executionEnvelope = if (verifiedChromeHandoff) {
-                        envelope.copy(origin = CommandOrigin.CHROME_ANDROID)
-                    } else envelope
-                    val outcome = executeIfNeeded(executionEnvelope)
+                    composerInserter.targetWindowId = expectedWindowId
+                    val outcome = try {
+                        executeIfNeeded(envelope)
+                    } finally {
+                        composerInserter.targetWindowId = -1
+                    }
                     if ((envelope.command as? CommandParseResult.Recognized)?.action == ShouterAction.INSERT_ACTIVATION_TEXT ||
                         (envelope.command as? CommandParseResult.Recognized)?.action == ShouterAction.NOTIFY_BUT_CONTINUE) {
-                        lastActivationEnvelopeByPackage[executionEnvelope.origin.packageName] = executionEnvelope
+                        lastActivationEnvelopeByPackage[envelope.origin.packageName] = envelope
                     }
                     val isActivationCommand =
                         (envelope.command as? CommandParseResult.Recognized)?.action == ShouterAction.INSERT_ACTIVATION_TEXT
@@ -316,7 +282,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 if (outcome == ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED) {
                     lastCommandIdentityByWindow.clear()
                     conversationRecorder.startNewConversation(targetPackage, System.currentTimeMillis())
-                    val replayKey = "$targetPackage:-1"
+                    val replayKey = "$targetPackage:$windowId"
                     // Replay only the activation request. In particular, do not repeat
                     // NotifyButContinue's notification when starting the fresh conversation.
                     val replay = envelope.copy(
