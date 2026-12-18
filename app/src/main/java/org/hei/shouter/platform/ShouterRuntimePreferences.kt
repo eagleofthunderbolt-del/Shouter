@@ -38,6 +38,7 @@ class ShouterRuntimePreferences(context: Context) {
     }
 
     fun observationCap(): Int = prefs.getInt(KEY_OBSERVATION_CAP, DEFAULT_OBSERVATION_CAP).coerceIn(50, 1000)
+    fun failureArchiveCap(): Int = prefs.getInt(KEY_FAILURE_ARCHIVE_CAP, DEFAULT_FAILURE_ARCHIVE_CAP).coerceIn(10, 500)
     fun diagnosticDelayMillis(): Int = prefs.getInt(KEY_DIAGNOSTIC_DELAY, DEFAULT_DIAGNOSTIC_DELAY).coerceIn(0, 5000)
     fun accessibilityEventsPerSecond(): Int = prefs.getInt(KEY_ACCESSIBILITY_FREQUENCY, DEFAULT_ACCESSIBILITY_FREQUENCY).coerceIn(1, 30)
     fun activationText(): String = prefs.getString(KEY_ACTIVATION_TEXT, DEFAULT_ACTIVATION_TEXT) ?: DEFAULT_ACTIVATION_TEXT
@@ -47,6 +48,12 @@ class ShouterRuntimePreferences(context: Context) {
         require(value.length <= MAX_ACTIVATION_TEXT_LENGTH) { "Injection text is too long" }
         check(prefs.edit().putString(KEY_ACTIVATION_TEXT, value).commit()) { "Could not persist activation text" }
         check(activationText() == value) { "Persistence verification failed for activation text" }
+    }
+
+    @Synchronized fun setFailureArchiveCap(value: Int) {
+        require(value in 10..500)
+        writeAndVerifyInt(KEY_FAILURE_ARCHIVE_CAP, value)
+        FailureDiagnosticArchive.trimToCap(app, value)
     }
 
     @Synchronized fun setObservationCap(value: Int) {
@@ -159,12 +166,14 @@ class ShouterRuntimePreferences(context: Context) {
         private const val KEY_MASTER = "master_enabled"
         private const val KEY_AUTO_FOLLOW = "auto_follow_enabled"
         private const val KEY_OBSERVATION_CAP = "observation_cap"
+        private const val KEY_FAILURE_ARCHIVE_CAP = "failure_archive_cap"
         private const val KEY_DIAGNOSTIC_DELAY = "diagnostic_delay_ms"
         private const val KEY_ACCESSIBILITY_FREQUENCY = "accessibility_events_per_second"
         private const val KEY_ACTIVATION_TEXT = "activation_injection_text"
         const val DEFAULT_ACTIVATION_TEXT = "Wake up and read"
         private const val MAX_ACTIVATION_TEXT_LENGTH = 1000
         const val DEFAULT_OBSERVATION_CAP = 250
+        const val DEFAULT_FAILURE_ARCHIVE_CAP = 50
         const val DEFAULT_DIAGNOSTIC_DELAY = 1000
         const val DEFAULT_ACCESSIBILITY_FREQUENCY = 1
         private const val KEY_MIGRATION_DONE = "legacy_migration_done"
