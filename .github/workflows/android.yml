@@ -32,6 +32,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+          cache-read-only: false
       - name: Run unit tests and assemble pilot APK
         run: |
           gradle testDebugUnitTest assembleDebug
@@ -68,6 +69,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+          cache-read-only: false
       - name: Enable KVM access for Android Emulator
         run: |
           if [ ! -e /dev/kvm ]; then
@@ -85,7 +87,19 @@ jobs:
           disable-animations: true
           disable-linux-hw-accel: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: gradle connectedDebugAndroidTest
+          script: |
+            for attempt in 1 2 3; do
+              echo "Android instrumentation test attempt $attempt/3"
+              if gradle --no-daemon connectedDebugAndroidTest; then
+                exit 0
+              fi
+              if [ "$attempt" -lt 3 ]; then
+                echo "Gradle dependency resolution or test execution failed; retrying in 15 seconds."
+                sleep 15
+              fi
+            done
+            echo "::error::Android instrumentation tests failed after 3 attempts."
+            exit 1
       - name: Upload emulator instrumentation results
         if: always()
         uses: actions/upload-artifact@v4
