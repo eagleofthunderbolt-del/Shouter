@@ -6,6 +6,43 @@ import org.junit.Test
 
 class DiagnosticObservationLogTest {
     @Test
+    fun defaultObservationCapIsOneHundred() {
+        assertEquals(100, ShouterRuntimePreferences.DEFAULT_OBSERVATION_CAP)
+    }
+
+    @Test
+    fun commandHistoryTracksDistinctRecognitionsAndUpdatesTheSameExecution() {
+        DiagnosticObserverStatus.clearHistory()
+        DiagnosticObserverStatus.configureObservationSettings(cap = 2, delayMillis = 0)
+        try {
+            DiagnosticObserverStatus.recordCommandExecution(
+                "first-id", "com.openai.chatgpt", "Shouter-ImDeactivating",
+                2048, 100L, "RECOGNIZED", 100L
+            )
+            DiagnosticObserverStatus.recordCommandExecution(
+                "first-id", "com.openai.chatgpt", "Shouter-ImDeactivating",
+                2048, 100L, "RESULT: SEND_ACTION_DISPATCHED", 250L
+            )
+            DiagnosticObserverStatus.recordCommandExecution(
+                "second-id", "com.android.chrome", "Shouter-NotifyOwner",
+                2048, 300L, "RECOGNIZED", 300L
+            )
+            val records = DiagnosticObserverStatus.commandExecutionsSnapshot()
+            assertEquals(2, records.size)
+            assertEquals("first-id", records[0].executionId)
+            assertEquals("RESULT: SEND_ACTION_DISPATCHED", records[0].status)
+            assertEquals(250L, records[0].updatedAtMillis)
+            assertEquals("second-id", records[1].executionId)
+        } finally {
+            DiagnosticObserverStatus.clearHistory()
+            DiagnosticObserverStatus.configureObservationSettings(
+                cap = ShouterRuntimePreferences.DEFAULT_OBSERVATION_CAP,
+                delayMillis = ShouterRuntimePreferences.DEFAULT_DIAGNOSTIC_DELAY
+            )
+        }
+    }
+
+    @Test
     fun retainsOnlyLatestTwoHundredFiftyRecognitionResults() {
         DiagnosticObserverStatus.clearHistory()
         DiagnosticObserverStatus.configureObservationSettings(cap = 250, delayMillis = 0)
