@@ -23,6 +23,7 @@ internal class ConversationHistoryRecorder(context: Context) {
     private val lastTextByPackage = mutableMapOf<String, String>()
     private val seenTextByPackage = mutableMapOf<String, MutableSet<String>>()
     private val conversationNumberByPackage = mutableMapOf<String, Int>()
+    private val initializedPackages = mutableSetOf<String>()
 
     @Synchronized
     fun record(packageName: String?, observedAtMillis: Long, text: CharSequence?) {
@@ -30,11 +31,12 @@ internal class ConversationHistoryRecorder(context: Context) {
         val current = text?.toString()?.trim().orEmpty()
         if (current.isEmpty()) return
 
+        val file = historyFile(app)
+        initializePackageState(app, file, observedAtMillis)
         val previous = lastTextByPackage[app].orEmpty()
         if (current == previous || previous.startsWith(current)) return
 
         val seen = seenTextByPackage.getOrPut(app) { mutableSetOf() }
-        val file = historyFile(app)
 
         if (previous.isNotEmpty() && current.startsWith(previous)) {
             val suffix = current.substring(previous.length)
@@ -65,6 +67,26 @@ internal class ConversationHistoryRecorder(context: Context) {
     }
 
     fun historyDirectory(): File = directory
+
+    private fun initializePackageState(app: String, file: File, observedAtMillis: Long) {
+        if (!initializedPackages.add(app)) return
+        val existingSections = countExistingSections(file)
+        conversationNumberByPackage[app] = existingSections
+        val lastLine = runCatching { file.readLines().lastOrNull { it.isNotBlank() } }.getOrNull()
+        if (lastLine != null && !lastLine.startsWith("========== CONVERSATION ")) {
+            val restored = if (lastLine.startsWith("[")) lastLine.substringAfter("] ", "") else lastLine
+            if (restored.isNotEmpty()) {
+                lastTextByPackage[app] = restored
+                seenTextByPackage.getOrPut(app) { mutableSetOf() }.add(restored)
+            }
+        }
+        if (existingSections == 0) {
+            val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
+                .format(Date(observedAtMillis))
+            file.appendText("========== CONVERSATION 1 | $timestamp ==========\\n")
+            conversationNumberByPackage[app] = 1
+        }
+    }
 
     private fun historyFile(app: String) = File(directory, "$app-history.txt")
 
