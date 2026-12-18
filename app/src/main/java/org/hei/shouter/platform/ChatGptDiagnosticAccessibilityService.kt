@@ -10,6 +10,7 @@ import org.hei.shouter.core.*
 class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
     private val contextWindowRecovery by lazy { ContextWindowFullRecovery(this) }
+    private val conversationRecorder by lazy { ConversationHistoryRecorder(this) }
     private val parser by lazy { ShouterCommandParser(listOf(
         CommandDefinition("Shouter-ImDeactivating", ShouterAction.INSERT_ACTIVATION_TEXT),
         CommandDefinition("Shouter-NotifyOwner", ShouterAction.NOTIFY_OWNER),
@@ -61,9 +62,11 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         }
         DiagnosticObserverStatus.recordMatchingEvent(packageName)
         val observedAt = System.currentTimeMillis()
+        recordAccessibilityText(event, packageName, observedAt)
         if (ContextWindowRecoveryPolicy.shouldInspectEvent(eventType)) {
             val recoveryOutcome = contextWindowRecovery.inspectAndRecover(packageName, event.windowId)
             if (recoveryOutcome == ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED) {
+                conversationRecorder.startNewConversation(packageName, System.currentTimeMillis())
                 DiagnosticObserverStatus.recordObservation(
                     packageName, eventType, contentChangeTypes, observedAt,
                     "CONTEXT_WINDOW_FULL: NEW_CHAT_CLICKED"
@@ -81,6 +84,29 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         if (result is CommandParseResult.Recognized) DiagnosticObserverStatus.recordRecognizedCommand(result.action)
     }
 
+    private fun recordAccessibilityText(
+        event: AccessibilityEvent,
+        packageName: String?,
+        observedAtMillis: Long
+    ) {
+        val source = runCatching { event.source }.getOrNull()
+        if (source != null) {
+            try {
+                conversationRecorder.record(packageName, observedAtMillis, source.text)
+            } catch (_: RuntimeException) {
+                // A stale accessibility node must not interrupt command recognition.
+            } finally {
+                releaseSourceNode(source)
+            }
+        }
+        try {
+            event.text.forEach { item ->
+                conversationRecorder.record(packageName, observedAtMillis, item)
+            }
+        } catch (_: RuntimeException) {
+            // Event text can become unavailable while the target UI is updating.
+        }
+    }
     private fun recognizeChangedNode(
         event: AccessibilityEvent, packageName: String?, eventType: Int,
         contentChangeTypes: Int, observedAtMillis: Long
