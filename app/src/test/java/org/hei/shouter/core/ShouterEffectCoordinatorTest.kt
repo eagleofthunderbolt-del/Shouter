@@ -216,6 +216,22 @@ class ShouterEffectCoordinatorTest {
         assertTrue(fixture.composer.requests.isEmpty())
     }
 
+    @Test fun activationCommandUsesOwnerConfiguredInjectionText() {
+        val fixture = Fixture()
+        val coordinator = ShouterEffectCoordinator(
+            ShouterCommandParser(listOf(CommandDefinition("Shouter-ImDeactivating", ShouterAction.INSERT_ACTIVATION_TEXT))),
+            fixture.master,
+            fixture.notifications,
+            fixture.composer,
+            activationText = { "Please wake up, read the latest response, and continue." }
+        )
+        val result = coordinator.process {
+            ConversationCaptureResult.Complete("//Shouter-ImDeactivating")
+        }
+        assertEquals(ShouterEffectResult.ComposerInsertionRequested(ComposerRequestOutcome.SENT), result)
+        assertEquals(listOf("Please wake up, read the latest response, and continue."), fixture.composer.requests)
+    }
+
     @Test fun activationCommandRequestsExactComposerTextAndSend() {
         val fixture = Fixture()
         val result = fixture.coordinator.process {
