@@ -481,7 +481,7 @@ internal class FocusedComposerTextInserter(
         private const val SEND_CONFIRM_TIMEOUT_MS = 2_000L
         // Native ChatGPT publishes composer text and transcript updates more slowly
         // than the other supported surface. Keep the longer wait app-specific.
-        private const val CHATGPT_INSERTION_CONFIRM_TIMEOUT_MS = 3_500L
+        private const val CHATGPT_INSERTION_CONFIRM_TIMEOUT_MS = 600L
         private const val CHATGPT_SEND_CONFIRM_TIMEOUT_MS = 5_000L
         private const val MAX_DIAGNOSTIC_CANDIDATES = 12
         private const val MAX_ANCESTOR_DEPTH = 4
