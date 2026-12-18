@@ -136,8 +136,11 @@ internal class FocusedComposerTextInserter(
                     while (clickable != null && depth <= MAX_ANCESTOR_DEPTH) {
                         if (clickable.isVisibleToUser && clickable.isEnabled && clickable.isClickable) {
                             val key = nodeIdentity(clickable)
-                            candidates.putIfAbsent(key, AccessibilityNodeInfo.obtain(clickable))
+                            if (!candidates.containsKey(key)) {
+                                candidates[key] = AccessibilityNodeInfo.obtain(clickable)
+                            }
                             clickable.recycle()
+                            clickable = null
                             break
                         }
                         val parent = try { clickable.parent } catch (_: RuntimeException) { null }
