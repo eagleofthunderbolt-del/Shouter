@@ -1,6 +1,7 @@
 package org.hei.shouter.platform
 
 import android.accessibilityservice.AccessibilityService
+import android.view.accessibility.AccessibilityEvent
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
@@ -249,7 +250,7 @@ internal class AutoFollowController(
     }
 
     private companion object {
-        const val FOLLOW_INTERVAL_MS = 75L
+        const val FOLLOW_INTERVAL_MS = 250L
         const val ROOT_RETRY_INTERVAL_MS = 150L
         const val CONTENT_CHANGE_GRACE_MS = 5_000L
         const val GENERATION_GRACE_MS = 5_000L
@@ -259,6 +260,17 @@ internal class AutoFollowController(
         const val DIAGNOSTIC_EVERY_TICKS = 8
         val ALLOWED_PACKAGES = setOf("com.openai.chatgpt", "com.android.chrome", "mark.via.gp")
     }
+}
+
+/**
+ * Only genuine text mutations extend the activity fallback. Generic window/subtree
+ * changes also fire after accessibility scroll actions and must not keep Auto Follow alive.
+ */
+internal object AutoFollowActivitySignal {
+    fun isMeaningfulContentChange(eventType: Int, contentChangeTypes: Int): Boolean =
+        eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
+            (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+                (contentChangeTypes and AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT) != 0)
 }
 
 /** Strictly recognizes the visible UI control that ends an active model response. */

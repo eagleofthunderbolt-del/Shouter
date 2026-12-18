@@ -111,8 +111,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         }
         autoFollowController?.onAccessibilityEvent(
             packageName,
-            contentChanged = eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
-                eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
+            contentChanged = AutoFollowActivitySignal.isMeaningfulContentChange(eventType, contentChangeTypes)
         )
         // A window-state event can expose a previously hidden origin window. Retry all
         // pending commands against their saved window IDs; focus is not required.
@@ -577,25 +576,32 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         // identical command is a new occurrence, while the same old assistant
         // echo remains the same occurrence even if the tree briefly omits it.
         val identity = commandOccurrenceIdentity(snapshot, result.commandToken, result.payload)
-        val duplicate = lastCommandIdentityByWindow[key] == identity
-        val alreadyPending = pendingCommandIdentityByWindow[key] == identity
         val origin = CommandOrigin.fromPackageName(packageName)
-        val effect = if (duplicate || alreadyPending) {
-            if (alreadyPending && !pendingCommandRunnables.containsKey(key)) {
-                schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
+        val disposition = classifyCommandOccurrence(
+            identity,
+            lastCommandIdentityByWindow[key],
+            pendingCommandIdentityByWindow[key]
+        )
+        val effect = when (disposition) {
+            CommandOccurrenceDisposition.ALREADY_PENDING -> {
+                if (!pendingCommandRunnables.containsKey(key)) {
+                    schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
+                }
+                "; EFFECT_SKIPPED: COMMAND_ALREADY_PENDING"
             }
-            "; EFFECT_SKIPPED: SAME_BOTTOMMOST_COMMAND_IN_WINDOW"
-        } else if (origin != null) {
-            val envelope = CommandEnvelope(
-                result, origin, observedAtMillis, eventType, occurrenceId = identity
-            )
-            pendingCommandIdentityByWindow[key] = identity
-            pendingCommandEnvelopes[key] = envelope
-            schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
-            "; COMMAND_SCHEDULED: IMMEDIATE"
-        } else {
-            lastCommandIdentityByWindow[key] = identity
-            ""
+            CommandOccurrenceDisposition.ALREADY_CONSUMED -> "; EFFECT_SKIPPED: DUPLICATE_CONSUMED_COMMAND"
+            CommandOccurrenceDisposition.NEW -> if (origin != null) {
+                val envelope = CommandEnvelope(
+                    result, origin, observedAtMillis, eventType, occurrenceId = identity
+                )
+                pendingCommandIdentityByWindow[key] = identity
+                pendingCommandEnvelopes[key] = envelope
+                schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
+                "; COMMAND_SCHEDULED: IMMEDIATE"
+            } else {
+                lastCommandIdentityByWindow[key] = identity
+                ""
+            }
         }
         DiagnosticObserverStatus.recordObservation(
             packageName, eventType, contentChangeTypes, observedAtMillis,

@@ -23,6 +23,22 @@ internal fun commandOccurrenceIdentity(snapshot: String, commandToken: String, p
     return commandToken + "\u0000" + (payload ?: "") + "\u0000" + context
 }
 
+internal enum class CommandOccurrenceDisposition {
+    NEW,
+    ALREADY_PENDING,
+    ALREADY_CONSUMED
+}
+
+/** Pending work takes precedence so a scheduled command is never mislabeled as consumed. */
+internal fun classifyCommandOccurrence(
+    identity: String,
+    lastConsumedIdentity: String?,
+    pendingIdentity: String?
+): CommandOccurrenceDisposition = when {
+    pendingIdentity == identity -> CommandOccurrenceDisposition.ALREADY_PENDING
+    lastConsumedIdentity == identity -> CommandOccurrenceDisposition.ALREADY_CONSUMED
+    else -> CommandOccurrenceDisposition.NEW
+}
 
 sealed class CommandParseResult {
     data class Recognized(
