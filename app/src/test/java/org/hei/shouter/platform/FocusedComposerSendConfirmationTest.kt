@@ -6,18 +6,18 @@ import org.junit.Test
 
 class FocusedComposerSendConfirmationTest {
     @Test fun draftDisappearingWithoutTranscriptEvidenceIsNotSuccess() {
-        assertFalse(hasConfirmedNewTranscriptSend(false, false, false))
+        assertFalse(hasConfirmedNewTranscriptSend(0, 0, false))
     }
 
     @Test fun transcriptEvidenceWithDraftStillPresentIsNotSuccess() {
-        assertFalse(hasConfirmedNewTranscriptSend(false, true, true))
+        assertFalse(hasConfirmedNewTranscriptSend(0, 1, true))
     }
 
     @Test fun preExistingTranscriptMatchCannotConfirmANewSend() {
-        assertFalse(hasConfirmedNewTranscriptSend(true, true, false))
+        assertFalse(hasConfirmedNewTranscriptSend(1, 1, false))
     }
 
     @Test fun newTranscriptMatchAndClearedDraftConfirmSend() {
-        assertTrue(hasConfirmedNewTranscriptSend(false, true, false))
+        assertTrue(hasConfirmedNewTranscriptSend(1, 2, false))
     }
 }
