@@ -310,6 +310,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             is ShouterEffectResult.OwnerNotifiedAndDisabled ->
                 "; NOTIFICATION: " + result.notification + "; MASTER_OFF_PERSISTED: " + result.masterDisabledPersisted
             ShouterEffectResult.MasterOff -> "; EFFECT_SKIPPED: MASTER_OFF"
+            ShouterEffectResult.SessionDisabled -> "; EFFECT_SKIPPED: SESSION_DISABLED"
+            ShouterEffectResult.DuplicateCommand -> "; EFFECT_SKIPPED: DUPLICATE_COMMAND (30-second window)"
             else -> "; EFFECT_NOT_COMPLETED: " + result::class.simpleName
         }
     }
