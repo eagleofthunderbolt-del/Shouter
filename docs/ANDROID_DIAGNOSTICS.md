@@ -6,11 +6,11 @@ Shouter recognizes explicit commands from ChatGPT Android (com.openai.chatgpt) a
 
 - It listens for TYPE_WINDOW_CONTENT_CHANGED with the text-change flag and TYPE_VIEW_TEXT_CHANGED.
 - For each eligible event, it reads the text of that event's source node. If source text is unavailable, it parses each text item supplied by that same event independently.
-- It does not inspect editable state during command recognition. It does not traverse child nodes or siblings, join event text items, combine separate events, reconstruct conversations, or capture screenshots.
-- Event text is parser input only and is discarded after processing. Diagnostic history stores event metadata and parser/effect outcomes, never message text.
+- It does not inspect editable state during command recognition. It does not manually walk child/sibling nodes, join event text items, combine separate events, reconstruct conversations, or capture screenshots. For context-window recovery only, it performs two targeted text lookups in the active window for the exact labels "Context window full" and "New chat".
+- For this development stage, the source-node text and each individual event text item are also retained in process memory with their observation. Each item is capped at 100,000 characters and marked if truncated. This is temporary diagnostic capture, not persistent storage.
 - The parser requires a complete active command line at column zero in one source-node value or one event text item. Items are never joined. If one event contains multiple different recognized commands, that event is rejected as ambiguous.
 - A process-local 50 ms rate limiter bounds parser work. It may drop events during bursts; it does not guarantee delivery of every command. Android notificationTimeout is also 50 ms; Android may still batch or omit events.
-- Master and current Accessibility disclosure consent must both be enabled. Fresh-install defaults remain OFF. The Owner manually enables the Accessibility service in Android Settings.
+- Only the Master switch gates observation. Fresh-install Master defaults to OFF. The Owner manually enables the Accessibility service in Android Settings; Android's system permission remains mandatory.
 
 ## ImDeactivating: insert, then send
 
@@ -26,6 +26,12 @@ Only a recognized Shouter-ImDeactivating command requests a composer action.
 - ACTION_IME_ENTER may be unsupported or handled differently by an app. Diagnostics distinguish SENT, SEND_FAILED, REJECTED, and FAILED. SENT means Android accepted the IME action request, not proof the remote service received or processed the message.
 - On Android versions below API 30, the text can be inserted but automatic IME submission is reported as SEND_FAILED. The supported physical test device runs Android 12 (API 31).
 
+## Context window full recovery
+
+When an eligible ChatGPT Android or Chrome window exposes the exact visible text "Context window full", Shouter looks for the exact "New chat" label in that same event window. It clicks only when exactly one matching New chat node is itself clickable. It does not use screen coordinates, guess a button, or click when the target is missing or ambiguous. A successful click is attempted only once while that notice remains visible; the latch resets after the notice disappears. Diagnostics record every inspection outcome, including ROOT_UNAVAILABLE, WRONG_WINDOW, NOT_VISIBLE, BUTTON_NOT_UNIQUE, RETRY_DELAY, NEW_CHAT_CLICKED, CLICK_REJECTED, and FAILED.
+
+Shouter uses Android's interactive-window access only to select the window that emitted the triggering event, including the correct app in split-screen. This is a targeted accessibility lookup for two labels, not conversation capture or general page reading. Master can be enabled directly in Shouter. Android still requires the Owner to enable the Accessibility service in system settings.
+
 ## Notifications
 
 - NotifyOwner posts an Android notification using the validated parenthesized command payload, then turns Master OFF after every terminal notification outcome (posted, denied, failed, or exception). If notification permission is missing, the outcome is DENIED but Master still turns OFF.
@@ -36,9 +42,7 @@ Only a recognized Shouter-ImDeactivating command requests a composer action.
 
 ## Diagnostics
 
-The latest 100 event observations are retained in process memory. Each entry contains app package, event type, content-change flags, timestamp, and parser/effect outcome. Message text is never retained in diagnostic history, written to disk, or transmitted.
-
-Copy diagnostics exports metadata and outcomes only. Clear history erases observations and counters.
+The latest 1,000 event observations are retained in process memory. Each entry contains app package, event type, content-change flags, timestamp, parser/effect outcome, and any source text or event text items that were read. Each text item is capped at 100,000 characters. This can include private messages, page contents, or personal information. Copy diagnostics includes captured text, so inspect it carefully before sharing. Shouter does not write this diagnostic history to disk or transmit it. Clear history erases observations and counters; closing the process also clears the in-memory history.
 
 ## Automated coverage
 
@@ -49,31 +53,33 @@ The android_emulator GitHub Actions job boots an API 35 x86_64 Android Emulator 
 Instrumentation and JVM tests cover:
 
 - AccessibilityService registration, event subscriptions, package allowlist, and Owner controls.
-- Master/disclosure gating, fresh-install OFF defaults, and invalidation of older disclosure consent.
+- Master gating and fresh-install OFF defaults, with no in-app Accessibility consent gate.
 - Independent event-text-item parsing, including multiple items without joining, plus empty and unsupported-event rejection.
 - Exact command parsing, package/event filtering, and command-origin propagation.
 - Focused composer eligibility: same originating package, editable, focused, empty, and readable input only.
 - Effect-coordinator routing of the exact activation text and the SENT outcome.
 - NotifyOwner disabling Master after posted, denied, failed, or thrown notification attempts.
 - NotifyButContinue notification delivery without disabling Master.
-- Text-free bounded diagnostics and clear-history behavior.
+- Bounded 1,000-entry diagnostic history, temporary captured-text retention, and clear-history behavior.
 
 Synthetic tests do not prove how live ChatGPT or Chrome versions expose their focused composer, whether their IME action maps to Send, or whether a notification is visible on the physical device.
 
 ## Manual service check
 
-Only on the dedicated test tablet, after the Owner reviews and accepts Accessibility disclosure version 9:
+Only on the dedicated test tablet:
 
 1. Install the new Shouter Pilot APK (package org.hei.shouter.pilot).
-2. Review disclosure version 9. It now includes automatic send and Android notifications. Accept it only if comfortable with these actions.
-3. Turn Master ON and manually ensure the Accessibility service is enabled in Android Settings.
-4. Use Enable notifications in Shouter and grant Android notification permission if prompted.
-5. In ChatGPT Android, focus its empty composer and send the exact command line: //Shouter-ImDeactivating
-6. Verify that Wake up and read is inserted and automatically submitted. Check the conversation to confirm whether the app accepted the send action.
-7. Repeat in Chrome with a supported focused chat input.
-8. Test NotifyButContinue and confirm a notification appears while Master stays ON.
-9. Test NotifyOwner and confirm a notification attempt occurs and Master turns OFF.
-10. Repeat ImDeactivating with a non-empty draft. Shouter must reject it and must not send anything.
+2. Turn Master ON in Shouter and manually ensure the Accessibility service is enabled in Android Settings.
+3. Use Enable notifications in Shouter and grant Android notification permission if prompted.
+4. In ChatGPT Android, focus its empty composer and send the exact command line: //Shouter-ImDeactivating
+5. Verify that Wake up and read is inserted and automatically submitted. Check the conversation to confirm whether the app accepted the send action.
+6. Repeat in Chrome with a supported focused chat input.
+7. Test NotifyButContinue and confirm a notification appears while Master stays ON.
+8. Test NotifyOwner and confirm a notification attempt occurs and Master turns OFF.
+9. Repeat ImDeactivating with a non-empty draft. Shouter must reject it and must not send anything.
+10. In ChatGPT Android, show the Context window full state. Verify Shouter clicks the matching New chat control in that app window and diagnostics record CONTEXT_WINDOW_FULL: NEW_CHAT_CLICKED.
+11. Repeat in Chrome. In split-screen, verify the app window that raised the event is the one reset; Shouter must not click the other pane's New chat control.
+12. With the context-full notice absent, or with more than one matching clickable New chat control, verify Shouter does not click anything.
 
 Do not enable Accessibility or notification permissions on any device without the Owner's explicit choice.
 
@@ -82,4 +88,5 @@ Do not enable Accessibility or notification permissions on any device without th
 - It does not prove insertion and send work in every ChatGPT or Chrome app version or layout.
 - It does not prove that Android accepting ACTION_IME_ENTER means a remote message was delivered.
 - It does not prove physical-device, split-screen, or background-process behavior.
+- It does not prove that every ChatGPT or Chrome layout exposes the context-full notice and New chat control as separate clickable accessibility nodes.
 - It does not connect Auto Follow.

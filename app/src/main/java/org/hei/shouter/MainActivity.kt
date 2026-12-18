@@ -11,7 +11,6 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.Toast
 import android.widget.LinearLayout
 import android.widget.RadioButton
@@ -29,7 +28,6 @@ class MainActivity : Activity() {
     private lateinit var preferences: ShouterRuntimePreferences
     private lateinit var master: Switch
     private lateinit var autoFollow: RadioGroup
-    private lateinit var consent: CheckBox
     private lateinit var status: TextView
     private lateinit var integrationStatus: TextView
     private var rendering = false
@@ -103,29 +101,6 @@ class MainActivity : Activity() {
         }
         content.addView(autoFollow)
 
-        content.addView(TextView(this).apply {
-            text = "Accessibility disclosure"
-            textSize = 18f
-            setPadding(0, 22, 0, 6)
-        })
-        content.addView(TextView(this).apply {
-            text = "Shouter observes text exposed by ChatGPT and Chrome Android accessibility events while Master is ON and this consent remains accepted. It reads text from one changed source node, or parses the text items supplied by the same supported event independently when source text is unavailable. Items are never joined and separate events are never combined. It does not traverse child nodes or siblings or reconstruct conversations. Observed text is passed to the command parser in memory and discarded after processing, with a 100,000-character limit per item.\n\nFor the exact Shouter-ImDeactivating command only, Shouter locates the focused input in the same app that emitted the command. It reads the focused input's text length only and proceeds only when the input is editable, focused, and empty. It inserts exactly Wake up and read, then automatically invokes that input's IME editor action to attempt sending. Existing composer text is never read, retained, or overwritten. If insertion is rejected, sending is not attempted. The IME action may be unavailable or behave differently across apps; diagnostics report the action result, not proof of delivery.\n\nNotifyOwner and NotifyButContinue post Android notifications using the command payload. NotifyOwner turns Master OFF after the notification attempt, even if Android denies or the attempt fails. NotifyButContinue leaves Master ON. Android notification permission may be requested by the Owner using the Enable notifications button; Shouter does not silently request it. Auto Follow is not connected.\n\nDiagnostics retain at most 100 observations in memory and include event metadata and outcomes, not message text. They are not written to disk or transmitted. Clear history erases the log and counters. Events dropped by the 50 ms rate limit are recorded as skipped without reading their text. A command is recognized only when its complete command line appears in one changed source node or one item from a single event. Multiple distinct recognized commands in one event are rejected as ambiguous."
-        })
-        consent = CheckBox(this).apply {
-            id = R.id.accessibility_consent
-            text = "I have read and consent to this Accessibility use."
-            setOnCheckedChangeListener { _, accepted ->
-                if (!rendering) {
-                    val result = runCatching { preferences.setAccessibilityDisclosureAccepted(accepted) }
-                    if (result.isSuccess) renderControls()
-                    else {
-                        renderControls()
-                        showError(result.exceptionOrNull()?.message)
-                    }
-                }
-            }
-        }
-        content.addView(consent)
         content.addView(Button(this).apply {
             text = "Open Android Accessibility Settings"
             setOnClickListener {
@@ -208,7 +183,6 @@ class MainActivity : Activity() {
         if (!::master.isInitialized) return
         rendering = true
         master.isChecked = preferences.masterEnabled()
-        consent.isChecked = preferences.accessibilityDisclosureAccepted()
         autoFollow.check(
             when {
                 !preferences.autoFollowConfigured() -> -1
@@ -227,15 +201,13 @@ class MainActivity : Activity() {
                     else -> "OFF"
                 }
             )
-            append("\nAccessibility consent: ")
-            append(if (preferences.accessibilityDisclosureAccepted()) "accepted" else "not accepted")
         }
         integrationStatus.text = buildString {
             append("Diagnostic service: ")
             append(if (DiagnosticObserverStatus.serviceConnected) "connected" else "not connected")
-            append("\nRecent text observations: ")
+            append("\nRecent observations: ")
             append(DiagnosticObserverStatus.observationsSnapshot().size)
-            append("\nSee Copy diagnostics for event details and parser results; message text is not retained.")
+            append("\nCopy diagnostics includes observed text; review carefully before sharing.")
         }
         rendering = false
     }
@@ -246,12 +218,11 @@ class MainActivity : Activity() {
         appendLine("Android: " + android.os.Build.VERSION.RELEASE + " (API " + android.os.Build.VERSION.SDK_INT + ")")
         appendLine("Device: " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
         appendLine("Master: " + if (preferences.masterEnabled()) "ON" else "OFF")
-        appendLine("Accessibility consent: " + if (preferences.accessibilityDisclosureAccepted()) "accepted" else "not accepted")
         val autoFollowState = if (!preferences.autoFollowConfigured()) "not chosen" else if (preferences.autoFollowEnabled()) "ON" else "OFF"
         appendLine("Auto Follow: " + autoFollowState)
         appendLine("Diagnostic service connected: " + DiagnosticObserverStatus.serviceConnected)
         appendLine()
-        appendLine("OBSERVATIONS (latest 100; event text parsed item by item, not retained)")
+        appendLine("OBSERVATIONS (latest 1,000; captured source text and event text items)")
         val observations = DiagnosticObserverStatus.observationsSnapshot()
         if (observations.isEmpty()) appendLine("No eligible accessibility observations recorded.")
         observations.forEachIndexed { index, observation ->
@@ -261,7 +232,14 @@ class MainActivity : Activity() {
             appendLine("Event type: " + eventTypeLabel(observation.eventType))
             appendLine("Content-change flags: " + contentChangeLabels(observation.contentChangeTypes))
             appendLine("Parser result: " + observation.outcome)
-            appendLine("Text content: not retained (parsed in memory only)")
+            if (observation.observedTexts.isEmpty()) {
+                appendLine("Observed text: unavailable or not read")
+            } else {
+                observation.observedTexts.forEachIndexed { textIndex, observedText ->
+                    appendLine("Observed text item ${textIndex + 1}:")
+                    appendLine(observedText)
+                }
+            }
         }
         appendLine()
         appendLine("OBSERVATION SUMMARY")
@@ -273,8 +251,9 @@ class MainActivity : Activity() {
         appendLine("Recognized NotifyOwner: " + DiagnosticObserverStatus.notifyOwnerCommandsRecognized)
         appendLine("Recognized NotifyButContinue: " + DiagnosticObserverStatus.notifyButContinueCommandsRecognized)
         appendLine()
-        appendLine("Privacy: event text items are processed in memory for command recognition, then discarded. Diagnostic history contains no message text.")
-        appendLine("The in-app observation log is memory-only, bounded to 100 entries, and cleared by Clear history.")
+        appendLine("Temporary development capture: observed text is retained in memory in the latest 1,000 observations, up to 100,000 characters per item.")
+        appendLine("Copy diagnostics includes captured text and copies it to the clipboard. It may contain private content; inspect before sharing.")
+        appendLine("Shouter does not write this observation log to disk or transmit it. Clear history clears it; process termination also clears it.")
     }
 
     private fun eventTypeLabel(value: Int): String =

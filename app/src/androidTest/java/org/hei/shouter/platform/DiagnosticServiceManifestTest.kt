@@ -10,7 +10,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.hei.shouter.MainActivity
 import org.hei.shouter.R
-import android.widget.CheckBox
 import android.widget.Button
 import android.content.ClipboardManager
 import android.widget.RadioButton
@@ -110,7 +109,7 @@ class DiagnosticServiceManifestTest {
     }
 
     @Test
-    fun freshInstallOwnerControlsStartWithObservationOffAndConsentUnset() {
+    fun freshInstallOwnerControlsStartWithMasterOff() {
         context.getSharedPreferences("shouter_runtime", Context.MODE_PRIVATE)
             .edit()
             .clear()
@@ -127,7 +126,6 @@ class DiagnosticServiceManifestTest {
         try {
             val preferences = ShouterRuntimePreferences(context)
             assertFalse(preferences.masterEnabled())
-            assertFalse(preferences.accessibilityDisclosureAccepted())
             assertFalse(preferences.autoFollowConfigured())
         } finally {
             activity.finish()
@@ -135,27 +133,19 @@ class DiagnosticServiceManifestTest {
     }
 
     @Test
-    fun ownerCanEnableMasterOnlyAfterAcceptingDisclosureAndRevokeItSafely() {
+    fun ownerCanToggleMasterWithoutInAppConsent() {
         resetOwnerPreferences()
         val activity = instrumentation.startActivitySync(
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
         try {
             val master = activity.findViewById<Switch>(R.id.master_switch)
-            val consent = activity.findViewById<CheckBox>(R.id.accessibility_consent)
             assertFalse(master.isChecked)
-            assertFalse(consent.isChecked)
 
-            instrumentation.runOnMainSync { master.performClick() }
-            assertFalse(ShouterRuntimePreferences(context).masterEnabled())
-
-            instrumentation.runOnMainSync { consent.performClick() }
-            assertTrue(ShouterRuntimePreferences(context).accessibilityDisclosureAccepted())
             instrumentation.runOnMainSync { master.performClick() }
             assertTrue(ShouterRuntimePreferences(context).masterEnabled())
 
-            instrumentation.runOnMainSync { consent.performClick() }
-            assertFalse(ShouterRuntimePreferences(context).accessibilityDisclosureAccepted())
+            instrumentation.runOnMainSync { master.performClick() }
             assertFalse(ShouterRuntimePreferences(context).masterEnabled())
         } finally {
             activity.finish()
@@ -163,22 +153,19 @@ class DiagnosticServiceManifestTest {
     }
 
     @Test
-    fun oldDisclosureConsentIsInvalidatedAndNewAcceptanceKeepsMasterOff() {
+    fun legacyDisclosureFlagsDoNotGateMasterAndOldStateIsNotReactivated() {
         resetOwnerPreferences()
         context.getSharedPreferences("shouter_runtime", Context.MODE_PRIVATE)
             .edit()
-            .putBoolean("accessibility_disclosure_accepted", true)
+            .putBoolean("accessibility_disclosure_accepted", false)
             .putInt("accessibility_disclosure_version", 4)
             .putBoolean("master_enabled", true)
             .commit()
 
         val preferences = ShouterRuntimePreferences(context)
-        assertFalse(preferences.accessibilityDisclosureAccepted())
         assertFalse(preferences.masterEnabled())
-
-        preferences.setAccessibilityDisclosureAccepted(true)
-        assertTrue(preferences.accessibilityDisclosureAccepted())
-        assertFalse(preferences.masterEnabled())
+        preferences.setMasterEnabled(true)
+        assertTrue(preferences.masterEnabled())
     }
 
     @Test
@@ -226,7 +213,7 @@ class DiagnosticServiceManifestTest {
 
 
     @Test
-    fun copyDiagnosticsButtonCopiesParserOutcomeWithoutMessageText() {
+    fun copyDiagnosticsButtonIncludesCapturedObservationText() {
         resetOwnerPreferences()
         val activity = instrumentation.startActivitySync(
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -237,7 +224,8 @@ class DiagnosticServiceManifestTest {
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
                 AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT,
                 1_800_000_000_000L,
-                "RECOGNIZED: Shouter-NotifyOwner"
+                "RECOGNIZED: Shouter-NotifyOwner",
+                listOf("//Shouter-NotifyOwner (diagnostic test)")
             )
             val copyButton = activity.findViewById<Button>(R.id.copy_diagnostics_button)
             assertNotNull(copyButton)
@@ -247,11 +235,10 @@ class DiagnosticServiceManifestTest {
             assertTrue(copied.contains("Shouter diagnostics"))
             assertTrue(copied.contains("OBSERVATIONS"))
             assertTrue(copied.contains("com.openai.chatgpt"))
-            assertTrue(copied.contains("Text content: not retained"))
-            assertFalse(copied.contains("Assistant message"))
-            assertFalse(copied.contains("//Shouter-NotifyOwner (diagnostic test)"))
+            assertTrue(copied.contains("Observed text item 1"))
+            assertTrue(copied.contains("//Shouter-NotifyOwner (diagnostic test)"))
             assertTrue(copied.contains("RECOGNIZED: Shouter-NotifyOwner"))
-            assertTrue(copied.contains("contains no message text"))
+            assertTrue(copied.contains("captured text"))
         } finally {
             activity.finish()
         }

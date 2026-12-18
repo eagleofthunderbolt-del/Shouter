@@ -1,3 +1,3 @@
 <resources>
-    <string name="shouter_accessibility_service_description">Shouter reads changed text for command recognition. It may insert and send activation text and post notifications. See the in-app disclosure for details.</string>
+    <string name="shouter_accessibility_service_description">Shouter recognizes commands, may insert and send activation text, post notifications, and click New chat when a context-window-full notice is visible. See the in-app disclosure for details.</string>
 </resources>
