@@ -24,6 +24,7 @@ import android.widget.TextView
 import java.text.DateFormat
 import java.util.Date
 import org.hei.shouter.platform.DiagnosticObserverStatus
+import org.hei.shouter.platform.FailureDiagnosticArchive
 import org.hei.shouter.platform.ConversationHistoryRecorder
 import org.hei.shouter.platform.ShouterRuntimePreferences
 
@@ -37,9 +38,11 @@ class MainActivity : Activity() {
     private lateinit var capSlider: SeekBar
     private lateinit var delaySlider: SeekBar
     private lateinit var frequencySlider: SeekBar
+    private lateinit var failureArchiveCapSlider: SeekBar
     private lateinit var capValue: TextView
     private lateinit var delayValue: TextView
     private lateinit var frequencyValue: TextView
+    private lateinit var failureArchiveCapValue: TextView
     private lateinit var activationTextEditor: EditText
     private var rendering = false
 
@@ -130,6 +133,12 @@ class MainActivity : Activity() {
         frequencySlider = frequencyPair.first
         frequencyValue = frequencyPair.second
 
+        val failureCapPair = addSlider(content, "Saved failure archive cap", "Maximum failures preserved on disk, independently of the live diagnostic log (10–500).", 10, 500, 10, preferences.failureArchiveCap(), { "$it records" }) { value ->
+            runCatching { preferences.setFailureArchiveCap(value) }.onFailure { showError(it.message) }
+        }
+        failureArchiveCapSlider = failureCapPair.first
+        failureArchiveCapValue = failureCapPair.second
+
         content.addView(TextView(this).apply {
             text = "Reaction text"
             textSize = 20f
@@ -191,6 +200,18 @@ class MainActivity : Activity() {
         content.addView(Button(this).apply {
             text = "View saved conversation history"
             setOnClickListener { showConversationHistoryPicker() }
+        })
+        content.addView(Button(this).apply {
+            text = "View saved failure records"
+            setOnClickListener { showFailureArchive() }
+        })
+        content.addView(Button(this).apply {
+            text = "Clear saved failure records"
+            setOnClickListener {
+                FailureDiagnosticArchive.clear(this@MainActivity)
+                Toast.makeText(this@MainActivity, "Saved failure archive cleared", Toast.LENGTH_SHORT).show()
+                renderControls()
+            }
         })
         content.addView(Button(this).apply {
             id = R.id.clear_history_button
@@ -269,6 +290,8 @@ class MainActivity : Activity() {
             append(if (DiagnosticObserverStatus.serviceConnected) "connected" else "not connected")
             append("\nRecent observations: ")
             append(DiagnosticObserverStatus.observationsSnapshot().size)
+            append("\nSaved failure records: ")
+            append(FailureDiagnosticArchive.snapshot(this@MainActivity).size)
             append("\nConversation history folder: ")
             append(ConversationHistoryRecorder(this@MainActivity).historyDirectory().absolutePath)
             append("\nHistory is stored locally in separate ChatGPT Android and Chrome files.")
@@ -276,9 +299,11 @@ class MainActivity : Activity() {
         if (::capSlider.isInitialized) capSlider.progress = preferences.observationCap() - 50
         if (::delaySlider.isInitialized) delaySlider.progress = preferences.diagnosticDelayMillis() / 100
         if (::frequencySlider.isInitialized) frequencySlider.progress = preferences.accessibilityEventsPerSecond() - 1
+        if (::failureArchiveCapSlider.isInitialized) failureArchiveCapSlider.progress = (preferences.failureArchiveCap() - 10) / 10
         if (::capValue.isInitialized) capValue.text = "${preferences.observationCap()} entries"
         if (::delayValue.isInitialized) delayValue.text = if (preferences.diagnosticDelayMillis() == 0) "No delay" else "${preferences.diagnosticDelayMillis()} ms"
         if (::frequencyValue.isInitialized) frequencyValue.text = "${preferences.accessibilityEventsPerSecond()} events/second"
+        if (::failureArchiveCapValue.isInitialized) failureArchiveCapValue.text = "${preferences.failureArchiveCap()} records"
         if (::activationTextEditor.isInitialized && !activationTextEditor.hasFocus()) {
             activationTextEditor.setText(preferences.activationText())
             activationTextEditor.setSelection(activationTextEditor.text.length)
@@ -310,6 +335,49 @@ class MainActivity : Activity() {
         }
         parent.addView(slider)
         return slider to value
+    }
+
+    private fun showFailureArchive() {
+        val records = FailureDiagnosticArchive.snapshot(this)
+        val report = buildString {
+            appendLine("Shouter saved failure archive")
+            appendLine("Retained: ${records.size} / ${preferences.failureArchiveCap()}")
+            records.forEachIndexed { index, observation ->
+                appendLine()
+                appendLine("#${index + 1} " + DateFormat.getDateTimeInstance().format(Date(observation.observedAtMillis)))
+                appendLine("App package: " + observation.packageName)
+                appendLine("Event type: " + eventTypeLabel(observation.eventType))
+                appendLine("Content-change flags: " + contentChangeLabels(observation.contentChangeTypes))
+                appendLine("Text source: " + (observation.textSource ?: "not available"))
+                appendLine("Failure: " + observation.outcome)
+                appendLine("Text read (last 4,000 characters):")
+                appendLine(observation.textPreview ?: "<no text available>")
+            }
+        }
+        val textView = TextView(this).apply {
+            text = if (records.isEmpty()) "No failures have been archived yet." else report
+            textSize = 13f
+            setTextIsSelectable(true)
+            setPadding(20, 16, 20, 16)
+            typeface = android.graphics.Typeface.MONOSPACE
+        }
+        val scrollView = ScrollView(this).apply {
+            addView(textView)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (resources.displayMetrics.density * 520).toInt()
+            )
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Saved failure records")
+            .setView(scrollView)
+            .setPositiveButton("Close", null)
+            .setNeutralButton("Copy") { _, _ ->
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Shouter failure archive", report))
+                Toast.makeText(this, "Failure archive copied", Toast.LENGTH_SHORT).show()
+            }
+            .show()
     }
 
     private fun showConversationHistoryPicker() {
@@ -376,6 +444,8 @@ class MainActivity : Activity() {
         appendLine("Auto Follow: " + autoFollowState)
         appendLine("Diagnostic service connected: " + DiagnosticObserverStatus.serviceConnected)
         appendLine("Diagnostic cap: " + preferences.observationCap())
+        appendLine("Failure archive cap: " + preferences.failureArchiveCap())
+        appendLine("Saved failure records: " + FailureDiagnosticArchive.snapshot(this).size)
         appendLine("Diagnostic delay: " + preferences.diagnosticDelayMillis() + " ms")
         appendLine("Accessibility frequency: " + preferences.accessibilityEventsPerSecond() + " events/second")
         appendLine()
@@ -394,6 +464,18 @@ class MainActivity : Activity() {
             appendLine(observation.textPreview ?: "<no text available>")
         }
         appendLine()
+        appendLine("SAVED FAILURE ARCHIVE (persistent across process restarts)")
+        val failures = FailureDiagnosticArchive.snapshot(this)
+        appendLine("Retained: ${failures.size} / ${preferences.failureArchiveCap()}")
+        failures.forEachIndexed { index, failure ->
+            appendLine()
+            appendLine("#${index + 1} " + DateFormat.getDateTimeInstance().format(Date(failure.observedAtMillis)))
+            appendLine("App package: " + failure.packageName)
+            appendLine("Failure: " + failure.outcome)
+            appendLine("Text source: " + (failure.textSource ?: "not available"))
+            appendLine(failure.textPreview ?: "<no text available>")
+        }
+        appendLine()
         appendLine("OBSERVATION SUMMARY")
         appendLine("Matching ChatGPT events: " + DiagnosticObserverStatus.matchingEvents)
         appendLine("Matching Chrome events: " + DiagnosticObserverStatus.matchingChromeEvents)
@@ -405,7 +487,7 @@ class MainActivity : Activity() {
         appendLine()
         appendLine("Diagnostics retain up to 4,000 trailing characters of text read per observation, bounded by the observation cap.")
         appendLine("Text previews are kept in memory only, included when you copy diagnostics, and are not written to conversation history or transmitted by Shouter.")
-        appendLine("Clear diagnostic history erases the previews; process termination also clears them.")
+        appendLine("Clear diagnostic history erases only the live in-memory log. Saved failure records are stored locally on disk until cleared or trimmed by their own cap.")
     }
 
     private fun eventTypeLabel(value: Int): String =
