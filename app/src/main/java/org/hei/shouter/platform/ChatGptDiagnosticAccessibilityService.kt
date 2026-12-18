@@ -60,6 +60,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         try {
             preferences = ShouterRuntimePreferences(this)
+            FailureDiagnosticArchive.configure(this)
             autoFollowController = AutoFollowController(this) {
                 preferences.masterEnabled() && preferences.autoFollowConfigured() && preferences.autoFollowEnabled()
             }
@@ -664,7 +665,7 @@ object DiagnosticObserverStatus {
         // Archive failures before live-log throttling. A quiet diagnostic delay must
         // never discard the one record we need when nobody is watching.
         FailureDiagnosticArchive.recordIfFailure(
-            applicationContext, diagnostic, ShouterRuntimePreferences.DEFAULT_FAILURE_ARCHIVE_CAP
+            diagnostic, ShouterRuntimePreferences.DEFAULT_FAILURE_ARCHIVE_CAP
         )
         val previous = lastObservationAtMillis
         if (!bypassDelay) {
