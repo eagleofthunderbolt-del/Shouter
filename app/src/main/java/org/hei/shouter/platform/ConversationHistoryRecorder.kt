@@ -83,7 +83,7 @@ internal class ConversationHistoryRecorder(context: Context) {
         if (existingSections == 0) {
             val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
                 .format(Date(observedAtMillis))
-            file.appendText("========== CONVERSATION 1 | $timestamp ==========\\n")
+            file.appendText("========== CONVERSATION 1 | $timestamp ==========\n")
             conversationNumberByPackage[app] = 1
         }
     }
