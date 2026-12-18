@@ -44,7 +44,7 @@ class ChatGptCommandEventBridgeTest {
         for (changeFlags in listOf(0, 1, 2, 4)) {
             val result = bridge.recognize(
                 "com.openai.chatgpt", 2048, changeFlags,
-                "//Shouter-NotifyOwner", true, true
+                "//Shouter-NotifyOwner (test payload)", true, true
             )
             assertTrue(result is CommandParseResult.Recognized)
         }
