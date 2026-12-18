@@ -217,11 +217,11 @@ class MainActivity : Activity() {
                 AlertDialog.Builder(this@MainActivity)
                     .setTitle("Samsung background settings")
                     .setMessage(
-                        "On Samsung Android 12:\\n\\n" +
-                        "1. Open Settings > Battery and device care > Battery.\\n" +
-                        "2. Open Background usage limits.\\n" +
-                        "3. Open Never sleeping apps.\\n" +
-                        "4. Add Shouter.\\n\\n" +
+                        "On Samsung Android 12:\n\n" +
+                        "1. Open Settings > Battery and device care > Battery.\n" +
+                        "2. Open Background usage limits.\n" +
+                        "3. Open Never sleeping apps.\n" +
+                        "4. Add Shouter.\n\n" +
                         "Also open Settings > Apps > Shouter > Battery and select Unrestricted. " +
                         "Menu names can vary by One UI version."
                     )
@@ -340,30 +340,30 @@ class MainActivity : Activity() {
         val coreReady = accessibilityEnabled && batteryExempt
         val manufacturer = Build.MANUFACTURER.ifBlank { "This device" }
         backgroundReadinessStatus.text = buildString {
-            append(if (coreReady) "BACKGROUND CHECKS: READY" else "BACKGROUND CHECKS: ACTION NEEDED")
-            append("\\n\\n")
+            append(if (coreReady) "ANDROID-EXPOSED CHECKS: READY" else "ANDROID-EXPOSED CHECKS: ACTION NEEDED")
+            append("\n\n")
             append(if (accessibilityEnabled) "✓" else "✗")
             append(" Accessibility service enabled: ")
             append(if (accessibilityEnabled) "yes" else "no")
-            append("\\n")
+            append("\n")
             append(if (serviceConnected) "✓" else "!")
             append(" Accessibility process: ")
             append(if (serviceConnected) "connected now" else "not currently connected")
-            append("\\n")
+            append("\n")
             append(if (batteryExempt) "✓" else "✗")
             append(" Android battery-optimization exemption: ")
             append(if (batteryExempt) "enabled" else "not enabled")
-            append("\\n! ")
+            append("\n! ")
             append(manufacturer)
             append(" Unrestricted battery mode: verify manually in App info > Battery")
-            append("\\n! ")
+            append("\n! ")
             append(manufacturer)
             append(" Never sleeping apps list: verify manually in Battery > Background usage limits")
-            append("\\n")
+            append("\n")
             append(if (preferences.masterEnabled()) "✓" else "!")
             append(" Shouter master switch: ")
             append(if (preferences.masterEnabled()) "ON" else "OFF")
-            append("\\n\\n")
+            append("\n\n")
             append(
                 if (coreReady) {
                     "The settings Android exposes are configured. Keep the two manufacturer-specific settings above enabled for stronger background reliability."
@@ -371,9 +371,9 @@ class MainActivity : Activity() {
                     "Enable the missing accessibility or battery-optimization setting using the buttons below, then return here and refresh."
                 }
             )
-            append("\\n\\n")
+            append("\n\n")
             append("The live process check is only a snapshot. Android may reconnect the accessibility service after a process restart.")
-            append("\\nForce stop is different: Android blocks automatic restart until you launch Shouter again.")
+            append("\nForce stop is different: Android blocks automatic restart until you launch Shouter again.")
         }
     }
 
