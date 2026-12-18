@@ -18,5 +18,7 @@ data class CommandEnvelope(
     val observedAtMillis: Long,
     val eventType: Int,
     /** Stable identity of this specific message occurrence, independent of command text. */
-    val occurrenceId: String? = null
+    val occurrenceId: String? = null,
+    /** Unique diagnostic identity for this recognition and its delayed execution lifecycle. */
+    val executionId: String = ""
 )
