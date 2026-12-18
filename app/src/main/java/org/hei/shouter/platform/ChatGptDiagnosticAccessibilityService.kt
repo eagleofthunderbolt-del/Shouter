@@ -17,7 +17,6 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private val pendingCommandIdentityByWindow = mutableMapOf<String, String>()
     private val pendingCommandRunnables = mutableMapOf<String, Runnable>()
     private val pendingCommandEnvelopes = mutableMapOf<String, CommandEnvelope>()
-    private val commandsAwaitingContextRecovery = mutableSetOf<String>()
     private val lastActivationEnvelopeByPackage = mutableMapOf<String, CommandEnvelope>()
     private val contextRecoveryInProgress = mutableSetOf<String>()
     private val contextWindowRecovery by lazy { ContextWindowFullRecovery(this) }
@@ -124,25 +123,6 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         pendingCommandRunnables.clear()
         pendingCommandIdentityByWindow.clear()
         pendingCommandEnvelopes.clear()
-        commandsAwaitingContextRecovery.clear()
-    }
-
-    /** Hold a recognized command if the context-full screen appears during its delay. */
-    private fun pausePendingCommandsForContextRecovery(packageName: String?) {
-        val prefix = "${packageName ?: "unknown"}:"
-        pendingCommandEnvelopes.keys.filter { it.startsWith(prefix) }.forEach { key ->
-            pendingCommandRunnables.remove(key)?.let(screenInspectionHandler::removeCallbacks)
-            commandsAwaitingContextRecovery += key
-        }
-    }
-
-    /** Resume only after New chat was actually clicked, with time for the new composer to load. */
-    private fun resumePendingCommandsAfterContextRecovery(packageName: String?) {
-        val prefix = "${packageName ?: "unknown"}:"
-        commandsAwaitingContextRecovery.filter { it.startsWith(prefix) }.toList().forEach { key ->
-            commandsAwaitingContextRecovery.remove(key)
-            schedulePendingCommand(key, CONTEXT_RECOVERY_SETTLE_DELAY_MS)
-        }
     }
 
     private fun schedulePendingCommand(key: String, delayMillis: Long) {
