@@ -52,8 +52,6 @@ internal class FocusedComposerTextInserter(
     override fun requestTextInsertion(text: String, origin: CommandOrigin): ComposerRequestOutcome {
         var initialRoot: AccessibilityNodeInfo? = null
         val initialEditors = mutableListOf<AccessibilityNodeInfo>()
-        var focusRoot: AccessibilityNodeInfo? = null
-        val focusEditors = mutableListOf<AccessibilityNodeInfo>()
         var freshRoot: AccessibilityNodeInfo? = null
         val freshEditors = mutableListOf<AccessibilityNodeInfo>()
         return try {
@@ -69,57 +67,13 @@ internal class FocusedComposerTextInserter(
             if (target == null) return if (initialEditors.isEmpty()) ComposerRequestOutcome.NO_EDITABLE_COMPOSER
                 else ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
 
-            // ACTION_SET_TEXT is unreliable on an editable WebView/Compose node
-            // until it has input focus. A user tap was previously doing this step
-            // implicitly, which explains why recognition succeeded but injection
-            // only worked after manually tapping the composer. Focus the selected
-            // app-specific editor through its own accessibility action first.
-            if (!runCatching { target.isFocused }.getOrDefault(false)) {
-                val clicked = runCatching {
-                    target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                }.getOrDefault(false)
-
-                // Clicking can open the IME and cause Chrome/WebView or Compose to
-                // replace the editor node. Never ACTION_SET_TEXT against that stale node.
-                focusRoot = targetRoot(origin.packageName)
-                if (focusRoot == null || focusRoot?.packageName?.toString() != origin.packageName) {
-                    diagnostic("COMPOSER_FOCUS_REFRESH_FAILED package=${origin.packageName} clickDispatched=$clicked")
-                    return ComposerRequestOutcome.INSERTION_FAILED
-                }
-                collectEditableNodes(focusRoot!!, origin.packageName, focusEditors)
-                val refreshedTarget = selectEditorForOrigin(focusEditors, focusRoot!!, origin.packageName)
-                if (refreshedTarget == null) {
-                    diagnostic("COMPOSER_FOCUS_REFRESH_AMBIGUOUS package=${origin.packageName} editors=${focusEditors.size}")
-                    return ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
-                }
-                target = refreshedTarget
-                var focusVerified = runCatching { target.isFocused }.getOrDefault(false)
-                var focusAction = false
-                if (!focusVerified) {
-                    focusAction = runCatching {
-                        target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                    }.getOrDefault(false)
-                    // ACTION_FOCUS may also trigger a tree update. Reacquire once more
-                    // and verify the actual focus state instead of trusting its return.
-                    if (focusAction) {
-                        freshRoot = targetRoot(origin.packageName)
-                        if (freshRoot?.packageName?.toString() == origin.packageName) {
-                            val refreshedAgain = mutableListOf<AccessibilityNodeInfo>()
-                            collectEditableNodes(freshRoot!!, origin.packageName, refreshedAgain)
-                            focusEditors.addAll(refreshedAgain)
-                            val nextTarget = selectEditorForOrigin(refreshedAgain, freshRoot!!, origin.packageName)
-                            if (nextTarget != null) target = nextTarget
-                            focusVerified = runCatching { target.isFocused }.getOrDefault(false)
-                        }
-                        freshRoot?.recycle()
-                        freshRoot = null
-                    }
-                }
-                diagnostic(
-                    "COMPOSER_FOCUS_RESULT package=${origin.packageName} clickDispatched=$clicked " +
-                        "focusActionDispatched=$focusAction focusVerified=$focusVerified"
-                )
-            }
+            // Do not click or focus the composer before inserting. ACTION_CLICK on
+            // an EditText opens the input method editor, which leaves the Samsung
+            // keyboard covering the screen after Shouter sends the command. Try the
+            // accessibility SET_TEXT action directly on the selected editor instead.
+            // This preserves the app-specific target selection while keeping the IME
+            // closed. If the host rejects SET_TEXT, fail safely rather than opening it.
+            diagnostic("COMPOSER_FOCUS_SKIPPED package=${origin.packageName} reason=KEEP_IME_CLOSED")
 
             val existingText = composerText(target, origin.packageName)
             val pendingSend = pendingSendByPackage[origin.packageName]
