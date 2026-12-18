@@ -245,7 +245,7 @@ object DiagnosticObserverStatus {
     @Volatile var maxObservations = ShouterRuntimePreferences.DEFAULT_OBSERVATION_CAP
         private set
     @Volatile private var minimumObservationDelayMillis = ShouterRuntimePreferences.DEFAULT_DIAGNOSTIC_DELAY
-    private var lastObservationAtElapsedMillis: Long? = null
+    private var lastObservationAtMillis: Long? = null
     @Volatile var serviceConnected = false
         internal set
     @Volatile var matchingEvents = 0L
@@ -274,16 +274,15 @@ object DiagnosticObserverStatus {
         packageName: String?, eventType: Int, contentChangeTypes: Int,
         observedAtMillis: Long, outcome: String
     ) {
-        val now = SystemClock.elapsedRealtime()
-        val previous = lastObservationAtElapsedMillis
-        if (previous != null && now - previous < minimumObservationDelayMillis) return
-        lastObservationAtElapsedMillis = now
+        val previous = lastObservationAtMillis
+        if (previous != null && observedAtMillis - previous < minimumObservationDelayMillis) return
+        lastObservationAtMillis = observedAtMillis
         observations += DiagnosticObservation(packageName ?: "unknown", eventType, contentChangeTypes,
             observedAtMillis, outcome)
         while (observations.size > maxObservations) observations.removeAt(0)
     }
     @Synchronized fun clearHistory() {
-        observations.clear(); matchingEvents = 0; matchingChromeEvents = 0
+        observations.clear(); lastObservationAtMillis = null; matchingEvents = 0; matchingChromeEvents = 0
         ignoredEvents = 0; throttledEvents = 0; activationCommandsRecognized = 0
         notifyOwnerCommandsRecognized = 0; notifyButContinueCommandsRecognized = 0
     }
