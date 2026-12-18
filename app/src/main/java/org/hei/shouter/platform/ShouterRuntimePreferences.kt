@@ -13,8 +13,11 @@ class ShouterRuntimePreferences(context: Context) {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun masterEnabled(): Boolean =
-        (storedBoolean(KEY_MASTER) as? StoredBooleanState.Value)?.value == true
+    @Synchronized
+    fun masterEnabled(): Boolean {
+        migrateRemovedConsentGateOnce()
+        return (storedBoolean(KEY_MASTER) as? StoredBooleanState.Value)?.value == true
+    }
 
     fun autoFollowConfigured(): Boolean =
         storedBoolean(KEY_AUTO_FOLLOW) is StoredBooleanState.Value
@@ -24,6 +27,7 @@ class ShouterRuntimePreferences(context: Context) {
 
     @Synchronized
     fun setMasterEnabled(enabled: Boolean) {
+        migrateRemovedConsentGateOnce()
         writeAndVerify(KEY_MASTER, enabled)
     }
 
@@ -91,6 +95,15 @@ class ShouterRuntimePreferences(context: Context) {
         }
     }
 
+    /** One-time upgrade: do not reactivate a Master state hidden by the old consent gate. */
+    private fun migrateRemovedConsentGateOnce() {
+        if (prefs.getBoolean(KEY_CONSENT_GATE_REMOVAL_MIGRATED, false)) return
+        check(prefs.edit()
+            .putBoolean(KEY_MASTER, false)
+            .putBoolean(KEY_CONSENT_GATE_REMOVAL_MIGRATED, true)
+            .commit()) { "Could not migrate removed consent gate" }
+    }
+
     private fun storedBoolean(key: String): StoredBooleanState =
         StoredBooleanState.read(prefs.contains(key)) { prefs.getBoolean(key, false) }
 
@@ -112,6 +125,7 @@ class ShouterRuntimePreferences(context: Context) {
         private const val KEY_MASTER = "master_enabled"
         private const val KEY_AUTO_FOLLOW = "auto_follow_enabled"
         private const val KEY_MIGRATION_DONE = "legacy_migration_done"
+        private const val KEY_CONSENT_GATE_REMOVAL_MIGRATED = "consent_gate_removal_migrated"
         private const val LEGACY_PREFS = "shouter_owner_control"
         private const val LEGACY_PAUSED = "owner_pause_active"
     }
