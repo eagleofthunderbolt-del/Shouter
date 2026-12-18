@@ -133,7 +133,7 @@ class MainActivity : Activity() {
         frequencySlider = frequencyPair.first
         frequencyValue = frequencyPair.second
 
-        val failureCapPair = addSlider(content, "Saved failure archive cap", "Maximum failures preserved on disk, independently of the live diagnostic log (10–500).", 10, 500, 10, preferences.failureArchiveCap(), { "$it records" }) { value ->
+        val failureCapPair = addSlider(content, "Saved failure archive cap", "Maximum failures preserved on disk, independently of the live diagnostic log (50–1,000).", 50, 1000, 10, preferences.failureArchiveCap(), { "$it records" }) { value ->
             runCatching { preferences.setFailureArchiveCap(value) }.onFailure { showError(it.message) }
         }
         failureArchiveCapSlider = failureCapPair.first
@@ -299,7 +299,7 @@ class MainActivity : Activity() {
         if (::capSlider.isInitialized) capSlider.progress = preferences.observationCap() - 50
         if (::delaySlider.isInitialized) delaySlider.progress = preferences.diagnosticDelayMillis() / 100
         if (::frequencySlider.isInitialized) frequencySlider.progress = preferences.accessibilityEventsPerSecond() - 1
-        if (::failureArchiveCapSlider.isInitialized) failureArchiveCapSlider.progress = (preferences.failureArchiveCap() - 10) / 10
+        if (::failureArchiveCapSlider.isInitialized) failureArchiveCapSlider.progress = (preferences.failureArchiveCap() - 50) / 10
         if (::capValue.isInitialized) capValue.text = "${preferences.observationCap()} entries"
         if (::delayValue.isInitialized) delayValue.text = if (preferences.diagnosticDelayMillis() == 0) "No delay" else "${preferences.diagnosticDelayMillis()} ms"
         if (::frequencyValue.isInitialized) frequencyValue.text = "${preferences.accessibilityEventsPerSecond()} events/second"
