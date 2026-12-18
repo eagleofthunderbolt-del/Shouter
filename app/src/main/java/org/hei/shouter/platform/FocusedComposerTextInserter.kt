@@ -170,6 +170,7 @@ internal class FocusedComposerTextInserter(
         val sendTimeout = if (origin.packageName == CHATGPT_PACKAGE) CHATGPT_SEND_CONFIRM_TIMEOUT_MS else SEND_CONFIRM_TIMEOUT_MS
         val deadline = SystemClock.uptimeMillis() + sendTimeout
         var confirmed = false
+        var lastVerificationState: String? = null
         do {
             var root: AccessibilityNodeInfo? = null
             val editors = mutableListOf<AccessibilityNodeInfo>()
@@ -182,10 +183,13 @@ internal class FocusedComposerTextInserter(
                         composerText(it, origin.packageName) == text
                     }
                     val transcriptMatch = containsVisibleTranscriptText(activeRoot, text)
-                    diagnostic(
+                    val verificationState =
                         "SEND_VERIFICATION package=${origin.packageName} draftStillPresent=$draftStillPresent " +
                             "transcriptMatch=$transcriptMatch editors=${editors.size}"
-                    )
+                    if (verificationState != lastVerificationState) {
+                        diagnostic(verificationState)
+                        lastVerificationState = verificationState
+                    }
                     // Require both signals. A cleared editor alone can mean the UI is
                     // still processing the send; the transcript may appear on a later frame.
                     if (!draftStillPresent && (transcriptMatch || transcriptContainedTextBeforeClick)) {
@@ -428,8 +432,16 @@ internal class FocusedComposerTextInserter(
                 visited > MAX_NODES -> FreshSendResult.NOT_FOUND
                 candidates.isEmpty() -> FreshSendResult.NOT_FOUND
                 candidates.size != 1 -> FreshSendResult.AMBIGUOUS
-                candidates.values.single().performAction(AccessibilityNodeInfo.ACTION_CLICK) ->
-                    FreshSendResult.CLICK_DISPATCHED
+                candidates.values.single().let { target ->
+                    val bounds = Rect()
+                    runCatching { target.getBoundsInScreen(bounds) }
+                    val dispatched = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    diagnostic(
+                        "SEND_CLICK_RESULT package=$packageName dispatched=$dispatched " +
+                            "class=${target.className} id=${target.viewIdResourceName.orEmpty()} bounds=${bounds.flattenToString()}"
+                    )
+                    if (dispatched) FreshSendResult.CLICK_DISPATCHED else FreshSendResult.CLICK_FAILED
+                }
                 else -> FreshSendResult.CLICK_FAILED
             }
         } finally {
