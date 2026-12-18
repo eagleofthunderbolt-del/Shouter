@@ -32,16 +32,12 @@ internal class FocusedComposerTextInserter(
             }
 
             collectEditableNodes(initialRoot, origin.packageName, initialEditors)
-            val target = selectUniqueEditor(initialEditors)
+            val target = selectUniqueEditor(initialEditors, initialRoot)
                 ?: return if (initialEditors.isEmpty()) ComposerRequestOutcome.NO_EDITABLE_COMPOSER
                 else ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
 
-            if (!target.isFocused) {
-                target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                target.refresh()
-            }
-            if (!target.isFocused) return ComposerRequestOutcome.COMPOSER_FOCUS_FAILED
-
+            // Never focus just to make the keyboard appear. ACTION_SET_TEXT can
+            // update an accessibility-editable node without opening the IME.
             // Never replace text the user has already entered.
             if (!target.text.isNullOrEmpty()) return ComposerRequestOutcome.COMPOSER_NOT_EMPTY
 
@@ -59,7 +55,7 @@ internal class FocusedComposerTextInserter(
                 return ComposerRequestOutcome.ORIGIN_WINDOW_MISMATCH
             }
             collectEditableNodes(freshRoot, origin.packageName, freshEditors)
-            val refreshedEditor = selectUniqueEditor(freshEditors)
+            val refreshedEditor = selectUniqueEditor(freshEditors, freshRoot)
                 ?: return if (freshEditors.size > 1) ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
                 else ComposerRequestOutcome.COMPOSER_TEXT_NOT_CONFIRMED
             if (refreshedEditor.text?.toString() != text) {
@@ -109,15 +105,46 @@ internal class FocusedComposerTextInserter(
     }
 
     private fun selectUniqueEditor(
-        editors: List<AccessibilityNodeInfo>
+        editors: List<AccessibilityNodeInfo>,
+        root: AccessibilityNodeInfo
     ): AccessibilityNodeInfo? {
         val focused = editors.filter { runCatching { it.isFocused }.getOrDefault(false) }
-        return when {
-            focused.size == 1 -> focused.single()
-            focused.size > 1 -> null
-            editors.size == 1 -> editors.single()
-            else -> null
+        if (focused.size == 1) return focused.single()
+        if (focused.size > 1) return null
+        if (editors.size == 1) return editors.single()
+
+        // Prefer fields explicitly identified as a message composer.
+        val composerHints = editors.filter { editor ->
+            val hint = runCatching { editor.hintText?.toString().orEmpty().lowercase() }
+                .getOrDefault("")
+            val description = runCatching { editor.contentDescription?.toString().orEmpty().lowercase() }
+                .getOrDefault("")
+            val identity = runCatching { editor.viewIdResourceName.orEmpty().lowercase() }
+                .getOrDefault("")
+            listOf(hint, description, identity).any { value ->
+                value.contains("message") || value.contains("prompt") ||
+                    value.contains("composer") || value.contains("ask")
+            }
         }
+        if (composerHints.size == 1) return composerHints.single()
+        if (composerHints.size > 1) return null
+
+        // In ChatGPT's web UI the page composer is normally the lowest editable
+        // field; browser chrome such as the address bar is above the page.
+        val rootBounds = Rect()
+        root.getBoundsInScreen(rootBounds)
+        if (rootBounds.height() <= 0) return null
+        val lowerPageEditors = editors.mapNotNull { editor ->
+            val bounds = Rect()
+            runCatching { editor.getBoundsInScreen(bounds) }.getOrNull()
+            if (bounds.isEmpty || bounds.centerY() < rootBounds.top + rootBounds.height() * 0.55f) {
+                null
+            } else editor to bounds.centerY()
+        }
+        if (lowerPageEditors.isEmpty()) return null
+        val lowestY = lowerPageEditors.maxOf { it.second }
+        val lowest = lowerPageEditors.filter { lowestY - it.second <= 24 }
+        return lowest.singleOrNull()?.first
     }
 
     private fun clickFreshSendControl(
