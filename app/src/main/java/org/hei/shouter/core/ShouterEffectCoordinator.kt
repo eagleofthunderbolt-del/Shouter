@@ -73,7 +73,8 @@ class ShouterEffectCoordinator(
     private val parser: ShouterCommandParser,
     private val master: ShouterMasterPort,
     private val notifications: ShouterNotificationPort,
-    private val composer: ShouterComposerPort
+    private val composer: ShouterComposerPort,
+    private val activationText: () -> String = { ACTIVATION_TEXT }
 ) {
     private var sessionDisabled = false
     private val recentCommandEffects = linkedMapOf<String, Long>()
@@ -155,10 +156,12 @@ class ShouterEffectCoordinator(
         when (command.action) {
             ShouterAction.INSERT_ACTIVATION_TEXT -> {
                 val outcome = try {
-                    if (origin != null && composer is ShouterOriginAwareComposerPort) {
-                        composer.requestTextInsertion(ACTIVATION_TEXT, origin)
+                    val configuredText = activationText()
+                    if (configuredText.isBlank()) ComposerRequestOutcome.REJECTED
+                    else if (origin != null && composer is ShouterOriginAwareComposerPort) {
+                        composer.requestTextInsertion(configuredText, origin)
                     } else {
-                        composer.requestTextInsertion(ACTIVATION_TEXT)
+                        composer.requestTextInsertion(configuredText)
                     }
                 } catch (_: RuntimeException) {
                     ComposerRequestOutcome.FAILED
