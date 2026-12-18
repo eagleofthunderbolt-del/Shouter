@@ -170,7 +170,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                     val isActivationCommand =
                         (envelope.command as? CommandParseResult.Recognized)?.action == ShouterAction.INSERT_ACTIVATION_TEXT
                     val activationNeedsRetry = isActivationCommand &&
-                        (outcome.contains("COMPOSER_NOT_EMPTY") || outcome.contains("SEND_NOT_CONFIRMED"))
+                        !outcome.contains("SEND_ACTION_DISPATCHED") && !outcome.contains("COMPOSER_INSERTION_AND_SEND: SENT")
                     if (!activationNeedsRetry) {
                         // NotifyButContinue must never repeat its owner notification
                         // merely because its composer send could not be confirmed.
