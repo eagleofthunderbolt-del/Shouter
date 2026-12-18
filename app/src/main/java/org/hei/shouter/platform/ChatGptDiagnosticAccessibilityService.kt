@@ -659,19 +659,19 @@ object DiagnosticObserverStatus {
         textSource: String? = null,
         bypassDelay: Boolean = false
     ) {
+        val diagnostic = DiagnosticObservation(packageName ?: "unknown", eventType, contentChangeTypes,
+            observedAtMillis, outcome, observedText?.let(::boundedTextPreview), textSource)
+        // Archive failures before live-log throttling. A quiet diagnostic delay must
+        // never discard the one record we need when nobody is watching.
+        FailureDiagnosticArchive.recordIfFailure(
+            applicationContext, diagnostic, ShouterRuntimePreferences.DEFAULT_FAILURE_ARCHIVE_CAP
+        )
         val previous = lastObservationAtMillis
         if (!bypassDelay) {
             if (previous != null && observedAtMillis - previous < minimumObservationDelayMillis) return
             lastObservationAtMillis = observedAtMillis
         }
-        observations += DiagnosticObservation(packageName ?: "unknown", eventType, contentChangeTypes,
-            observedAtMillis, outcome, observedText?.let(::boundedTextPreview), textSource)
-        FailureDiagnosticArchive.recordIfFailure(
-            applicationContext,
-            DiagnosticObservation(packageName ?: "unknown", eventType, contentChangeTypes,
-                observedAtMillis, outcome, observedText?.let(::boundedTextPreview), textSource),
-            ShouterRuntimePreferences.DEFAULT_FAILURE_ARCHIVE_CAP
-        )
+        observations += diagnostic
         while (observations.size > maxObservations) observations.removeAt(0)
     }
     private fun boundedTextPreview(value: String): String {
@@ -758,14 +758,6 @@ object FailureDiagnosticArchive {
     private fun archiveFile(context: android.content.Context): java.io.File =
         java.io.File(context.applicationContext.filesDir, FILE_NAME)
 
-    private fun isFailure(outcome: String): Boolean {
-        val value = outcome.uppercase(java.util.Locale.ROOT)
-        return listOf(
-            "FAILED", "FAILURE", "ERROR", "NOT_CONFIRMED", "NOT_COMPLETED",
-            "NO_EDITABLE_COMPOSER", "ROOT_UNAVAILABLE", "DRAFTSTILLPRESENT=TRUE",
-            "CANCELLED:", "EXCEPTION:"
-        ).any { marker -> value.contains(marker) }
-    }
 
     private fun readRecords(file: java.io.File): List<DiagnosticObservation> {
         if (!file.isFile) return emptyList()
@@ -810,4 +802,14 @@ object FailureDiagnosticArchive {
             }
         }
     }
+}
+
+/** Failure markers are deliberately explicit to avoid archiving ordinary parser rejections. */
+internal fun isFailureDiagnosticOutcome(outcome: String): Boolean {
+    val value = outcome.uppercase(java.util.Locale.ROOT)
+    return listOf(
+        "FAILED", "FAILURE", "ERROR", "NOT_CONFIRMED", "NOT_COMPLETED",
+        "NO_EDITABLE_COMPOSER", "ROOT_UNAVAILABLE", "DRAFTSTILLPRESENT=TRUE",
+        "CANCELLED:", "EXCEPTION:"
+    ).any { marker -> value.contains(marker) }
 }
