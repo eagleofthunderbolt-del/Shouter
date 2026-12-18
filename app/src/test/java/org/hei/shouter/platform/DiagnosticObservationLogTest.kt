@@ -6,11 +6,11 @@ import org.junit.Test
 
 class DiagnosticObservationLogTest {
     @Test
-    fun retainsOnlyLatestFiveHundredObservationsIncludingCapturedText() {
+    fun retainsOnlyLatestFiveHundredRecognitionResults() {
         DiagnosticObserverStatus.clearHistory()
         repeat(600) { index ->
             DiagnosticObserverStatus.recordObservation(
-                "com.openai.chatgpt", 2048, 2, index.toLong(), "NO_COMMAND", listOf("observed-$index")
+                "com.openai.chatgpt", 2048, 2, index.toLong(), "NO_COMMAND"
             )
         }
 
@@ -20,15 +20,13 @@ class DiagnosticObservationLogTest {
         assertEquals(100L, observations.first().observedAtMillis)
         assertEquals(599L, observations.last().observedAtMillis)
         assertEquals("NO_COMMAND", observations.last().outcome)
-        assertEquals(listOf("observed-100"), observations.first().observedTexts)
-        assertEquals(listOf("observed-599"), observations.last().observedTexts)
         DiagnosticObserverStatus.clearHistory()
     }
 
     @Test
-    fun clearHistoryErasesCapturedObservationText() {
+    fun clearHistoryErasesRecognitionHistory() {
         DiagnosticObserverStatus.recordObservation(
-            "com.android.chrome", 2048, 2, 1L, "NO_COMMAND", listOf("private diagnostic text")
+            "com.android.chrome", 2048, 2, 1L, "NO_COMMAND"
         )
         DiagnosticObserverStatus.clearHistory()
 
