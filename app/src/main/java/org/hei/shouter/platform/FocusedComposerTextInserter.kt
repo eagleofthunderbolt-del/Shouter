@@ -217,7 +217,14 @@ internal class FocusedComposerTextInserter(
                     }
                     if (!editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return false
                 }
-                val verified = editors.any { composerText(it, packageName) == text }
+                // Reacquire the accessibility tree after SET_TEXT. The old
+                // AccessibilityNodeInfo instances can retain pre-action text.
+                editors.forEach { runCatching { it.recycle() } }
+                editors.clear()
+                root?.recycle()
+                root = targetRoot(packageName) ?: return false
+                collectEditableNodes(root!!, packageName, editors)
+                val verified = editors.count { composerText(it, packageName) == text } == 1
                 if (!verified) return false
                 // The fallback may open Samsung's IME. Dismiss it after the draft
                 // is verified so Send can be found without leaving the keyboard up.
