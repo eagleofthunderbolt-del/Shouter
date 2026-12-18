@@ -105,7 +105,6 @@ class ShouterEffectCoordinator(
     private val activationText: () -> String = { ACTIVATION_TEXT }
 ) {
     private var sessionDisabled = false
-    private val recentCommandEffects = linkedMapOf<String, Long>()
 
     @Synchronized
     fun process(capture: ConversationCapturePort): ShouterEffectResult {
@@ -142,9 +141,7 @@ class ShouterEffectCoordinator(
         val result = when {
             sessionDisabled -> ShouterEffectResult.SessionDisabled
             !masterEnabledSafely() -> ShouterEffectResult.MasterOff
-            envelope.command is CommandParseResult.Recognized -> executeOnce(
-                envelope.command, envelope.origin, envelope.observedAtMillis, envelope.occurrenceId
-            )
+            envelope.command is CommandParseResult.Recognized -> execute(envelope.command, envelope.origin)
             envelope.command is CommandParseResult.Rejected -> ShouterEffectResult.Rejected(envelope.command.reason)
             else -> ShouterEffectResult.NoCommand
         }
@@ -154,50 +151,6 @@ class ShouterEffectCoordinator(
             eventType = envelope.eventType,
             result = result
         )
-    }
-
-    /**
-     * Accessibility events and periodic tree scans can report the same still-visible
-     * command many times. When ingress supplies an occurrence ID, deduplicate that
-     * message occurrence only. Legacy callers without one retain the content-based fallback.
-     * Gate failures are checked before this method, so an OFF state never consumes a command.
-     */
-    private fun executeOnce(
-        command: CommandParseResult.Recognized,
-        origin: CommandOrigin,
-        observedAtMillis: Long,
-        occurrenceId: String?
-    ): ShouterEffectResult {
-        val identity = if (!occurrenceId.isNullOrBlank()) {
-            listOf(origin.name, "occurrence", occurrenceId).joinToString("|")
-        } else {
-            listOf(origin.name, "legacy-content", command.commandToken, command.payload.orEmpty()).joinToString("|")
-        }
-        val previous = recentCommandEffects[identity]
-        if (previous != null && observedAtMillis - previous in 0 until COMMAND_DEDUPE_WINDOW_MILLIS) {
-            // Refresh the window while the same command remains visible.
-            recentCommandEffects[identity] = observedAtMillis
-            return ShouterEffectResult.DuplicateCommand
-        }
-        val result = execute(command, origin)
-        // Do not consume an activation command until the send is confirmed in the
-        // originating UI. Failed targeting, insertion, or send attempts remain retryable.
-        val retryUntilSendConfirmed =
-            command.action == ShouterAction.INSERT_ACTIVATION_TEXT &&
-                result is ShouterEffectResult.ComposerInsertionRequested &&
-                result.outcome !in setOf(
-                    ComposerRequestOutcome.SENT,
-                    ComposerRequestOutcome.SEND_ACTION_DISPATCHED
-                )
-        if (!retryUntilSendConfirmed) {
-            recentCommandEffects[identity] = observedAtMillis
-            val cutoff = observedAtMillis - COMMAND_DEDUPE_WINDOW_MILLIS
-            recentCommandEffects.entries.removeAll { it.value < cutoff }
-            while (recentCommandEffects.size > MAX_RECENT_COMMAND_IDENTITIES) {
-                recentCommandEffects.remove(recentCommandEffects.keys.first())
-            }
-        }
-        return result
     }
 
     private fun execute(command: CommandParseResult.Recognized, origin: CommandOrigin? = null): ShouterEffectResult =
@@ -255,7 +208,5 @@ class ShouterEffectCoordinator(
 
     companion object {
         const val ACTIVATION_TEXT = "Wake up and read"
-        const val COMMAND_DEDUPE_WINDOW_MILLIS = 30_000L
-        private const val MAX_RECENT_COMMAND_IDENTITIES = 128
     }
 }
