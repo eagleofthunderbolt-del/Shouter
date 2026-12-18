@@ -250,13 +250,21 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         }
         val identity = result.commandToken + "\u0000" + (result.payload ?: "")
         val duplicate = lastCommandIdentityByWindow[key] == identity
-        lastCommandIdentityByWindow[key] = identity
         val origin = CommandOrigin.fromPackageName(packageName)
         val effect = if (duplicate) {
             "; EFFECT_SKIPPED: SAME_BOTTOMMOST_COMMAND_IN_WINDOW"
         } else if (origin != null) {
-            executeIfNeeded(CommandEnvelope(result, origin, observedAtMillis, eventType))
-        } else ""
+            executeIfNeeded(CommandEnvelope(result, origin, observedAtMillis, eventType)).also { outcome ->
+                // Keep ImDeactivating pending while the composer contains a user draft.
+                // The next full-window scan can retry once the composer becomes empty.
+                if (outcome != "; COMPOSER_INSERTION_AND_SEND: COMPOSER_NOT_EMPTY") {
+                    lastCommandIdentityByWindow[key] = identity
+                }
+            }
+        } else {
+            lastCommandIdentityByWindow[key] = identity
+            ""
+        }
         DiagnosticObserverStatus.recordObservation(
             packageName, eventType, contentChangeTypes, observedAtMillis,
             describe(result) + effect,
