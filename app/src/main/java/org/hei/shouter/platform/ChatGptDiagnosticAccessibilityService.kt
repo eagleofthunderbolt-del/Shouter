@@ -271,7 +271,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         }
         DiagnosticObserverStatus.recordObservation(
             packageName, eventType, contentChangeTypes, observedAtMillis, outcome,
-            observedText = items.joinToString("\\n"), textSource = "ACCESSIBILITY_EVENT_TEXT"
+            observedText = items.joinToString("\n"), textSource = "ACCESSIBILITY_EVENT_TEXT"
         )
         return unique.singleOrNull()?.command
     }
