@@ -16,8 +16,8 @@ import org.hei.shouter.core.ShouterOriginAwareComposerPort
  * tree. WebView/Compose UIs can replace both the editable node and its Send
  * button while the text is being inserted.
  */
-internal fun hasConfirmedNewTranscriptSend(transcriptMatchBeforeClick: Boolean, transcriptMatchAfterClick: Boolean, draftStillPresent: Boolean): Boolean =
-    !draftStillPresent && transcriptMatchAfterClick && !transcriptMatchBeforeClick
+internal fun hasConfirmedNewTranscriptSend(transcriptMatchesBeforeClick: Int, transcriptMatchesAfterClick: Int, draftStillPresent: Boolean): Boolean =
+    !draftStillPresent && transcriptMatchesAfterClick > transcriptMatchesBeforeClick
 
 internal class FocusedComposerTextInserter(
     private val service: AccessibilityService,
@@ -25,7 +25,7 @@ internal class FocusedComposerTextInserter(
 ) : ShouterOriginAwareComposerPort {
     private data class PendingSend(
         val text: String,
-        val transcriptContainedTextBeforeClick: Boolean,
+        val transcriptMatchCountBeforeClick: Int,
         val lastClickAtMillis: Long,
         val attempts: Int
     )
@@ -74,7 +74,7 @@ internal class FocusedComposerTextInserter(
             var sendAttempt = 1
             if (pendingSend?.text == text) {
                 sendAttempt = pendingSend.attempts + 1
-                if (isSendConfirmedAfterClick(text, origin, pendingSend.transcriptContainedTextBeforeClick)) {
+                if (isSendConfirmedAfterClick(text, origin, pendingSend.transcriptMatchCountBeforeClick)) {
                     pendingSendByPackage.remove(origin.packageName)
                     return ComposerRequestOutcome.SEND_ACTION_DISPATCHED
                 }
@@ -142,12 +142,12 @@ internal class FocusedComposerTextInserter(
             // actual clickable Button, so resolve the nearest clickable ancestor.
             when (clickFreshSendControl(freshRoot, origin.packageName)) {
                 FreshSendResult.CLICK_DISPATCHED -> {
-                    val alreadyVisible = containsVisibleTranscriptText(initialRoot, text)
-                    if (isSendConfirmedAfterClick(text, origin, alreadyVisible)) {
+                    val transcriptBaseline = countVisibleTranscriptMatches(initialRoot, text)
+                    if (isSendConfirmedAfterClick(text, origin, transcriptBaseline)) {
                         pendingSendByPackage.remove(origin.packageName)
                         ComposerRequestOutcome.SEND_ACTION_DISPATCHED
                     } else {
-                        pendingSendByPackage[origin.packageName] = PendingSend(text, alreadyVisible, System.currentTimeMillis(), sendAttempt)
+                        pendingSendByPackage[origin.packageName] = PendingSend(text, transcriptBaseline, System.currentTimeMillis(), sendAttempt)
                         ComposerRequestOutcome.SEND_NOT_CONFIRMED
                     }
                 }
@@ -168,7 +168,7 @@ internal class FocusedComposerTextInserter(
     private fun isSendConfirmedAfterClick(
         text: String,
         origin: CommandOrigin,
-        transcriptContainedTextBeforeClick: Boolean
+        transcriptMatchCountBeforeClick: Int
     ): Boolean {
         var root: AccessibilityNodeInfo? = null
         val editors = mutableListOf<AccessibilityNodeInfo>()
@@ -186,16 +186,16 @@ internal class FocusedComposerTextInserter(
             val draftStillPresent = editors.any {
                 composerText(it, origin.packageName) == text
             }
-            val transcriptMatch = containsVisibleTranscriptText(activeRoot, text)
+            val transcriptMatches = countVisibleTranscriptMatches(activeRoot, text)
             diagnostic(
                 "SEND_VERIFICATION package=${origin.packageName} draftStillPresent=$draftStillPresent " +
-                    "transcriptMatch=$transcriptMatch baselineTranscriptMatch=$transcriptContainedTextBeforeClick " +
+                    "transcriptMatches=$transcriptMatches baseline=$transcriptMatchCountBeforeClick " +
                     "editors=${editors.size}"
             )
             // A disappearing draft alone is not delivery. Require the exact message
             // to appear in the transcript, and require it not to have existed there
             // before this send attempt.
-            hasConfirmedNewTranscriptSend(transcriptContainedTextBeforeClick, transcriptMatch, draftStillPresent)
+            hasConfirmedNewTranscriptSend(transcriptMatchCountBeforeClick, transcriptMatches, draftStillPresent)
         } catch (_: RuntimeException) {
             false
         } finally {
@@ -204,27 +204,27 @@ internal class FocusedComposerTextInserter(
         }
     }
 
-    /** Exact visible transcript match outside editable fields; never logs message text. */
-    private fun containsVisibleTranscriptText(root: AccessibilityNodeInfo, text: String): Boolean {
+    /** Counts exact visible transcript occurrences outside editable fields. */
+    private fun countVisibleTranscriptMatches(root: AccessibilityNodeInfo, text: String): Int {
         var visited = 0
-        fun walk(node: AccessibilityNodeInfo): Boolean {
-            if (++visited > MAX_NODES) return false
-            return try {
+        var matches = 0
+        fun walk(node: AccessibilityNodeInfo) {
+            if (++visited > MAX_NODES) return
+            try {
                 if (node.isVisibleToUser && !node.isEditable &&
                     (node.text?.toString()?.trim() == text || node.contentDescription?.toString()?.trim() == text)
-                ) return true
+                ) matches++
                 for (index in 0 until node.childCount) {
                     if (visited >= MAX_NODES) break
                     val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
-                    val found = try { walk(child) } finally { child.recycle() }
-                    if (found) return true
+                    try { walk(child) } finally { child.recycle() }
                 }
-                false
             } catch (_: RuntimeException) {
-                false
+                // Ignore stale nodes and continue scanning the available tree.
             }
         }
-        return walk(root)
+        walk(root)
+        return matches
     }
 
     /** Logs only accessibility metadata, never composer text or page content. */
