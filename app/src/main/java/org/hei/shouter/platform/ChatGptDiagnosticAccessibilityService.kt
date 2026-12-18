@@ -237,7 +237,17 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                     lastCommandIdentityByWindow.clear()
                     conversationRecorder.startNewConversation(targetPackage, System.currentTimeMillis())
                     val replayKey = "$targetPackage:-1"
-                    val replay = envelope.copy(observedAtMillis = System.currentTimeMillis())
+                    // Replay only the activation request. In particular, do not repeat
+                    // NotifyButContinue's notification when starting the fresh conversation.
+                    val replay = envelope.copy(
+                        command = CommandParseResult.Recognized(
+                            action = ShouterAction.INSERT_ACTIVATION_TEXT,
+                            commandToken = "Shouter-ImDeactivating",
+                            responseText = "",
+                            payload = null
+                        ),
+                        observedAtMillis = System.currentTimeMillis()
+                    )
                     pendingCommandIdentityByWindow[replayKey] = pendingCommandIdentity(replay)
                     pendingCommandEnvelopes[replayKey] = replay
                     schedulePendingCommand(replayKey, CONTEXT_RECOVERY_SETTLE_DELAY_MS)
