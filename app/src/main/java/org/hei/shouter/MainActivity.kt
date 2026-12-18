@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.Toast
 import android.widget.LinearLayout
 import android.widget.RadioButton
@@ -38,6 +39,7 @@ class MainActivity : Activity() {
     private lateinit var capValue: TextView
     private lateinit var delayValue: TextView
     private lateinit var frequencyValue: TextView
+    private lateinit var activationTextEditor: EditText
     private var rendering = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -126,6 +128,35 @@ class MainActivity : Activity() {
         }
         frequencySlider = frequencyPair.first
         frequencyValue = frequencyPair.second
+
+        content.addView(TextView(this).apply {
+            text = "ImDeactivating injection text"
+            textSize = 20f
+            setPadding(0, 24, 0, 6)
+        })
+        content.addView(TextView(this).apply {
+            text = "Text Shouter inserts and sends after detecting //Shouter-ImDeactivating."
+            textSize = 14f
+        })
+        activationTextEditor = EditText(this).apply {
+            setText(preferences.activationText())
+            minLines = 2
+            maxLines = 5
+            gravity = android.view.Gravity.TOP or android.view.Gravity.START
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setSelection(text.length)
+        }
+        content.addView(activationTextEditor)
+        content.addView(Button(this).apply {
+            text = "Save injection text"
+            setOnClickListener {
+                runCatching { preferences.setActivationText(activationTextEditor.text.toString()) }
+                    .onSuccess {
+                        Toast.makeText(this@MainActivity, "Injection text saved", Toast.LENGTH_SHORT).show()
+                    }
+                    .onFailure { showError(it.message) }
+            }
+        })
 
         content.addView(Button(this).apply {
             text = "Open Android Accessibility Settings"
@@ -243,6 +274,10 @@ class MainActivity : Activity() {
         if (::capValue.isInitialized) capValue.text = "${preferences.observationCap()} entries"
         if (::delayValue.isInitialized) delayValue.text = if (preferences.diagnosticDelayMillis() == 0) "No delay" else "${preferences.diagnosticDelayMillis()} ms"
         if (::frequencyValue.isInitialized) frequencyValue.text = "${preferences.accessibilityEventsPerSecond()} events/second"
+        if (::activationTextEditor.isInitialized && !activationTextEditor.hasFocus()) {
+            activationTextEditor.setText(preferences.activationText())
+            activationTextEditor.setSelection(activationTextEditor.text.length)
+        }
         rendering = false
     }
 
