@@ -9,7 +9,7 @@ Shouter recognizes explicit commands from ChatGPT Android (com.openai.chatgpt) a
 - It checks only the changed source node's editable flag to prevent commands from being executed while they are being typed. It does not manually walk child/sibling nodes, join event text items, combine separate events, reconstruct conversations, or capture screenshots. For context-window recovery only, it performs two targeted text lookups in the active window for the exact labels "Context window full" and "New chat".
 - For this development stage, the source-node text and each individual event text item are also retained in process memory with their observation. Each item is capped at 100,000 characters and marked if truncated. This is temporary diagnostic capture, not persistent storage.
 - The parser requires a complete active command line at column zero in one source-node value or one event text item. Items are never joined. If one event contains multiple different recognized commands, that event is rejected as ambiguous.
-- A process-local 50 ms rate limiter bounds parser work. It may drop events during bursts; it does not guarantee delivery of every command. Android notificationTimeout is also 50 ms; Android may still batch or omit events.
+- A process-local 500 ms rate limiter bounds parser work. It may drop events during bursts; it does not guarantee delivery of every command. Android notificationTimeout is also 500 ms; Android may still batch or omit events.
 - Only the Master switch gates observation. Fresh-install Master defaults to OFF. The Owner manually enables the Accessibility service in Android Settings; Android's system permission remains mandatory.
 
 ## ImDeactivating: insert, then send
@@ -42,7 +42,7 @@ Shouter uses Android's interactive-window access only to select the window that 
 
 ## Diagnostics
 
-The latest 1,000 event observations are retained in process memory. Each entry contains app package, event type, content-change flags, timestamp, parser/effect outcome, and any source text or event text items that were read. Each text item is capped at 100,000 characters. This can include private messages, page contents, or personal information. Copy diagnostics includes captured text, so inspect it carefully before sharing. Shouter does not write this diagnostic history to disk or transmit it. Clear history erases observations and counters; closing the process also clears the in-memory history.
+The latest 300 event observations are retained in process memory. Each entry contains app package, event type, content-change flags, timestamp, parser/effect outcome, and any source text or event text items that were read. Each text item is capped at 100,000 characters. This can include private messages, page contents, or personal information. Copy diagnostics includes captured text, so inspect it carefully before sharing. Shouter does not write this diagnostic history to disk or transmit it. Clear history erases observations and counters; closing the process also clears the in-memory history.
 
 ## Automated coverage
 
@@ -60,7 +60,7 @@ Instrumentation and JVM tests cover:
 - Effect-coordinator routing of the exact activation text and the SENT outcome.
 - NotifyOwner disabling Master after posted, denied, failed, or thrown notification attempts.
 - NotifyButContinue notification delivery without disabling Master.
-- Bounded 1,000-entry diagnostic history, temporary captured-text retention, and clear-history behavior.
+- Bounded 300-entry diagnostic history, temporary captured-text retention, and clear-history behavior.
 
 Synthetic tests do not prove how live ChatGPT or Chrome versions expose their focused composer, whether their IME action maps to Send, or whether a notification is visible on the physical device.
 
