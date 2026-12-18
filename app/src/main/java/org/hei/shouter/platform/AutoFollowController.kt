@@ -11,24 +11,31 @@ import java.util.Locale
 /**
  * Keeps the ChatGPT conversation pinned to newly generated content.
  *
- * The controller only runs while the Owner has explicitly enabled Auto Follow and
- * a visible, clickable stop-generation control proves that a response is streaming.
- * It polls at 10 Hz during generation, issuing one forward-scroll action per tick.
+ * A visible Stop control is the strongest generation signal. Accessibility
+ * content-change events are also used as a short-lived fallback because some
+ * app versions omit the Stop control from the exposed node tree.
  */
 internal class AutoFollowController(
     private val service: AccessibilityService,
-    private val isEnabled: () -> Boolean
+    private val isEnabled: () -> Boolean,
+    private val diagnostic: (String) -> Unit = {}
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var requestedPackage: String? = null
     private var pendingTick: Runnable? = null
+    private var lastContentChangeAtMillis = 0L
+    private var lastGenerationSignalAtMillis = 0L
+    private var tickCount = 0
+    private var lastReportedState = ""
 
-    fun onAccessibilityEvent(packageName: String?) {
-        if (packageName == null || packageName !in ALLOWED_PACKAGES || !isEnabled()) {
-            if (!isEnabled()) cancel()
+    fun onAccessibilityEvent(packageName: String?, contentChanged: Boolean = false) {
+        if (!isEnabled()) {
+            cancel()
             return
         }
+        if (packageName == null || packageName !in ALLOWED_PACKAGES) return
         requestedPackage = packageName
+        if (contentChanged) lastContentChangeAtMillis = System.currentTimeMillis()
         if (pendingTick == null) postTick(0L)
     }
 
@@ -36,6 +43,9 @@ internal class AutoFollowController(
         pendingTick?.let(handler::removeCallbacks)
         pendingTick = null
         requestedPackage = null
+        lastContentChangeAtMillis = 0L
+        lastGenerationSignalAtMillis = 0L
+        reportState("OFF")
     }
 
     private fun postTick(delayMillis: Long) {
@@ -54,27 +64,49 @@ internal class AutoFollowController(
             return
         }
         val packageName = requestedPackage ?: return
-        val root = obtainRoot(packageName) ?: return
+        val now = System.currentTimeMillis()
+        val root = obtainRoot(packageName)
+        if (root == null) {
+            if (isActivityRecent(now)) {
+                reportState("WAITING_FOR_WINDOW")
+                postTick(ROOT_RETRY_INTERVAL_MS)
+            } else {
+                stopFollowing("ROOT_UNAVAILABLE")
+            }
+            return
+        }
+
         val scan = try {
             scanWindow(root)
         } finally {
             release(root)
         }
-        if (!scan.generating) {
-            requestedPackage = null
+        if (scan.generating) lastGenerationSignalAtMillis = now
+
+        // Keep following through brief accessibility-tree gaps and transient
+        // missing Stop labels. Fresh content-change events extend the grace window.
+        if (!isActivityRecent(now)) {
             scan.scrollTargets.forEach(::release)
+            stopFollowing("GENERATION_SIGNAL_LOST")
             return
         }
 
-        // Try the largest scrollable surface first. This avoids moving small nested
-        // panes (for example the conversation sidebar) instead of the transcript.
-        val orderedTargets = scan.scrollTargets.sortedByDescending { visibleArea(it) }
+        val rootBounds = Rect()
+        // The root was recycled above, so use the captured viewport bounds from scan.
+        scan.viewportBounds?.let(rootBounds::set)
+        val orderedTargets = scan.scrollTargets
+            .filter { target ->
+                val bounds = Rect()
+                runCatching { target.getBoundsInScreen(bounds) }
+                bounds.width() >= (rootBounds.width() * MIN_SCROLL_WIDTH_RATIO).toInt() &&
+                    bounds.bottom >= rootBounds.top + (rootBounds.height() * MIN_SCROLL_BOTTOM_RATIO).toInt()
+            }
+            .sortedByDescending { scrollPriority(it, rootBounds) }
+
         var scrolled = false
-        orderedTargets.forEach { target ->
+        for (target in orderedTargets) {
             try {
                 if (!scrolled && target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
-                    // One page-sized accessibility scroll per 100 ms tick. Repeated
-                    // ticks keep catching up as the streaming response grows.
                     scrolled = true
                 }
             } catch (_: RuntimeException) {
@@ -83,7 +115,32 @@ internal class AutoFollowController(
                 release(target)
             }
         }
+        // Release targets rejected by the viewport filter as well.
+        scan.scrollTargets.filterNot { candidate -> orderedTargets.any { it === candidate } }
+            .forEach(::release)
+
+        tickCount++
+        if (scrolled) {
+            reportState(if (scan.generating) "SCROLLING_GENERATION" else "SCROLLING_RECENT_CONTENT")
+        } else {
+            reportState("NO_SCROLL_ACTION_ACCEPTED")
+        }
         postTick(FOLLOW_INTERVAL_MS)
+    }
+
+    private fun isActivityRecent(now: Long): Boolean =
+        now - lastGenerationSignalAtMillis <= GENERATION_GRACE_MS ||
+            now - lastContentChangeAtMillis <= CONTENT_CHANGE_GRACE_MS
+
+    private fun stopFollowing(reason: String) {
+        requestedPackage = null
+        reportState("STOPPED_$reason")
+    }
+
+    private fun reportState(state: String) {
+        if (state == lastReportedState && tickCount % DIAGNOSTIC_EVERY_TICKS != 0) return
+        lastReportedState = state
+        diagnostic("AUTO_FOLLOW state=$state ticks=$tickCount")
     }
 
     private fun obtainRoot(packageName: String): AccessibilityNodeInfo? {
@@ -108,20 +165,23 @@ internal class AutoFollowController(
                 }
             }
         } catch (_: RuntimeException) {
-            // Accessibility windows are transient; the next content event retries.
+            // Accessibility windows are transient; the next tick retries briefly.
         }
         return null
     }
 
     private data class WindowScan(
         val generating: Boolean,
-        val scrollTargets: MutableList<AccessibilityNodeInfo>
+        val scrollTargets: MutableList<AccessibilityNodeInfo>,
+        val viewportBounds: Rect?
     )
 
     private fun scanWindow(root: AccessibilityNodeInfo): WindowScan {
         var generating = false
         var visited = 0
         val targets = mutableListOf<AccessibilityNodeInfo>()
+        val viewport = Rect()
+        runCatching { root.getBoundsInScreen(viewport) }
 
         fun visit(node: AccessibilityNodeInfo) {
             if (visited >= MAX_NODES) return
@@ -136,7 +196,9 @@ internal class AutoFollowController(
                 if (buttonLike && AutoFollowGenerationSignal.isActiveControl(label, true)) {
                     generating = true
                 }
-                if (node.isScrollable) targets += AccessibilityNodeInfo.obtain(node)
+                if (node.isScrollable && node.isVisibleToUser) {
+                    targets += AccessibilityNodeInfo.obtain(node)
+                }
                 for (index in 0 until node.childCount) {
                     if (visited >= MAX_NODES) break
                     val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
@@ -147,14 +209,17 @@ internal class AutoFollowController(
             }
         }
         visit(root)
-        return WindowScan(generating, targets)
+        return WindowScan(generating, targets, viewport.takeIf { !it.isEmpty })
     }
 
-    private fun visibleArea(node: AccessibilityNodeInfo): Long {
+    private fun scrollPriority(node: AccessibilityNodeInfo, viewport: Rect): Long {
         val bounds = Rect()
         return try {
             node.getBoundsInScreen(bounds)
-            bounds.width().coerceAtLeast(0).toLong() * bounds.height().coerceAtLeast(0).toLong()
+            val width = bounds.width().coerceAtLeast(0).toLong()
+            val height = bounds.height().coerceAtLeast(0).toLong()
+            val bottomCoverage = (bounds.bottom - viewport.top).coerceAtLeast(0).toLong()
+            width * height + width * bottomCoverage
         } catch (_: RuntimeException) {
             0L
         }
@@ -171,8 +236,14 @@ internal class AutoFollowController(
     }
 
     private companion object {
-        const val FOLLOW_INTERVAL_MS = 100L
+        const val FOLLOW_INTERVAL_MS = 75L
+        const val ROOT_RETRY_INTERVAL_MS = 150L
+        const val CONTENT_CHANGE_GRACE_MS = 1_800L
+        const val GENERATION_GRACE_MS = 2_500L
         const val MAX_NODES = 2500
+        const val MIN_SCROLL_WIDTH_RATIO = 0.55
+        const val MIN_SCROLL_BOTTOM_RATIO = 0.35
+        const val DIAGNOSTIC_EVERY_TICKS = 8
         val ALLOWED_PACKAGES = setOf("com.openai.chatgpt", "com.android.chrome")
     }
 }
