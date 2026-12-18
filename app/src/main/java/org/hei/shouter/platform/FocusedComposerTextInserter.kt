@@ -20,7 +20,12 @@ internal class FocusedComposerTextInserter(
     private val service: AccessibilityService,
     private val diagnostic: (String) -> Unit = {}
 ) : ShouterOriginAwareComposerPort {
-    private data class PendingSend(val text: String, val transcriptContainedTextBeforeClick: Boolean)
+    private data class PendingSend(
+        val text: String,
+        val transcriptContainedTextBeforeClick: Boolean,
+        val lastClickAtMillis: Long,
+        val attempts: Int
+    )
     private val pendingSendByPackage = mutableMapOf<String, PendingSend>()
 
     /** Exact Android accessibility window ID captured with the command snapshot. */
@@ -77,18 +82,25 @@ internal class FocusedComposerTextInserter(
 
             val existingText = composerText(target, origin.packageName)
             val pendingSend = pendingSendByPackage[origin.packageName]
+            var sendAttempt = 1
             if (pendingSend?.text == text) {
+                sendAttempt = pendingSend.attempts + 1
                 if (existingText.isNullOrEmpty()) {
                     if (isSendConfirmedAfterClick(text, origin, pendingSend.transcriptContainedTextBeforeClick)) {
                         pendingSendByPackage.remove(origin.packageName)
                         return ComposerRequestOutcome.SEND_ACTION_DISPATCHED
                     }
+                    // Composer is empty but confirmation is delayed. Poll only.
                     return ComposerRequestOutcome.SEND_NOT_CONFIRMED
                 }
                 if (canReuseComposerDraft(existingText, text)) {
-                    // A previous click was dispatched. Do not click again while the
-                    // same draft remains visible, since that could submit twice.
-                    return ComposerRequestOutcome.SEND_NOT_CONFIRMED
+                    val elapsed = System.currentTimeMillis() - pendingSend.lastClickAtMillis
+                    if (elapsed < SEND_RETRY_DELAY_MS || pendingSend.attempts >= MAX_SEND_CLICK_ATTEMPTS) {
+                        return ComposerRequestOutcome.SEND_NOT_CONFIRMED
+                    }
+                    // Exact draft remains after the grace period. Retry Send without
+                    // reinserting text or altering the user's composer contents.
+                    diagnostic("SEND_RETRY package=" + origin.packageName + " attempt=" + sendAttempt)
                 }
             }
             if (!existingText.isNullOrEmpty() && !canReuseComposerDraft(existingText, text)) {
@@ -132,7 +144,7 @@ internal class FocusedComposerTextInserter(
                         pendingSendByPackage.remove(origin.packageName)
                         ComposerRequestOutcome.SEND_ACTION_DISPATCHED
                     } else {
-                        pendingSendByPackage[origin.packageName] = PendingSend(text, alreadyVisible)
+                        pendingSendByPackage[origin.packageName] = PendingSend(text, alreadyVisible, System.currentTimeMillis(), sendAttempt)
                         ComposerRequestOutcome.SEND_NOT_CONFIRMED
                     }
                 }
@@ -443,6 +455,8 @@ internal class FocusedComposerTextInserter(
     }
 
     companion object {
+        private const val SEND_RETRY_DELAY_MS = 2_000L
+        private const val MAX_SEND_CLICK_ATTEMPTS = 3
         private const val MAX_NODES = 3000
         private const val MAX_DIAGNOSTIC_CANDIDATES = 12
         private const val MAX_ANCESTOR_DEPTH = 4
