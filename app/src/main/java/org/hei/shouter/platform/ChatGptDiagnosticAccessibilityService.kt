@@ -11,6 +11,7 @@ import org.hei.shouter.core.*
 /** Text-only command ingress with origin-scoped composer send and Android notification effects. */
 class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
+    private var autoFollowController: AutoFollowController? = null
     private val screenInspectionHandler = Handler(Looper.getMainLooper())
     private var screenInspectionRunnable: Runnable? = null
     private val lastCommandIdentityByWindow = mutableMapOf<String, String>()
@@ -59,6 +60,9 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         try {
             preferences = ShouterRuntimePreferences(this)
+            autoFollowController = AutoFollowController(this) {
+                preferences.masterEnabled() && preferences.autoFollowConfigured() && preferences.autoFollowEnabled()
+            }
             DiagnosticObserverStatus.configureObservationSettings(preferences.observationCap(), preferences.diagnosticDelayMillis())
             DiagnosticObserverStatus.serviceConnected = true
             startPeriodicScreenInspection()
@@ -70,6 +74,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             DiagnosticObserverStatus.recordIgnored(); return
         }
         if (!preferences.masterEnabled()) {
+            autoFollowController?.cancel()
             cancelPendingCommands("MASTER_OFF")
             DiagnosticObserverStatus.recordIgnored()
             return
@@ -87,6 +92,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             DiagnosticObserverStatus.recordIgnored()
             return
         }
+        autoFollowController?.onAccessibilityEvent(packageName)
         // A window-state event can expose a previously hidden origin window. Retry all
         // pending commands against their saved window IDs; focus is not required.
         if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
@@ -604,6 +610,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         return super.onUnbind(intent)
     }
     override fun onDestroy() {
+        autoFollowController?.cancel()
         stopPeriodicScreenInspection()
         DiagnosticObserverStatus.serviceConnected = false
         super.onDestroy()
