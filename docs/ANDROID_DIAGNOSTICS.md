@@ -6,7 +6,7 @@ Shouter recognizes explicit commands from ChatGPT Android (com.openai.chatgpt) a
 
 - It listens for TYPE_WINDOW_CONTENT_CHANGED with the text-change flag and TYPE_VIEW_TEXT_CHANGED.
 - For each eligible event, it reads the text of that event's source node. If source text is unavailable, it parses each text item supplied by that same event independently.
-- It does not inspect editable state during command recognition. It does not traverse child nodes or siblings, join event text items, combine separate events, reconstruct conversations, or capture screenshots.
+- It does not inspect editable state during command recognition. It does not manually walk child/sibling nodes, join event text items, combine separate events, reconstruct conversations, or capture screenshots. For context-window recovery only, it performs two targeted text lookups in the active window for the exact labels "Context window full" and "New chat".
 - Event text is parser input only and is discarded after processing. Diagnostic history stores event metadata and parser/effect outcomes, never message text.
 - The parser requires a complete active command line at column zero in one source-node value or one event text item. Items are never joined. If one event contains multiple different recognized commands, that event is rejected as ambiguous.
 - A process-local 50 ms rate limiter bounds parser work. It may drop events during bursts; it does not guarantee delivery of every command. Android notificationTimeout is also 50 ms; Android may still batch or omit events.
@@ -25,6 +25,12 @@ Only a recognized Shouter-ImDeactivating command requests a composer action.
 - A non-empty, unreadable, unfocused, non-editable, or wrong-app target is rejected and is never sent. Existing drafts are never overwritten.
 - ACTION_IME_ENTER may be unsupported or handled differently by an app. Diagnostics distinguish SENT, SEND_FAILED, REJECTED, and FAILED. SENT means Android accepted the IME action request, not proof the remote service received or processed the message.
 - On Android versions below API 30, the text can be inserted but automatic IME submission is reported as SEND_FAILED. The supported physical test device runs Android 12 (API 31).
+
+## Context window full recovery
+
+When an eligible ChatGPT Android or Chrome window exposes the exact visible text "Context window full", Shouter looks for the exact "New chat" label in that same active window. It clicks only when exactly one matching New chat node is itself clickable. It does not use screen coordinates, guess a button, or click when the target is missing or ambiguous. A successful click is attempted only once while that notice remains visible; the latch resets after the notice disappears. Diagnostics record the outcome without retaining page text.
+
+This is a targeted accessibility lookup for two labels, not conversation capture or general page reading. The Owner must review and accept Accessibility disclosure version 10 before enabling Master again.
 
 ## Notifications
 
@@ -62,10 +68,10 @@ Synthetic tests do not prove how live ChatGPT or Chrome versions expose their fo
 
 ## Manual service check
 
-Only on the dedicated test tablet, after the Owner reviews and accepts Accessibility disclosure version 9:
+Only on the dedicated test tablet, after the Owner reviews and accepts Accessibility disclosure version 10:
 
 1. Install the new Shouter Pilot APK (package org.hei.shouter.pilot).
-2. Review disclosure version 9. It now includes automatic send and Android notifications. Accept it only if comfortable with these actions.
+2. Review disclosure version 10. It now includes automatic send, Android notifications, and the guarded New chat recovery click. Accept it only if comfortable with these actions.
 3. Turn Master ON and manually ensure the Accessibility service is enabled in Android Settings.
 4. Use Enable notifications in Shouter and grant Android notification permission if prompted.
 5. In ChatGPT Android, focus its empty composer and send the exact command line: //Shouter-ImDeactivating
@@ -82,4 +88,5 @@ Do not enable Accessibility or notification permissions on any device without th
 - It does not prove insertion and send work in every ChatGPT or Chrome app version or layout.
 - It does not prove that Android accepting ACTION_IME_ENTER means a remote message was delivered.
 - It does not prove physical-device, split-screen, or background-process behavior.
+- It does not prove that every ChatGPT or Chrome layout exposes the context-full notice and New chat control as separate clickable accessibility nodes.
 - It does not connect Auto Follow.
