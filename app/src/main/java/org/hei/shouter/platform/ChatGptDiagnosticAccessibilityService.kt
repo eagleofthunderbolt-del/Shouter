@@ -62,9 +62,23 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         try {
             preferences = ShouterRuntimePreferences(this)
             FailureDiagnosticArchive.configure(this)
-            autoFollowController = AutoFollowController(this) {
-                preferences.masterEnabled() && preferences.autoFollowConfigured() && preferences.autoFollowEnabled()
-            }
+            autoFollowController = AutoFollowController(
+                service = this,
+                isEnabled = {
+                    preferences.masterEnabled() && preferences.autoFollowConfigured() && preferences.autoFollowEnabled()
+                },
+                diagnostic = { detail ->
+                    DiagnosticObserverStatus.recordObservation(
+                        null,
+                        AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                        0,
+                        System.currentTimeMillis(),
+                        detail,
+                        textSource = "AUTO_FOLLOW",
+                        bypassDelay = true
+                    )
+                }
+            )
             DiagnosticObserverStatus.configureObservationSettings(preferences.observationCap(), preferences.diagnosticDelayMillis())
             DiagnosticObserverStatus.serviceConnected = true
             startPeriodicScreenInspection()
@@ -94,7 +108,11 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             DiagnosticObserverStatus.recordIgnored()
             return
         }
-        autoFollowController?.onAccessibilityEvent(packageName)
+        autoFollowController?.onAccessibilityEvent(
+            packageName,
+            contentChanged = eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
+        )
         // A window-state event can expose a previously hidden origin window. Retry all
         // pending commands against their saved window IDs; focus is not required.
         if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
