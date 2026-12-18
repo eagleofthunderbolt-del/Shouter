@@ -684,7 +684,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     companion object {
         private const val MAX_SCREEN_NODES = 3000
         private const val COMMAND_EXECUTION_DELAY_MS = 0L
-        private const val CHATGPT_ACTIVATION_RETRY_DELAY_MS = 500L
+        private const val CHATGPT_ACTIVATION_RETRY_DELAY_MS = 100L
         private const val MAX_CHATGPT_ACTIVATION_RETRIES = 3
         private const val WINDOW_FOCUS_SETTLE_DELAY_MS = 100L
         private const val ORIGIN_WINDOW_RETRY_DELAY_MS = 1_000L
