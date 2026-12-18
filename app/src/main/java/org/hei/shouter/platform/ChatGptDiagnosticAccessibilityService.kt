@@ -329,6 +329,9 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 val outcome = contextWindowRecovery.inspectAndRecover(targetPackage, windowId)
                 if (outcome == ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED) {
                     lastCommandIdentityByWindow.clear()
+                    // A previous conversation's unconfirmed send must not block the
+                    // same activation text from being inserted into the fresh composer.
+                    composerInserter.prepareForNewConversation(targetPackage)
                     conversationRecorder.startNewConversation(targetPackage, System.currentTimeMillis())
                     val replayKey = "$targetPackage:$windowId"
                     // Replay only the activation request. In particular, do not repeat
