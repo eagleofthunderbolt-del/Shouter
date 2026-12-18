@@ -389,13 +389,13 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             visited++
             try {
                 node.text?.toString()?.takeIf { it.isNotBlank() }?.let {
-                    if (text.isNotEmpty()) text.append('\\n')
+                    if (text.isNotEmpty()) text.append('\n')
                     val remaining = ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS - text.length
                     text.append(it.take(remaining.coerceAtLeast(0)))
                 }
                 if (text.length < ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
                     node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let {
-                        if (text.isNotEmpty()) text.append('\\n')
+                        if (text.isNotEmpty()) text.append('\n')
                         val remaining = ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS - text.length
                         text.append(it.take(remaining.coerceAtLeast(0)))
                     }
