@@ -3,6 +3,7 @@ package org.hei.shouter.platform
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import org.hei.shouter.core.CommandOrigin
 import org.hei.shouter.core.canReuseComposerDraft
@@ -21,6 +22,9 @@ internal fun hasConfirmedNewTranscriptSend(transcriptMatchesBeforeClick: Int, tr
 
 /** A dispatched Send must never be clicked again after its exact draft disappears. */
 internal fun shouldRetryPendingSend(draftStillPresent: Boolean): Boolean = draftStillPresent
+
+internal fun shouldDispatchChatGptImeSend(exactDraftMatches: Int, supportsImeEnter: Boolean): Boolean =
+    exactDraftMatches == 1 && supportsImeEnter
 
 
 internal fun isExplicitSendLabel(rawLabel: String): Boolean {
@@ -192,9 +196,16 @@ internal class FocusedComposerTextInserter(
                     else ComposerRequestOutcome.COMPOSER_TEXT_NOT_CONFIRMED
             }
 
-            // Search the same fresh tree. A labelled TextView may sit inside the
-            // actual clickable Button, so resolve the nearest clickable ancestor.
-            when (clickFreshSendControl(freshRoot, origin.packageName)) {
+            // Native ChatGPT exposes a semantic IME_SEND action on its exact
+            // composer once the draft is present. Prefer that action over guessing
+            // which unlabeled Compose sibling is the Send button.
+            val sendResult = if (origin.packageName == CHATGPT_PACKAGE) {
+                clickChatGptImeSend(confirmedDrafts.single(), confirmedDrafts.size)
+            } else {
+                // Browser-specific labelled Send detection remains unchanged.
+                clickFreshSendControl(freshRoot, origin.packageName)
+            }
+            when (sendResult) {
                 FreshSendResult.CLICK_DISPATCHED -> {
                     if (isSendConfirmedAfterClick(text, origin, transcriptBaselineBeforeSend)) {
                         pendingSendByOccurrence.remove(pendingKey)
@@ -241,16 +252,35 @@ internal class FocusedComposerTextInserter(
             return selectChatGptEditor(editors)
         }
 
-        fun setText(editor: AccessibilityNodeInfo, attempt: String): Boolean {
+        fun setText(editor: AccessibilityNodeInfo, stage: String): Boolean {
             val args = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, attempt)
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
             }
             val accepted = runCatching {
                 editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
             }.getOrDefault(false)
-            diagnostic("CHATGPT_SET_TEXT_NODE_STATE stage=immediate accepted=$accepted " +
-                describeChatGptEditor(editor, attempt))
+            diagnostic("CHATGPT_SET_TEXT_NODE_STATE stage=$stage accepted=$accepted " +
+                describeChatGptEditor(editor, text))
             return accepted
+        }
+
+        // Compose may report ACTION_SET_TEXT as accepted before publishing the new
+        // value through AccessibilityNodeInfo. Poll fresh snapshots rather than
+        // treating that optimistic return value as proof of insertion.
+        fun awaitExactDraft(stage: String): Boolean {
+            repeat(CHATGPT_DRAFT_VERIFY_ATTEMPTS) { attempt ->
+                val editor = reacquireEditor() ?: return false
+                val matches = editors.count { composerText(it, packageName) == text }
+                val observed = composerText(editor, packageName)
+                diagnostic("CHATGPT_DRAFT_WAIT stage=$stage attempt=${attempt + 1} " +
+                    "matches=$matches textLength=${observed?.length ?: 0}")
+                if (matches == 1) return true
+                if (!observed.isNullOrEmpty() && observed != text) return false
+                if (attempt + 1 < CHATGPT_DRAFT_VERIFY_ATTEMPTS) {
+                    SystemClock.sleep(CHATGPT_DRAFT_VERIFY_INTERVAL_MS)
+                }
+            }
+            return false
         }
 
         try {
@@ -266,59 +296,47 @@ internal class FocusedComposerTextInserter(
             }
 
             if (current != text) {
-                // Never request ACTION_FOCUS for the native ChatGPT composer.
-                // On some Android 12/Compose builds this opens the Samsung IME even
-                // though Shouter did not click the editor. Keep the composer unfocused
-                // and attempt ACTION_SET_TEXT directly; if ChatGPT rejects it, fail
-                // safely rather than raising the keyboard or tapping the field.
+                // Keep the IME closed: do not click or focus the composer. The
+                // native ChatGPT editor accepts SET_TEXT asynchronously on this
+                // Android build, so verification below waits for its published value.
                 diagnostic(
                     "CHATGPT_INPUT_FOCUS_SKIPPED reason=KEEP_IME_CLOSED " +
                         "focused=${editor.isFocused} class=${editor.className}"
                 )
-                val accepted = setText(editor, text)
-                diagnostic(
-                    "CHATGPT_SET_TEXT_ATTEMPT accepted=$accepted focused=${editor.isFocused} " +
-                        "class=${editor.className} editors=${editors.size} imeAction=NO_CLICK"
-                )
-                if (!accepted) {
+                if (!setText(editor, "initial")) {
                     diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=SET_TEXT_REJECTED")
                     return false
                 }
-            }
-
-            // Verify on a fresh accessibility tree. If Compose has not published the
-            // value yet, retry once only while the editor is still empty.
-            editor = reacquireEditor()
-                ?: run {
-                    diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=ROOT_LOST_AFTER_INSERT")
-                    return false
-                }
-            var matches = editors.count { composerText(it, packageName) == text }
-            if (matches == 0) {
-                current = composerText(editor, packageName)
-                if (!current.isNullOrEmpty() && current != text) {
-                    diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=DRAFT_CHANGED_BEFORE_RETRY")
-                    return false
-                }
-                if (current != text) {
-                    val retryAccepted = setText(editor, text)
-                    diagnostic(
-                        "CHATGPT_SET_TEXT_RETRY accepted=$retryAccepted focused=${editor.isFocused} " +
-                            "class=${editor.className} editors=${editors.size} imeAction=NONE"
-                    )
-                    if (!retryAccepted) {
-                        diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=SET_TEXT_RETRY_REJECTED")
-                        return false
-                    }
+                if (!awaitExactDraft("initial")) {
                     editor = reacquireEditor()
                         ?: run {
-                            diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=ROOT_LOST_AFTER_RETRY")
+                            diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=ROOT_LOST_AFTER_INSERT")
                             return false
                         }
-                    matches = editors.count { composerText(it, packageName) == text }
+                    current = composerText(editor, packageName)
+                    if (!current.isNullOrEmpty() && current != text) {
+                        diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=DRAFT_CHANGED_BEFORE_RETRY")
+                        return false
+                    }
+                    if (current != text) {
+                        if (!setText(editor, "retry")) {
+                            diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=SET_TEXT_RETRY_REJECTED")
+                            return false
+                        }
+                        if (!awaitExactDraft("retry")) {
+                            diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=VERIFY_TIMEOUT")
+                            return false
+                        }
+                    }
                 }
             }
 
+            editor = reacquireEditor()
+                ?: run {
+                    diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=ROOT_LOST_AFTER_VERIFY")
+                    return false
+                }
+            val matches = editors.count { composerText(it, packageName) == text }
             diagnostic("CHATGPT_SET_TEXT_NODE_STATE stage=fresh_verify matches=$matches " +
                 describeChatGptEditor(editor, text))
             if (matches != 1) {
@@ -326,7 +344,7 @@ internal class FocusedComposerTextInserter(
                 diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=VERIFY_MISMATCH matches=$matches editors=${editors.size}")
                 return false
             }
-            diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_VERIFIED imeAction=NONE")
+            diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_VERIFIED imeAction=READY")
             return true
         } catch (_: RuntimeException) {
             diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=ACCESSIBILITY_EXCEPTION")
@@ -335,6 +353,27 @@ internal class FocusedComposerTextInserter(
             editors.forEach { runCatching { it.recycle() } }
             root?.recycle()
         }
+    }
+
+    /** Dispatch Send only through the IME action advertised by the verified composer. */
+    private fun clickChatGptImeSend(
+        editor: AccessibilityNodeInfo,
+        exactDraftMatches: Int
+    ): FreshSendResult {
+        val supportsImeEnter = runCatching {
+            editor.actionList.any {
+                it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
+            }
+        }.getOrDefault(false)
+        if (!shouldDispatchChatGptImeSend(exactDraftMatches, supportsImeEnter)) {
+            diagnostic("CHATGPT_IME_SEND_SKIPPED exactDraftMatches=$exactDraftMatches supportsImeEnter=$supportsImeEnter")
+            return FreshSendResult.NOT_FOUND
+        }
+        val accepted = runCatching {
+            editor.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        }.getOrDefault(false)
+        diagnostic("CHATGPT_IME_SEND_ACTION accepted=$accepted exactDraftMatches=$exactDraftMatches")
+        return if (accepted) FreshSendResult.CLICK_DISPATCHED else FreshSendResult.CLICK_FAILED
     }
 
     private fun isSendConfirmedAfterClick(
@@ -771,6 +810,8 @@ internal class FocusedComposerTextInserter(
 
     companion object {
         private const val MAX_PENDING_SEND_OCCURRENCES = 64
+        private const val CHATGPT_DRAFT_VERIFY_ATTEMPTS = 12
+        private const val CHATGPT_DRAFT_VERIFY_INTERVAL_MS = 150L
         private const val MAX_NODES = 3000
         private const val MAX_DIAGNOSTIC_CANDIDATES = 12
         private const val MAX_ANCESTOR_DEPTH = 4
