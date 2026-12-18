@@ -573,9 +573,6 @@ internal class FocusedComposerTextInserter(
                 "class=$clazz,id=$id,label=$label,bounds=${bounds.flattenToString()}"
             }
             diagnostic("SEND_CONTROL_CANDIDATES package=$packageName count=${candidates.size} [$candidateSummary]")
-            if (packageName == CHATGPT_PACKAGE && candidates.isEmpty()) {
-                recordChatGptInteractiveNodes(freshRoot)
-            }
             when {
                 visited > MAX_NODES -> FreshSendResult.NOT_FOUND
                 candidates.isEmpty() -> FreshSendResult.NOT_FOUND
