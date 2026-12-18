@@ -291,7 +291,9 @@ class MainActivity : Activity() {
             "CONTENT_CHANGE_TYPE_TEXT ($value)"
         } else value.toString()
 
-    private companion object { const val REQUEST_NOTIFICATIONS = 7302 }\n\n    private fun showError(message: String?) {
+    private companion object { const val REQUEST_NOTIFICATIONS = 7302 }
+
+    private fun showError(message: String?) {
         if (::status.isInitialized) status.text = "Could not save setting: ${message ?: "unknown error"}"
     }
 }
