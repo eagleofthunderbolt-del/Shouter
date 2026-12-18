@@ -223,7 +223,7 @@ class ShouterCommandParserTest {
     @Test fun recognizesCommandWrappedInSingleInlineBackticks() {
         val tick = 96.toChar()
         val wrapped = "$tick//$notifyButContinue (Shouter recognition test)$tick"
-        val result = parser.parseBottommost("ChatGPT said:\\n$wrapped") as CommandParseResult.Recognized
+        val result = parser.parseBottommost("ChatGPT said:\n$wrapped") as CommandParseResult.Recognized
         assertEquals(ShouterAction.NOTIFY_BUT_CONTINUE, result.action)
         assertEquals("Shouter recognition test", result.payload)
     }
