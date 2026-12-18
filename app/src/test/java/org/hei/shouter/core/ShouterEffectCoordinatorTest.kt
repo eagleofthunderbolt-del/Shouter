@@ -85,11 +85,12 @@ class ShouterEffectCoordinatorTest {
         assertEquals(CommandOrigin.CHROME_ANDROID, execution.origin)
         assertEquals(9876L, execution.observedAtMillis)
         assertEquals(2048, execution.eventType)
-        assertEquals(ShouterEffectResult.NotificationAttempted(NotificationOutcome.POSTED), execution.result)
+        assertEquals(ShouterEffectResult.NotificationAndComposerRequested(NotificationOutcome.POSTED, ComposerRequestOutcome.SENT), execution.result)
         assertEquals(listOf("from Chrome"), fixture.notifications.payloads)
+        assertEquals(listOf("Wake up and read"), fixture.composer.requests)
     }
 
-    @Test fun repeatedVisibleCommandExecutesNotificationOnlyOnceWithinDedupeWindow() {
+    @Test fun repeatedVisibleCommandExecutesNotificationAndContinuationOnlyOnceWithinDedupeWindow() {
         val fixture = Fixture()
         fun envelope(at: Long) = CommandEnvelope(
             CommandParseResult.Recognized(
@@ -109,10 +110,12 @@ class ShouterEffectCoordinatorTest {
             envelope(11_000L + ShouterEffectCoordinator.COMMAND_DEDUPE_WINDOW_MILLIS)
         )
 
-        assertEquals(ShouterEffectResult.NotificationAttempted(NotificationOutcome.POSTED), first.result)
+        val expected = ShouterEffectResult.NotificationAndComposerRequested(NotificationOutcome.POSTED, ComposerRequestOutcome.SENT)
+        assertEquals(expected, first.result)
         assertEquals(ShouterEffectResult.DuplicateCommand, repeated.result)
-        assertEquals(ShouterEffectResult.NotificationAttempted(NotificationOutcome.POSTED), afterWindow.result)
+        assertEquals(expected, afterWindow.result)
         assertEquals(listOf("same visible command", "same visible command"), fixture.notifications.payloads)
+        assertEquals(listOf("Wake up and read", "Wake up and read"), fixture.composer.requests)
     }
 
     @Test fun masterOffDoesNotConsumeCommandDeduplicationIdentity() {
@@ -132,7 +135,7 @@ class ShouterEffectCoordinatorTest {
         assertEquals(ShouterEffectResult.MasterOff, fixture.coordinator.process(envelope).result)
         master.enabled = true
         assertEquals(
-            ShouterEffectResult.NotificationAttempted(NotificationOutcome.POSTED),
+            ShouterEffectResult.NotificationAndComposerRequested(NotificationOutcome.POSTED, ComposerRequestOutcome.SENT),
             fixture.coordinator.process(envelope).result
         )
         assertEquals(listOf("retry after master on"), fixture.notifications.payloads)
@@ -344,14 +347,36 @@ class ShouterEffectCoordinatorTest {
         assertEquals(listOf("Wake up and read"), composer.requests)
     }
 
-    @Test fun notifyButContinueLeavesMasterEnabled() {
-        val fixture = Fixture()
-        val result = fixture.coordinator.process {
-            ConversationCaptureResult.Complete("//Shouter-NotifyButContinue (Repeated output)")
+    @Test fun notifyButContinuePostsExactPayloadBeforeInjectingAndSendingActivationText() {
+        val events = mutableListOf<String>()
+        val notifications = object : ShouterNotificationPort {
+            override fun post(payload: String): NotificationOutcome {
+                events += "notification:$payload"
+                return NotificationOutcome.POSTED
+            }
+        }
+        val composer = object : ShouterComposerPort {
+            override fun requestTextInsertion(text: String): ComposerRequestOutcome {
+                events += "composer:$text"
+                return ComposerRequestOutcome.SENT
+            }
+        }
+        val fixture = Fixture(notifications = FakeNotifications(), composer = FakeComposer())
+        val coordinator = ShouterEffectCoordinator(
+            ShouterCommandParser(listOf(CommandDefinition("Shouter-NotifyButContinue", ShouterAction.NOTIFY_BUT_CONTINUE))),
+            fixture.master, notifications, composer,
+            activationText = { "Wake up and read" }
+        )
+        val result = coordinator.process {
+            ConversationCaptureResult.Complete("//Shouter-NotifyButContinue (The exact owner message)")
         }
         assertEquals(
-            ShouterEffectResult.NotificationAttempted(NotificationOutcome.POSTED),
+            ShouterEffectResult.NotificationAndComposerRequested(NotificationOutcome.POSTED, ComposerRequestOutcome.SENT),
             result
+        )
+        assertEquals(
+            listOf("notification:The exact owner message", "composer:Wake up and read"),
+            events
         )
         assertTrue(fixture.master.enabled)
         assertEquals(0, fixture.master.disables)
