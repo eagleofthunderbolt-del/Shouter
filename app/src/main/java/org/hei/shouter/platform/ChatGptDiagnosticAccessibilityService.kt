@@ -270,6 +270,15 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         if (!contextRecoveryInProgress.add(targetPackage)) return
         screenInspectionHandler.postDelayed({
             try {
+                if (!preferences.masterEnabled()) {
+                    DiagnosticObserverStatus.recordObservation(
+                        targetPackage, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0,
+                        System.currentTimeMillis(),
+                        "CONTEXT_RECOVERY_CANCELLED: MASTER_OFF",
+                        textSource = "POST_INJECTION_RECOVERY"
+                    )
+                    return@postDelayed
+                }
                 val envelope = lastActivationEnvelopeByPackage[targetPackage] ?: return@postDelayed
                 val recoveryRoot = try { rootInActiveWindow } catch (_: RuntimeException) { null }
                 val activePackage = try { recoveryRoot?.packageName?.toString() } catch (_: RuntimeException) { null }
