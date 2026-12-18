@@ -101,31 +101,12 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
         val active = mutableListOf<ActiveCommandLine>()
         var fenceCharacter: Char? = null
         var fenceLength = 0
-        // Chrome exposes transcript speaker labels in its accessibility snapshot.
-        // When present, commands in assistant replies are historical echoes, not input.
-        val hasSpeakerMarkers = lines.any {
-            it.trim().equals("You said:", ignoreCase = true) ||
-                it.trim().equals("ChatGPT said:", ignoreCase = true)
-        }
-        var insideUserMessage = !hasSpeakerMarkers
-
         val openingFence = Regex("^ {0,3}([\\x60]{3,}|~{3,})(.*)$")
         val closingFence = Regex("^ {0,3}([\\x60]{3,}|~{3,})[ \\t]*$")
 
         for ((index, rawLine) in lines.withIndex()) {
             // Remove the actual carriage-return character used by CRLF files.
             val line = rawLine.removeSuffix("\r")
-            when {
-                line.trim().equals("You said:", ignoreCase = true) -> {
-                    insideUserMessage = true
-                    continue
-                }
-                line.trim().equals("ChatGPT said:", ignoreCase = true) -> {
-                    insideUserMessage = false
-                    continue
-                }
-            }
-
             if (fenceCharacter != null) {
                 val closingMatch = closingFence.matchEntire(line)
                 if (closingMatch != null) {
@@ -150,9 +131,9 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
             }
 
             if (line.startsWith("//Shouter-")) {
-                // Only user-authored transcript sections may trigger an effect.
-                // Legacy/plain snapshots without speaker labels retain the original grammar.
-                if (insideUserMessage) active += ActiveCommandLine(index, line)
+                // Commands are active regardless of whether the transcript labels
+                // the surrounding message as "You said" or "ChatGPT said".
+                active += ActiveCommandLine(index, line)
                 continue
             }
 
