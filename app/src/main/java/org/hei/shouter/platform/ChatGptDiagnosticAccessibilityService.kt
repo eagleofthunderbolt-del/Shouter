@@ -57,7 +57,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             contentChangeTypes = event.contentChangeTypes
         } catch (_: RuntimeException) { DiagnosticObserverStatus.recordIgnored(); return }
 
-        if (!DiagnosticObservationGate.accepts(true, true, packageName) ||
+        if (!DiagnosticObservationGate.accepts(true, packageName) ||
             !DiagnosticEventTextReader.acceptsEvent(eventType, contentChangeTypes)) {
             DiagnosticObserverStatus.recordIgnored(); return
         }
