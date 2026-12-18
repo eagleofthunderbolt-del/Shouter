@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import org.hei.shouter.core.CommandOrigin
 import org.hei.shouter.core.ComposerRequestOutcome
 import org.hei.shouter.core.ShouterOriginAwareComposerPort
@@ -48,6 +49,11 @@ internal class FocusedComposerTextInserter(
                 return ComposerRequestOutcome.INSERTION_FAILED
             }
 
+            // Some apps/WebViews raise the soft keyboard as a side effect of ACTION_SET_TEXT.
+            // Dismiss it only when Android exposes an actual input-method window; never send
+            // a blind BACK action that could navigate away from the conversation.
+            dismissKeyboardIfVisible()
+
             // Do not reuse target or any pre-insertion node after the UI redraw.
             freshRoot = service.rootInActiveWindow
                 ?: return ComposerRequestOutcome.INSERTION_FAILED
@@ -77,6 +83,18 @@ internal class FocusedComposerTextInserter(
             freshEditors.forEach { runCatching { it.recycle() } }
             initialRoot?.recycle()
             freshRoot?.recycle()
+        }
+    }
+
+    private fun dismissKeyboardIfVisible() {
+        val inputMethodVisible = runCatching {
+            service.windows.any { window ->
+                try { window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+                finally { window.recycle() }
+            }
+        }.getOrDefault(false)
+        if (inputMethodVisible) {
+            runCatching { service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) }
         }
     }
 
