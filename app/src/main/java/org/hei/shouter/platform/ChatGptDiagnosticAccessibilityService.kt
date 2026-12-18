@@ -40,8 +40,12 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
     ) }
     private val composerInserter by lazy { FocusedComposerTextInserter(this, diagnostic = { detail ->
+        // The inserter includes the originating package in its metadata. Preserve it
+        // in the archive instead of labelling every composer diagnostic "unknown".
+        val targetPackage = Regex("""package=([^\\s]+)""")
+            .find(detail)?.groupValues?.getOrNull(1)
         DiagnosticObserverStatus.recordObservation(
-            null,
+            targetPackage,
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
             0,
             System.currentTimeMillis(),
@@ -870,6 +874,8 @@ object FailureDiagnosticArchive {
         val context = appContext ?: return
         val file = archiveFile(context)
         val records = readRecords(file).toMutableList()
+        val previous = records.lastOrNull()
+        if (previous != null && isDuplicateFailureDiagnostic(previous, observation)) return
         records += observation
         writeRecords(file, records.takeLast(currentCap(context, defaultCap)))
     }
@@ -941,12 +947,24 @@ object FailureDiagnosticArchive {
     }
 }
 
+/** Suppress rapid repeats of the same terminal failure, but retain state changes and later incidents. */
+internal fun isDuplicateFailureDiagnostic(
+    previous: DiagnosticObservation,
+    current: DiagnosticObservation
+): Boolean =
+    previous.packageName == current.packageName &&
+        previous.eventType == current.eventType &&
+        previous.contentChangeTypes == current.contentChangeTypes &&
+        previous.outcome == current.outcome &&
+        previous.textSource == current.textSource &&
+        kotlin.math.abs(current.observedAtMillis - previous.observedAtMillis) <= 2_000L
+
 /** Failure markers are deliberately explicit to avoid archiving ordinary parser rejections. */
 internal fun isFailureDiagnosticOutcome(outcome: String): Boolean {
     val value = outcome.uppercase(java.util.Locale.ROOT)
     return listOf(
         "FAILED", "FAILURE", "ERROR", "NOT_CONFIRMED", "NOT_COMPLETED",
-        "NO_EDITABLE_COMPOSER", "ROOT_UNAVAILABLE", "DRAFTSTILLPRESENT=TRUE",
+        "NO_EDITABLE_COMPOSER", "ROOT_UNAVAILABLE",
         "CANCELLED:", "EXCEPTION:"
     ).any { marker -> value.contains(marker) }
 }
