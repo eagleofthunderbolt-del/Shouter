@@ -206,10 +206,11 @@ internal class FocusedComposerTextInserter(
         var depth = 0
         return try {
             while (current != null && depth <= MAX_ANCESTOR_DEPTH + 4) {
-                val id = runCatching { current.viewIdResourceName.orEmpty().lowercase() }.getOrDefault("")
+                val active = current ?: break
+                val id = runCatching { active.viewIdResourceName.orEmpty().lowercase() }.getOrDefault("")
                 if (CHROME_BROWSER_CHROME_IDS.any(id::contains)) return false
-                val parent = runCatching { current.parent }.getOrNull()
-                current.recycle()
+                val parent = runCatching { active.parent }.getOrNull()
+                active.recycle()
                 current = parent
                 depth++
             }
