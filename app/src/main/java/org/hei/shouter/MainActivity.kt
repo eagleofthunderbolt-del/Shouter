@@ -209,7 +209,7 @@ class MainActivity : Activity() {
             append("\nRecent observations: ")
             append(DiagnosticObserverStatus.observationsSnapshot().size)
             append("\nConversation history folder: ")
-            append(ConversationHistoryRecorder(this).historyDirectory().absolutePath)
+            append(ConversationHistoryRecorder(this@MainActivity).historyDirectory().absolutePath)
             append("\nHistory is stored locally in separate ChatGPT Android and Chrome files.")
         }
         rendering = false
