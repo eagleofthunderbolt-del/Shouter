@@ -320,8 +320,12 @@ class MainActivity : Activity() {
             )
         }
         integrationStatus.text = buildString {
-            append("Diagnostic service: ")
-            append(if (DiagnosticObserverStatus.serviceConnected) "connected" else "not connected")
+            append("Accessibility service enabled: ")
+            append(if (accessibilityServiceEnabled()) "yes" else "no")
+            append("\nDiagnostic service process: ")
+            append(if (DiagnosticObserverStatus.serviceConnected) "connected" else "not connected / reconnecting")
+            append("\nBattery optimization ignored: ")
+            append(if ((getSystemService(POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)) "yes" else "no")
             append("\nRecent observations: ")
             append(DiagnosticObserverStatus.observationsSnapshot().size)
             append("\nSaved failure records: ")
