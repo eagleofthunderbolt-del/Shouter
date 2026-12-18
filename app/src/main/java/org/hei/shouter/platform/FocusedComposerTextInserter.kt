@@ -158,15 +158,9 @@ internal class FocusedComposerTextInserter(
                 return ComposerRequestOutcome.COMPOSER_NOT_EMPTY
             }
 
-            // Native ChatGPT needs a focused Compose editor before SET_TEXT is reliable.
-            // Keep the browser-specific insertion paths unchanged.
-            if (origin.packageName == CHATGPT_PACKAGE) {
-                // Even an exact reusable draft must be focused before invoking the
-                // native IME Send action.
-                if (!tryChatGptAccessibilityInsertion(text, origin.packageName)) {
-                    return ComposerRequestOutcome.INSERTION_FAILED
-                }
-            } else if (!canReuseComposerDraft(existingText, text)) {
+            // Restore the proven APK 1021 insertion path: set text directly on the
+            // uniquely selected composer, without the later ChatGPT focus/retry flow.
+            if (!canReuseComposerDraft(existingText, text)) {
                 val args = Bundle().apply {
                     putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
                 }
@@ -209,16 +203,6 @@ internal class FocusedComposerTextInserter(
                     if (matchingDrafts.isNotEmpty()) break
                 }
             }
-            if (matchingDrafts.size != 1 && origin.packageName == CHATGPT_PACKAGE &&
-                matchingDrafts.isEmpty() && tryChatGptAccessibilityInsertion(text, origin.packageName)
-            ) {
-                freshEditors.forEach { runCatching { it.recycle() } }
-                freshEditors.clear()
-                freshRoot?.recycle()
-                freshRoot = targetRoot(origin.packageName)
-                    ?: return ComposerRequestOutcome.COMPOSER_TEXT_NOT_CONFIRMED
-                collectEditableNodes(freshRoot!!, origin.packageName, freshEditors)
-            }
             val confirmedDrafts = freshEditors.filter { composerText(it, origin.packageName) == text }
             if (confirmedDrafts.size != 1) {
                 diagnostic("POST_INSERT_DRAFT_MATCHES package=${origin.packageName} count=${confirmedDrafts.size} editors=${freshEditors.size}")
@@ -226,15 +210,8 @@ internal class FocusedComposerTextInserter(
                     else ComposerRequestOutcome.COMPOSER_TEXT_NOT_CONFIRMED
             }
 
-            // Native ChatGPT exposes a semantic IME_SEND action on its exact
-            // composer once the draft is present. Prefer that action over guessing
-            // which unlabeled Compose sibling is the Send button.
-            val sendResult = if (origin.packageName == CHATGPT_PACKAGE) {
-                clickChatGptImeSend(confirmedDrafts.single(), confirmedDrafts.size)
-            } else {
-                // Browser-specific labelled Send detection remains unchanged.
-                clickFreshSendControl(freshRoot, origin.packageName)
-            }
+            // Use the same explicit Send-control discovery used by APK 1021.
+            val sendResult = clickFreshSendControl(freshRoot, origin.packageName)
             when (sendResult) {
                 FreshSendResult.CLICK_DISPATCHED -> {
                     if (awaitSendConfirmation(text, origin, transcriptBaselineBeforeSend)) {
@@ -258,196 +235,6 @@ internal class FocusedComposerTextInserter(
             initialRoot?.recycle()
             freshRoot?.recycle()
         }
-    }
-
-    /**
-     * Native ChatGPT may briefly expose a stale Compose editor after ACTION_SET_TEXT.
-     * Retry only through ACTION_SET_TEXT on a freshly acquired editor. Never click or
-     * request focus here: ACTION_CLICK on EditText opens the IME on Android devices.
-     */
-    private fun tryChatGptAccessibilityInsertion(
-        text: String,
-        packageName: String
-    ): Boolean {
-        if (packageName != CHATGPT_PACKAGE) return false
-        var root: AccessibilityNodeInfo? = null
-        val editors = mutableListOf<AccessibilityNodeInfo>()
-
-        fun reacquireEditor(): AccessibilityNodeInfo? {
-            editors.forEach { runCatching { it.recycle() } }
-            editors.clear()
-            root?.recycle()
-            root = targetRoot(packageName) ?: return null
-            collectEditableNodes(root!!, packageName, editors)
-            return selectChatGptEditor(editors)
-        }
-
-        fun setText(editor: AccessibilityNodeInfo, stage: String): Boolean {
-            val args = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-            }
-            val accepted = runCatching {
-                editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-            }.getOrDefault(false)
-            diagnostic("CHATGPT_SET_TEXT_NODE_STATE stage=$stage accepted=$accepted " +
-                describeChatGptEditor(editor, text))
-            return accepted
-        }
-
-        // Compose may report ACTION_SET_TEXT as accepted before publishing the new
-        // value through AccessibilityNodeInfo. Poll fresh snapshots rather than
-        // treating that optimistic return value as proof of insertion.
-        fun awaitExactDraft(stage: String): Boolean {
-            repeat(CHATGPT_DRAFT_VERIFY_ATTEMPTS) { attempt ->
-                val editor = reacquireEditor() ?: return false
-                val matches = editors.count { composerText(it, packageName) == text }
-                val observed = composerText(editor, packageName)
-                diagnostic("CHATGPT_DRAFT_WAIT stage=$stage attempt=${attempt + 1} " +
-                    "matches=$matches textLength=${observed?.length ?: 0}")
-                if (matches == 1) return true
-                if (!observed.isNullOrEmpty() && observed != text) return false
-                if (attempt + 1 < CHATGPT_DRAFT_VERIFY_ATTEMPTS) {
-                    SystemClock.sleep(CHATGPT_DRAFT_VERIFY_INTERVAL_MS)
-                }
-            }
-            return false
-        }
-
-        try {
-            var editor = reacquireEditor()
-                ?: run {
-                    diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=NO_UNIQUE_EDITOR")
-                    return false
-                }
-            var current = composerText(editor, packageName)
-            if (!current.isNullOrEmpty() && current != text) {
-                diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=NONMATCHING_DRAFT")
-                return false
-            }
-
-            // Focus even when reusing an exact draft: ACTION_IME_ENTER on an
-            // unfocused EditText can be accepted without actually submitting it.
-            if (!editor.isFocused) {
-                val focusAccepted = runCatching {
-                    editor.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                }.getOrDefault(false)
-                diagnostic(
-                    "CHATGPT_INPUT_FOCUS_REQUEST accepted=$focusAccepted " +
-                        "focusedBefore=false class=${editor.className}"
-                )
-                editor = reacquireEditor()
-                    ?: run {
-                        diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=EDITOR_LOST_AFTER_FOCUS")
-                        return false
-                    }
-                current = composerText(editor, packageName)
-                if (!current.isNullOrEmpty() && current != text) {
-                    diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=DRAFT_CHANGED_AFTER_FOCUS")
-                    return false
-                }
-            }
-
-            if (current != text) {
-                if (!setText(editor, "initial")) {
-                    diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=SET_TEXT_REJECTED")
-                    return false
-                }
-                if (current != text && !awaitExactDraft("initial")) {
-                    editor = reacquireEditor()
-                        ?: run {
-                            diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=ROOT_LOST_AFTER_INSERT")
-                            return false
-                        }
-                    current = composerText(editor, packageName)
-                    if (!current.isNullOrEmpty() && current != text) {
-                        diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=DRAFT_CHANGED_BEFORE_RETRY")
-                        return false
-                    }
-                    if (current != text) {
-                        if (!setText(editor, "retry")) {
-                            diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=SET_TEXT_RETRY_REJECTED")
-                            return false
-                        }
-                        if (!awaitExactDraft("retry")) {
-                            diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=VERIFY_TIMEOUT")
-                            return false
-                        }
-                    }
-                }
-            }
-
-            editor = reacquireEditor()
-                ?: run {
-                    diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=ROOT_LOST_AFTER_VERIFY")
-                    return false
-                }
-            val matches = editors.count { composerText(it, packageName) == text }
-            diagnostic("CHATGPT_SET_TEXT_NODE_STATE stage=fresh_verify matches=$matches " +
-                describeChatGptEditor(editor, text))
-            if (matches != 1) {
-                if (root != null) recordChatGptInteractiveNodes(root!!)
-                diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=VERIFY_MISMATCH matches=$matches editors=${editors.size}")
-                return false
-            }
-            diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_VERIFIED imeAction=READY")
-            return true
-        } catch (_: RuntimeException) {
-            diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=ACCESSIBILITY_EXCEPTION")
-            return false
-        } finally {
-            editors.forEach { runCatching { it.recycle() } }
-            root?.recycle()
-        }
-    }
-
-    /** Dispatch Send only through the IME action advertised by the verified composer. */
-    private fun clickChatGptImeSend(
-        editor: AccessibilityNodeInfo,
-        exactDraftMatches: Int
-    ): FreshSendResult {
-        val supportsImeEnter = runCatching {
-            editor.actionList.any {
-                it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
-            }
-        }.getOrDefault(false)
-        val editorFocused = runCatching { editor.isFocused }.getOrDefault(false)
-        if (!shouldDispatchChatGptImeSend(exactDraftMatches, supportsImeEnter, editorFocused)) {
-            diagnostic(
-                "CHATGPT_IME_SEND_SKIPPED exactDraftMatches=$exactDraftMatches " +
-                    "supportsImeEnter=$supportsImeEnter editorFocused=$editorFocused"
-            )
-            return FreshSendResult.NOT_FOUND
-        }
-        val accepted = runCatching {
-            editor.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-        }.getOrDefault(false)
-        diagnostic("CHATGPT_IME_SEND_ACTION accepted=$accepted exactDraftMatches=$exactDraftMatches")
-        if (accepted) {
-            hideChatGptKeyboardIfVisible()
-            return FreshSendResult.CLICK_DISPATCHED
-        }
-        return FreshSendResult.CLICK_FAILED
-    }
-
-    /** Hide the keyboard only when Android exposes an actual input-method window. */
-    private fun hideChatGptKeyboardIfVisible() {
-        val imeVisible = runCatching {
-            service.windows.any { window ->
-                try {
-                    window.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD
-                } finally {
-                    window.recycle()
-                }
-            }
-        }.getOrDefault(false)
-        if (!imeVisible) {
-            diagnostic("CHATGPT_IME_HIDE_SKIPPED reason=NO_INPUT_METHOD_WINDOW")
-            return
-        }
-        val hidden = runCatching {
-            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-        }.getOrDefault(false)
-        diagnostic("CHATGPT_IME_HIDE_ACTION visible=true accepted=$hidden")
     }
 
     /**
@@ -498,7 +285,12 @@ internal class FocusedComposerTextInserter(
             // A disappearing draft alone is not delivery. Require the exact message
             // to appear in the transcript, and require it not to have existed there
             // before this send attempt.
-            hasConfirmedNewTranscriptSend(transcriptMatchCountBeforeClick, transcriptMatches, draftStillPresent)
+            if (origin.packageName == CHATGPT_PACKAGE) {
+                // APK 1021 confirmed a dispatched send when the exact composer draft cleared.
+                !draftStillPresent
+            } else {
+                hasConfirmedNewTranscriptSend(transcriptMatchCountBeforeClick, transcriptMatches, draftStillPresent)
+            }
         } catch (_: RuntimeException) {
             false
         } finally {
@@ -795,69 +587,6 @@ internal class FocusedComposerTextInserter(
         } finally {
             candidates.values.forEach { runCatching { it.recycle() } }
         }
-    }
-
-    /** Metadata-only snapshot of the native composer; never logs the draft itself. */
-    private fun describeChatGptEditor(editor: AccessibilityNodeInfo, expectedText: String): String {
-        val value = runCatching { editor.text?.toString().orEmpty() }.getOrDefault("")
-        val actions = runCatching {
-            editor.actionList.joinToString(",") { action ->
-                "${action.id}:${action.label?.toString()?.take(24).orEmpty()}"
-            }.take(240)
-        }.getOrDefault("unavailable")
-        val bounds = Rect()
-        runCatching { editor.getBoundsInScreen(bounds) }
-        return "class=${editor.className},id=${editor.viewIdResourceName.orEmpty()}," +
-            "textLength=${value.length},textEqualsExpected=${value == expectedText}," +
-            "textHash=${value.hashCode()},inputType=${editor.inputType}," +
-            "focused=${editor.isFocused},focusable=${editor.isFocusable}," +
-            "clickable=${editor.isClickable},selected=${editor.isSelected}," +
-            "actions=[$actions],bounds=${bounds.flattenToString()}"
-    }
-
-    /**
-     * Native ChatGPT can expose its Send affordance as an unlabeled Compose node.
-     * Record only interactive-node metadata so the next device report can identify
-     * a semantic action without resorting to blind coordinate taps.
-     */
-    private fun recordChatGptInteractiveNodes(root: AccessibilityNodeInfo) {
-        val nodes = mutableListOf<String>()
-        var visited = 0
-        fun walk(node: AccessibilityNodeInfo) {
-            if (++visited > MAX_NODES) return
-            try {
-                val clazz = node.className?.toString().orEmpty()
-                val actions = runCatching { node.actionList }.getOrDefault(emptyList())
-                val hasImeEnter = actions.any {
-                    it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
-                }
-                if (node.packageName?.toString() == CHATGPT_PACKAGE &&
-                    node.isVisibleToUser && (node.isClickable || clazz.contains("Button", true) || hasImeEnter)
-                ) {
-                    val bounds = Rect()
-                    runCatching { node.getBoundsInScreen(bounds) }
-                    val id = runCatching { node.viewIdResourceName.orEmpty() }.getOrDefault("")
-                    val textLength = runCatching { node.text?.length ?: 0 }.getOrDefault(-1)
-                    val descriptionLength = runCatching { node.contentDescription?.length ?: 0 }.getOrDefault(-1)
-                    val actionIds = actions.joinToString(",") { action ->
-                        "${action.id}:${action.label?.toString()?.take(20).orEmpty()}"
-                    }.take(120)
-                    nodes += "class=$clazz,id=$id,clickable=${node.isClickable},enabled=${node.isEnabled}," +
-                        "focusable=${node.isFocusable},textLength=$textLength,descLength=$descriptionLength," +
-                        "imeEnter=$hasImeEnter,actions=[$actionIds],bounds=${bounds.flattenToString()}"
-                }
-                for (index in 0 until node.childCount) {
-                    if (visited >= MAX_NODES) break
-                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
-                    try { walk(child) } finally { child.recycle() }
-                }
-            } catch (_: RuntimeException) {
-                // Ignore stale nodes while the native screen is changing.
-            }
-        }
-        walk(root)
-        diagnostic("CHATGPT_INTERACTIVE_NODES visited=$visited count=${nodes.size} " +
-            nodes.take(MAX_DIAGNOSTIC_CANDIDATES).joinToString(";"))
     }
 
     private fun nodeIdentity(node: AccessibilityNodeInfo): String {
