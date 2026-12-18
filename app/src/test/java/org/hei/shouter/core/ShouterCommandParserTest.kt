@@ -16,6 +16,57 @@ class ShouterCommandParserTest {
         )
     )
 
+    @Test fun latestAssistantMessageIgnoresOlderCommandsInConversationHistory() {
+        val page = """
+            You said:
+            old request
+            ChatGPT said:
+            //Shouter-NotifyButContinue (old command)
+            You said:
+            Send I'm deactivating
+            ChatGPT said:
+            //Shouter-ImDeactivating
+            ChatGPT can make mistakes. Check important info.
+        """.trimIndent()
+        val selected = LatestAssistantMessageSelector.select(page) as LatestAssistantMessageSelection.Ready
+        assertEquals("//Shouter-ImDeactivating\nChatGPT can make mistakes. Check important info.", selected.text)
+        assertTrue(parser.parse(selected.text) is CommandParseResult.Recognized)
+    }
+
+    @Test fun latestUserTurnWithoutAssistantReplyDoesNotReuseAnOlderCommand() {
+        val page = """
+            You said:
+            first
+            ChatGPT said:
+            //Shouter-ImDeactivating
+            You said:
+            second request, waiting for reply
+        """.trimIndent()
+        assertEquals(
+            LatestAssistantMessageSelection.AwaitingAssistant,
+            LatestAssistantMessageSelector.select(page)
+        )
+    }
+
+    @Test fun identicalCommandInANewAssistantTurnHasANewIdentity() {
+        val first = LatestAssistantMessageSelector.select(
+            "You said:\nfirst\nChatGPT said:\n//Shouter-ImDeactivating"
+        ) as LatestAssistantMessageSelection.Ready
+        val second = LatestAssistantMessageSelector.select(
+            "You said:\nfirst\nChatGPT said:\n//Shouter-ImDeactivating\n" +
+                "You said:\nsecond\nChatGPT said:\n//Shouter-ImDeactivating"
+        ) as LatestAssistantMessageSelection.Ready
+        assertEquals(first.text, second.text)
+        assertTrue(first.identity != second.identity)
+    }
+
+    @Test fun selectorLeavesSingleMessageSnapshotsForExistingParserPath() {
+        assertEquals(
+            LatestAssistantMessageSelection.NoTranscriptMarkers,
+            LatestAssistantMessageSelector.select("Finished.\\n//Shouter-ImDeactivating")
+        )
+    }
+
     @Test fun recognizesRequiredStandaloneActivationLine() {
         assertEquals(
             CommandParseResult.Recognized(ShouterAction.INSERT_ACTIVATION_TEXT, reactivate, "Finished.", null),
