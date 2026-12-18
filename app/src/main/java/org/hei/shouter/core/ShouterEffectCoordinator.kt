@@ -49,6 +49,8 @@ interface ShouterOriginAwareComposerPort : ShouterComposerPort {
 
 sealed interface ShouterEffectResult {
     data object MasterOff : ShouterEffectResult
+    data object SessionDisabled : ShouterEffectResult
+    data object DuplicateCommand : ShouterEffectResult
     data object NoCommand : ShouterEffectResult
     data class CaptureIncomplete(val reason: String) : ShouterEffectResult
     data object CaptureUnavailable : ShouterEffectResult
@@ -74,10 +76,12 @@ class ShouterEffectCoordinator(
     private val composer: ShouterComposerPort
 ) {
     private var sessionDisabled = false
+    private val recentCommandEffects = linkedMapOf<String, Long>()
 
     @Synchronized
     fun process(capture: ConversationCapturePort): ShouterEffectResult {
-        if (sessionDisabled || !masterEnabledSafely()) return ShouterEffectResult.MasterOff
+        if (sessionDisabled) return ShouterEffectResult.SessionDisabled
+        if (!masterEnabledSafely()) return ShouterEffectResult.MasterOff
 
         val captured = try {
             capture.capture()
@@ -107,8 +111,9 @@ class ShouterEffectCoordinator(
     @Synchronized
     fun process(envelope: CommandEnvelope): ShouterCommandExecution {
         val result = when {
-            sessionDisabled || !masterEnabledSafely() -> ShouterEffectResult.MasterOff
-            envelope.command is CommandParseResult.Recognized -> execute(envelope.command, envelope.origin)
+            sessionDisabled -> ShouterEffectResult.SessionDisabled
+            !masterEnabledSafely() -> ShouterEffectResult.MasterOff
+            envelope.command is CommandParseResult.Recognized -> executeOnce(envelope.command, envelope.origin, envelope.observedAtMillis)
             envelope.command is CommandParseResult.Rejected -> ShouterEffectResult.Rejected(envelope.command.reason)
             else -> ShouterEffectResult.NoCommand
         }
@@ -118,6 +123,30 @@ class ShouterEffectCoordinator(
             eventType = envelope.eventType,
             result = result
         )
+    }
+
+    /**
+     * Accessibility events and periodic tree scans can report the same still-visible
+     * command many times. Execute each origin/token/payload identity once per 30 seconds.
+     * Gate failures are checked before this method, so an OFF state never consumes a command.
+     */
+    private fun executeOnce(
+        command: CommandParseResult.Recognized,
+        origin: CommandOrigin,
+        observedAtMillis: Long
+    ): ShouterEffectResult {
+        val identity = listOf(origin.name, command.commandToken, command.payload.orEmpty()).joinToString("|")
+        val previous = recentCommandEffects[identity]
+        if (previous != null && observedAtMillis - previous in 0 until COMMAND_DEDUPE_WINDOW_MILLIS) {
+            return ShouterEffectResult.DuplicateCommand
+        }
+        recentCommandEffects[identity] = observedAtMillis
+        val cutoff = observedAtMillis - COMMAND_DEDUPE_WINDOW_MILLIS
+        recentCommandEffects.entries.removeAll { it.value < cutoff }
+        while (recentCommandEffects.size > MAX_RECENT_COMMAND_IDENTITIES) {
+            recentCommandEffects.remove(recentCommandEffects.keys.first())
+        }
+        return execute(command, origin)
     }
 
     private fun execute(command: CommandParseResult.Recognized, origin: CommandOrigin? = null): ShouterEffectResult =
@@ -170,5 +199,7 @@ class ShouterEffectCoordinator(
 
     companion object {
         const val ACTIVATION_TEXT = "Wake up and read"
+        const val COMMAND_DEDUPE_WINDOW_MILLIS = 30_000L
+        private const val MAX_RECENT_COMMAND_IDENTITIES = 128
     }
 }
