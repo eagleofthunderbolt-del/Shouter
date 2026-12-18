@@ -19,6 +19,9 @@ import org.hei.shouter.core.ShouterOriginAwareComposerPort
 internal fun hasConfirmedNewTranscriptSend(transcriptMatchesBeforeClick: Int, transcriptMatchesAfterClick: Int, draftStillPresent: Boolean): Boolean =
     !draftStillPresent && transcriptMatchesAfterClick > transcriptMatchesBeforeClick
 
+/** A dispatched Send must never be clicked again after its exact draft disappears. */
+internal fun shouldRetryPendingSend(draftStillPresent: Boolean): Boolean = draftStillPresent
+
 
 internal fun isExplicitSendLabel(rawLabel: String): Boolean {
     val normalized = rawLabel.lowercase()
@@ -114,6 +117,18 @@ internal class FocusedComposerTextInserter(
                     return ComposerRequestOutcome.SEND_ACTION_DISPATCHED
                 }
                 val draftStillPresent = initialEditors.any { composerText(it, origin.packageName) == text }
+                if (!shouldRetryPendingSend(draftStillPresent)) {
+                    // Send was already dispatched and the exact draft has disappeared.
+                    // Transcript matching can be ambiguous when identical text already
+                    // exists in the conversation, so stop retrying without claiming
+                    // transcript-confirmed delivery or clicking Send a second time.
+                    pendingSendByOccurrence.remove(pendingKey)
+                    diagnostic(
+                        "PENDING_SEND_DISPATCHED_UNVERIFIED package=${origin.packageName} " +
+                            "reason=DRAFT_DISAPPEARED transcriptBaseline=${pendingSend.transcriptMatchCountBeforeClick}"
+                    )
+                    return ComposerRequestOutcome.SEND_ACTION_DISPATCHED
+                }
                 diagnostic("PENDING_SEND_WAIT package=${origin.packageName} draftStillPresent=$draftStillPresent " +
                     "ageMillis=${System.currentTimeMillis() - pendingSend.firstClickAtMillis}")
                 return ComposerRequestOutcome.SEND_NOT_CONFIRMED
