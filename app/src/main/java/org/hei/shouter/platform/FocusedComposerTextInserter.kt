@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import org.hei.shouter.core.CommandOrigin
+import org.hei.shouter.core.canReuseComposerDraft
 import org.hei.shouter.core.ComposerRequestOutcome
 import org.hei.shouter.core.ShouterOriginAwareComposerPort
 
@@ -17,8 +18,10 @@ import org.hei.shouter.core.ShouterOriginAwareComposerPort
  * button while the text is being inserted.
  */
 internal class FocusedComposerTextInserter(
-    private val service: AccessibilityService
+    private val service: AccessibilityService,
+    private val diagnostic: (String) -> Unit = {}
 ) : ShouterOriginAwareComposerPort {
+    private val pendingSendTextByPackage = mutableMapOf<String, String>()
 
     override fun requestTextInsertion(text: String, origin: CommandOrigin): ComposerRequestOutcome {
         var initialRoot: AccessibilityNodeInfo? = null
@@ -34,19 +37,35 @@ internal class FocusedComposerTextInserter(
 
             collectEditableNodes(initialRoot, origin.packageName, initialEditors)
             val target = selectEditorForOrigin(initialEditors, initialRoot, origin.packageName)
-                ?: return if (initialEditors.isEmpty()) ComposerRequestOutcome.NO_EDITABLE_COMPOSER
+            recordEditorCandidates(origin.packageName, initialEditors, initialRoot, target)
+            if (target == null) return if (initialEditors.isEmpty()) ComposerRequestOutcome.NO_EDITABLE_COMPOSER
                 else ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
 
-            // Never focus just to make the keyboard appear. ACTION_SET_TEXT can
-            // update an accessibility-editable node without opening the IME.
-            // Never replace text the user has already entered.
-            if (!target.text.isNullOrEmpty()) return ComposerRequestOutcome.COMPOSER_NOT_EMPTY
-
-            val args = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            val existingText = target.text
+            val pendingText = pendingSendTextByPackage[origin.packageName]
+            if (pendingText == text) {
+                if (existingText.isNullOrEmpty()) {
+                    pendingSendTextByPackage.remove(origin.packageName)
+                    return ComposerRequestOutcome.SEND_ACTION_DISPATCHED
+                }
+                if (canReuseComposerDraft(existingText, text)) {
+                    // A previous click was dispatched. Do not click again while the
+                    // same draft remains visible, since that could submit twice.
+                    return ComposerRequestOutcome.SEND_NOT_CONFIRMED
+                }
             }
-            if (!target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-                return ComposerRequestOutcome.INSERTION_FAILED
+            if (!existingText.isNullOrEmpty() && !canReuseComposerDraft(existingText, text)) {
+                return ComposerRequestOutcome.COMPOSER_NOT_EMPTY
+            }
+
+            // Reuse only our exact activation draft. Never overwrite another draft.
+            if (!canReuseComposerDraft(existingText, text)) {
+                val args = Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                }
+                if (!target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                    return ComposerRequestOutcome.INSERTION_FAILED
+                }
             }
 
             // Some apps/WebViews raise the soft keyboard as a side effect of ACTION_SET_TEXT.
@@ -71,7 +90,15 @@ internal class FocusedComposerTextInserter(
             // Search the same fresh tree. A labelled TextView may sit inside the
             // actual clickable Button, so resolve the nearest clickable ancestor.
             when (clickFreshSendControl(freshRoot, origin.packageName)) {
-                FreshSendResult.CLICK_DISPATCHED -> ComposerRequestOutcome.SEND_ACTION_DISPATCHED
+                FreshSendResult.CLICK_DISPATCHED -> {
+                    if (isComposerClearedAfterSend(text, origin)) {
+                        pendingSendTextByPackage.remove(origin.packageName)
+                        ComposerRequestOutcome.SEND_ACTION_DISPATCHED
+                    } else {
+                        pendingSendTextByPackage[origin.packageName] = text
+                        ComposerRequestOutcome.SEND_NOT_CONFIRMED
+                    }
+                }
                 FreshSendResult.AMBIGUOUS -> ComposerRequestOutcome.SEND_CONTROL_AMBIGUOUS
                 FreshSendResult.NOT_FOUND -> ComposerRequestOutcome.SEND_CONTROL_NOT_FOUND
                 FreshSendResult.CLICK_FAILED -> ComposerRequestOutcome.SEND_FAILED
@@ -83,6 +110,46 @@ internal class FocusedComposerTextInserter(
             freshEditors.forEach { runCatching { it.recycle() } }
             initialRoot?.recycle()
             freshRoot?.recycle()
+        }
+    }
+
+    private fun isComposerClearedAfterSend(text: String, origin: CommandOrigin): Boolean {
+        var root: AccessibilityNodeInfo? = null
+        val editors = mutableListOf<AccessibilityNodeInfo>()
+        return try {
+            root = service.rootInActiveWindow ?: return false
+            if (root.packageName?.toString() != origin.packageName) return false
+            collectEditableNodes(root, origin.packageName, editors)
+            val editor = selectEditorForOrigin(editors, root, origin.packageName) ?: return false
+            editor.text.isNullOrEmpty()
+        } catch (_: RuntimeException) {
+            false
+        } finally {
+            editors.forEach { runCatching { it.recycle() } }
+            root?.recycle()
+        }
+    }
+
+    /** Logs only accessibility metadata, never composer text or page content. */
+    private fun recordEditorCandidates(
+        packageName: String,
+        editors: List<AccessibilityNodeInfo>,
+        root: AccessibilityNodeInfo,
+        selected: AccessibilityNodeInfo?
+    ) {
+        val details = editors.joinToString(";") { editor ->
+            val bounds = Rect()
+            runCatching { editor.getBoundsInScreen(bounds) }
+            val id = runCatching { editor.viewIdResourceName.orEmpty() }.getOrDefault("")
+            val clazz = runCatching { editor.className?.toString().orEmpty() }.getOrDefault("")
+            val hint = runCatching { hasComposerHint(editor) }.getOrDefault(false)
+            val focused = runCatching { editor.isFocused }.getOrDefault(false)
+            val page = packageName != CHROME_PACKAGE ||
+                runCatching { isChromePageNode(editor, root) }.getOrDefault(false)
+            "class=$clazz,id=$id,focused=$focused,hint=$hint,page=$page,bounds=${bounds.flattenToString()},selected=${editor === selected}"
+        }
+        runCatching {
+            diagnostic("COMPOSER_CANDIDATES package=$packageName count=${editors.size} selected=${selected != null} [$details]")
         }
     }
 
