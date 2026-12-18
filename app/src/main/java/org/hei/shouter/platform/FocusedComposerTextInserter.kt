@@ -84,11 +84,14 @@ internal class FocusedComposerTextInserter(
                 return ComposerRequestOutcome.ORIGIN_WINDOW_MISMATCH
             }
             collectEditableNodes(freshRoot, origin.packageName, freshEditors)
-            val refreshedEditor = selectEditorForOrigin(freshEditors, freshRoot, origin.packageName)
-                ?: return if (freshEditors.size > 1) ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
-                else ComposerRequestOutcome.COMPOSER_TEXT_NOT_CONFIRMED
-            if (composerText(refreshedEditor, origin.packageName) != text) {
-                return ComposerRequestOutcome.COMPOSER_TEXT_NOT_CONFIRMED
+            // After ACTION_SET_TEXT, WebView may reorder or replace its editor nodes.
+            // Re-identify our exact draft by value instead of blindly selecting the
+            // current bottommost candidate, which could now be a different field.
+            val matchingDrafts = freshEditors.filter { composerText(it, origin.packageName) == text }
+            if (matchingDrafts.size != 1) {
+                diagnostic("POST_INSERT_DRAFT_MATCHES package=${origin.packageName} count=${matchingDrafts.size} editors=${freshEditors.size}")
+                return if (matchingDrafts.size > 1) ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
+                    else ComposerRequestOutcome.COMPOSER_TEXT_NOT_CONFIRMED
             }
 
             // Search the same fresh tree. A labelled TextView may sit inside the
