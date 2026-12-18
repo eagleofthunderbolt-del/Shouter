@@ -6,8 +6,8 @@ import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
- * Performs one narrowly scoped recovery action when the active ChatGPT surface
- * exposes both the exact context-full notice and its exact New chat button.
+ * Performs one narrowly scoped recovery action in the event's own window when
+ * it exposes both the exact context-full notice and its exact New chat button.
  */
 internal class ContextWindowFullRecovery(
     private val service: AccessibilityService
@@ -15,13 +15,13 @@ internal class ContextWindowFullRecovery(
     private var clickedForCurrentNotice = false
     private var lastAttemptAt = 0L
 
-    fun inspectAndRecover(packageName: String?): Outcome {
+    fun inspectAndRecover(packageName: String?, eventWindowId: Int): Outcome {
         if (packageName !in ALLOWED_PACKAGES) return Outcome.WRONG_PACKAGE
         var root: AccessibilityNodeInfo? = null
         var noticeNodes: List<AccessibilityNodeInfo> = emptyList()
         var buttonNodes: List<AccessibilityNodeInfo> = emptyList()
         try {
-            root = service.rootInActiveWindow ?: return Outcome.ROOT_UNAVAILABLE
+            root = findEventWindowRoot(eventWindowId) ?: return Outcome.ROOT_UNAVAILABLE
             if (root.packageName?.toString() != packageName) return Outcome.WRONG_WINDOW
 
             noticeNodes = root.findAccessibilityNodeInfosByText(CONTEXT_FULL_LABEL).orEmpty()
@@ -63,6 +63,20 @@ internal class ContextWindowFullRecovery(
             buttonNodes.forEach { runCatching { it.recycle() } }
             root?.let { runCatching { it.recycle() } }
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun findEventWindowRoot(eventWindowId: Int): AccessibilityNodeInfo? {
+        if (eventWindowId >= 0) {
+            val windows = service.windows
+            try {
+                val matchingWindow = windows.singleOrNull { it.id == eventWindowId }
+                if (matchingWindow != null) return matchingWindow.root
+            } finally {
+                windows.forEach { runCatching { it.recycle() } }
+            }
+        }
+        return service.rootInActiveWindow
     }
 
     private fun normalized(value: CharSequence?): String =
