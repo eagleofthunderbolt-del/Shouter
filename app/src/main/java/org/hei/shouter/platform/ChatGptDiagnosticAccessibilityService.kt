@@ -10,6 +10,7 @@ import org.hei.shouter.core.*
 class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
     private val eventRateLimiter = DiagnosticEventRateLimiter(50L)
+    private val contextWindowRecovery by lazy { ContextWindowFullRecovery(this) }
     private val parser by lazy { ShouterCommandParser(listOf(
         CommandDefinition("Shouter-ImDeactivating", ShouterAction.INSERT_ACTIVATION_TEXT),
         CommandDefinition("Shouter-NotifyOwner", ShouterAction.NOTIFY_OWNER),
@@ -69,6 +70,24 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes, observedAt,
                 "SKIPPED: 50 ms rate limit; source text was not read")
             return
+        }
+        val recoveryOutcome = contextWindowRecovery.inspectAndRecover(packageName)
+        if (recoveryOutcome == ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED) {
+            DiagnosticObserverStatus.recordObservation(
+                packageName, eventType, contentChangeTypes, observedAt,
+                "CONTEXT_WINDOW_FULL: NEW_CHAT_CLICKED"
+            )
+            return
+        }
+        if (recoveryOutcome in setOf(
+                ContextWindowFullRecovery.Outcome.BUTTON_NOT_UNIQUE,
+                ContextWindowFullRecovery.Outcome.CLICK_REJECTED,
+                ContextWindowFullRecovery.Outcome.FAILED
+            )) {
+            DiagnosticObserverStatus.recordObservation(
+                packageName, eventType, contentChangeTypes, observedAt,
+                "CONTEXT_WINDOW_FULL_RECOVERY: " + recoveryOutcome
+            )
         }
         val result = try {
             recognizeChangedNode(event, packageName, eventType, contentChangeTypes, observedAt)
