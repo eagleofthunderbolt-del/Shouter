@@ -570,11 +570,34 @@ internal class FocusedComposerTextInserter(
     }
 
     private fun isExplicitSendControl(node: AccessibilityNodeInfo): Boolean {
-        val label = listOfNotNull(
-            node.text?.toString(),
-            node.contentDescription?.toString()
-        ).joinToString(" ").trim().lowercase()
-        return label in SEND_LABELS
+        // Compose and WebView expose the same Send action in different ways:
+        // some provide a spoken label, others expose only a resource identifier.
+        // Normalize whitespace/punctuation and accept a clear Send-prefixed label,
+        // but never infer Send from position or from an unlabeled generic button.
+        val labels = listOfNotNull(
+            runCatching { node.text?.toString() }.getOrNull(),
+            runCatching { node.contentDescription?.toString() }.getOrNull()
+        ).map { raw ->
+            raw.lowercase()
+                .replace(Regex("[^a-z0-9 ]"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
+        val explicitLabel = labels.any { label ->
+            label in SEND_LABELS ||
+                label.startsWith("send ") ||
+                label.endsWith(" send") ||
+                label.contains("send message") ||
+                label.contains("send prompt")
+        }
+        val resourceId = runCatching {
+            node.viewIdResourceName.orEmpty().lowercase()
+        }.getOrDefault("")
+        val explicitResourceId = resourceId.substringAfterLast('/').let { id ->
+            id == "send" || id == "send_button" || id == "sendbutton" ||
+                id.endsWith("_send") || id.endsWith("_send_button")
+        }
+        return explicitLabel || explicitResourceId
     }
 
     override fun requestTextInsertion(text: String): ComposerRequestOutcome =
