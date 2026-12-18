@@ -12,8 +12,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 internal class ContextWindowFullRecovery(
     private val service: AccessibilityService
 ) {
-    private var clickedForCurrentNotice = false
-    private var lastAttemptAt = 0L
+    private val clickedNotices = mutableSetOf<Pair<String, Int>>()
+    private val lastAttemptAt = mutableMapOf<Pair<String, Int>, Long>()
 
     fun inspectAndRecover(packageName: String?, eventWindowId: Int): Outcome {
         if (packageName !in ALLOWED_PACKAGES) return Outcome.WRONG_PACKAGE
@@ -26,12 +26,13 @@ internal class ContextWindowFullRecovery(
 
             noticeNodes = root.findAccessibilityNodeInfosByText(CONTEXT_FULL_LABEL).orEmpty()
             val noticeVisible = noticeNodes.any { normalized(it.text) == NORMALIZED_CONTEXT_FULL }
+            val noticeKey = packageName to eventWindowId
             if (!noticeVisible) {
-                clickedForCurrentNotice = false
-                lastAttemptAt = 0L
+                clickedNotices.remove(noticeKey)
+                lastAttemptAt.remove(noticeKey)
                 return Outcome.NOT_VISIBLE
             }
-            if (clickedForCurrentNotice) return Outcome.ALREADY_CLICKED
+            if (noticeKey in clickedNotices) return Outcome.ALREADY_CLICKED
 
             buttonNodes = root.findAccessibilityNodeInfosByText(NEW_CHAT_LABEL).orEmpty()
             val candidates = buttonNodes.filter {
@@ -46,12 +47,13 @@ internal class ContextWindowFullRecovery(
             }
 
             val now = SystemClock.elapsedRealtime()
-            if (lastAttemptAt != 0L && now - lastAttemptAt < RETRY_DELAY_MS) {
+            val previousAttempt = lastAttemptAt[noticeKey] ?: 0L
+            if (previousAttempt != 0L && now - previousAttempt < RETRY_DELAY_MS) {
                 return Outcome.RETRY_DELAY
             }
-            lastAttemptAt = now
+            lastAttemptAt[noticeKey] = now
             return if (candidates.single().performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                clickedForCurrentNotice = true
+                clickedNotices += noticeKey
                 Outcome.NEW_CHAT_CLICKED
             } else {
                 Outcome.CLICK_REJECTED
