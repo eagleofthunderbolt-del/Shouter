@@ -99,7 +99,12 @@ class DiagnosticServiceManifestTest {
                 parser.next()
             }
 
-            assertEquals(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED, eventTypes)
+            assertEquals(
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
+                    AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED or
+                    AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+                eventTypes
+            )
             assertTrue(canRetrieveWindowContent)
             assertFalse(canRequestFilterKeyEvents)
             assertEquals("com.openai.chatgpt,com.android.chrome", packageNames)
