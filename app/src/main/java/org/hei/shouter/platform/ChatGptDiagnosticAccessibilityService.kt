@@ -15,6 +15,9 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private val screenInspectionHandler = Handler(Looper.getMainLooper())
     private var screenInspectionRunnable: Runnable? = null
     private val lastCommandIdentityByWindow = mutableMapOf<String, String>()
+    // Retain consumed occurrences, not just the latest one. A stale assistant echo
+    // can disappear behind a newer command and later reappear in a refreshed tree.
+    private val consumedCommandIdentitiesByWindow = mutableMapOf<String, LinkedHashSet<String>>()
     private val pendingCommandIdentityByWindow = mutableMapOf<String, String>()
     private val pendingCommandRunnables = mutableMapOf<String, Runnable>()
     private val pendingCommandEnvelopes = mutableMapOf<String, CommandEnvelope>()
@@ -300,6 +303,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                         // A final result consumes this occurrence. A retryable outcome stays
                         // pending under the original identity and execution ID.
                         lastCommandIdentityByWindow[key] = commandIdentity
+                        rememberConsumedCommandIdentity(key, commandIdentity)
                         activationRetryCountByExecutionId.remove(envelope.executionId)
                     }
                     DiagnosticObserverStatus.recordObservation(
@@ -358,6 +362,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 val outcome = contextWindowRecovery.inspectAndRecover(targetPackage, windowId)
                 if (outcome == ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED) {
                     lastCommandIdentityByWindow.clear()
+                    consumedCommandIdentitiesByWindow.clear()
                     conversationRecorder.startNewConversation(targetPackage, System.currentTimeMillis())
                     val replayKey = "$targetPackage:$windowId"
                     // Replay only the activation request. In particular, do not repeat
@@ -594,7 +599,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         } else ""
         val identity = result.commandToken + "\u0000" + (result.payload ?: "") +
             "\u0000" + commandContext
-        val duplicate = lastCommandIdentityByWindow[key] == identity
+        val duplicate = lastCommandIdentityByWindow[key] == identity ||
+            consumedCommandIdentitiesByWindow[key]?.contains(identity) == true
         val alreadyPending = pendingCommandIdentityByWindow[key] == identity
         val origin = CommandOrigin.fromPackageName(packageName)
         val effect = if (duplicate || alreadyPending) {
@@ -626,6 +632,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             "; COMMAND_SCHEDULED: IMMEDIATE"
         } else {
             lastCommandIdentityByWindow[key] = identity
+            rememberConsumedCommandIdentity(key, identity)
             ""
         }
         DiagnosticObserverStatus.recordObservation(
@@ -635,6 +642,14 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             textSource = textSource
         )
         return result
+    }
+
+    private fun rememberConsumedCommandIdentity(windowKey: String, identity: String) {
+        val identities = consumedCommandIdentitiesByWindow.getOrPut(windowKey) { linkedSetOf() }
+        identities += identity
+        while (identities.size > MAX_CONSUMED_COMMAND_IDENTITIES_PER_WINDOW) {
+            identities.remove(identities.first())
+        }
     }
 
     private fun parseEnvelope(
@@ -677,6 +692,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val MAX_SCREEN_NODES = 3000
+        private const val MAX_CONSUMED_COMMAND_IDENTITIES_PER_WINDOW = 50
         private const val COMMAND_EXECUTION_DELAY_MS = 0L
         private const val CHATGPT_ACTIVATION_RETRY_DELAY_MS = 500L
         private const val MAX_CHATGPT_ACTIVATION_RETRIES = 3
