@@ -1,4 +1,4 @@
-# Android command recognition and focused composer insertion
+# Android command recognition, send, and notifications
 
 ## Current implementation
 
@@ -7,22 +7,32 @@ Shouter recognizes explicit commands from ChatGPT Android (com.openai.chatgpt) a
 - It listens for TYPE_WINDOW_CONTENT_CHANGED with the text-change flag and TYPE_VIEW_TEXT_CHANGED.
 - For each eligible event, it reads the text of that event's source node. If source text is unavailable, it parses each text item supplied by that same event independently.
 - It does not inspect editable state during command recognition. It does not traverse child nodes or siblings, join event text items, combine separate events, reconstruct conversations, or capture screenshots.
-- Event text is parser input only and is discarded after processing. Diagnostic history stores event metadata and parser outcomes, never message text.
+- Event text is parser input only and is discarded after processing. Diagnostic history stores event metadata and parser/effect outcomes, never message text.
 - The parser requires a complete active command line at column zero in one source-node value or one event text item. Items are never joined. If one event contains multiple different recognized commands, that event is rejected as ambiguous.
 - A process-local 50 ms rate limiter bounds parser work. It may drop events during bursts; it does not guarantee delivery of every command. Android notificationTimeout is also 50 ms; Android may still batch or omit events.
 - Master and current Accessibility disclosure consent must both be enabled. Fresh-install defaults remain OFF. The Owner manually enables the Accessibility service in Android Settings.
 
-## ImDeactivating insertion
+## ImDeactivating: insert, then send
 
-Only a recognized Shouter-ImDeactivating command requests a composer effect.
+Only a recognized Shouter-ImDeactivating command requests a composer action.
 
 - Android's active window root is used only to locate the focused input with findFocus(FOCUS_INPUT); there is no child/sibling traversal.
 - The root and focused input must belong to the same app package that emitted the command.
 - The focused input must be editable, focused, and have a readable text length of exactly zero. Shouter reads the length only; it does not convert, log, or retain the existing composer text.
 - Shouter requests ACTION_SET_TEXT with exactly: Wake up and read.
-- A non-empty, unreadable, unfocused, non-editable, or wrong-app target is rejected. Existing drafts are never overwritten.
-- There is no Send click, Enter key, submit, or form action. An accepted Accessibility action is evidence that the platform accepted the insertion request, not proof that the text was visibly rendered.
-- NotifyOwner and NotifyButContinue remain recognition-only. Notifications and Auto Follow are not connected.
+- Only if ACTION_SET_TEXT reports success does Shouter invoke ACTION_IME_ENTER on that same focused input. This requests the app's IME editor action, normally Send for chat composers.
+- It does not click arbitrary controls, synthesize key events, traverse the view tree, or target another app.
+- A non-empty, unreadable, unfocused, non-editable, or wrong-app target is rejected and is never sent. Existing drafts are never overwritten.
+- ACTION_IME_ENTER may be unsupported or handled differently by an app. Diagnostics distinguish SENT, SEND_FAILED, REJECTED, and FAILED. SENT means Android accepted the IME action request, not proof the remote service received or processed the message.
+- On Android versions below API 30, the text can be inserted but automatic IME submission is reported as SEND_FAILED. The supported physical test device runs Android 12 (API 31).
+
+## Notifications
+
+- NotifyOwner posts an Android notification using the validated parenthesized command payload, then turns Master OFF after every terminal notification outcome (posted, denied, failed, or exception). If notification permission is missing, the outcome is DENIED but Master still turns OFF.
+- NotifyButContinue posts an Android notification using its validated payload and leaves Master ON.
+- Notifications use the Shouter commands notification channel. The payload is capped at 2,000 characters for display.
+- Android 13 and later require POST_NOTIFICATIONS permission. Shouter does not request this permission from its Accessibility service. The Owner can use the Enable notifications button in Shouter to grant it through Android's permission prompt or open app notification settings.
+- A POSTED result means Android accepted the local notification request, not proof the Owner saw or read it.
 
 ## Diagnostics
 
@@ -43,29 +53,33 @@ Instrumentation and JVM tests cover:
 - Independent event-text-item parsing, including multiple items without joining, plus empty and unsupported-event rejection.
 - Exact command parsing, package/event filtering, and command-origin propagation.
 - Focused composer eligibility: same originating package, editable, focused, empty, and readable input only.
-- Effect-coordinator routing of the exact activation text, with no send/submit operation.
-- Bounded text-free diagnostics and clear-history behavior.
+- Effect-coordinator routing of the exact activation text and the SENT outcome.
+- NotifyOwner disabling Master after posted, denied, failed, or thrown notification attempts.
+- NotifyButContinue notification delivery without disabling Master.
+- Text-free bounded diagnostics and clear-history behavior.
 
-Synthetic tests do not prove how a live ChatGPT app exposes its focused composer or whether its Accessibility implementation accepts ACTION_SET_TEXT.
+Synthetic tests do not prove how live ChatGPT or Chrome versions expose their focused composer, whether their IME action maps to Send, or whether a notification is visible on the physical device.
 
 ## Manual service check
 
-Only on the dedicated test tablet, after the Owner reviews and accepts the updated disclosure:
+Only on the dedicated test tablet, after the Owner reviews and accepts Accessibility disclosure version 9:
 
 1. Install the new Shouter Pilot APK (package org.hei.shouter.pilot).
-2. Review Accessibility disclosure version 8. Accept it only if comfortable with the expanded focused-input scope.
+2. Review disclosure version 9. It now includes automatic send and Android notifications. Accept it only if comfortable with these actions.
 3. Turn Master ON and manually ensure the Accessibility service is enabled in Android Settings.
-4. Open ChatGPT Android and ensure its composer is focused and empty.
-5. Send the exact command line: //Shouter-ImDeactivating
-6. Check whether Wake up and read appears in the composer. It must not be sent.
-7. Copy diagnostics and check for COMPOSER_INSERTION: ACCEPTED, REJECTED, or FAILED.
-8. Repeat with a non-empty draft to confirm Shouter refuses to overwrite it.
+4. Use Enable notifications in Shouter and grant Android notification permission if prompted.
+5. In ChatGPT Android, focus its empty composer and send the exact command line: //Shouter-ImDeactivating
+6. Verify that Wake up and read is inserted and automatically submitted. Check the conversation to confirm whether the app accepted the send action.
+7. Repeat in Chrome with a supported focused chat input.
+8. Test NotifyButContinue and confirm a notification appears while Master stays ON.
+9. Test NotifyOwner and confirm a notification attempt occurs and Master turns OFF.
+10. Repeat ImDeactivating with a non-empty draft. Shouter must reject it and must not send anything.
 
-Do not enable Accessibility on any device without the Owner's explicit choice.
+Do not enable Accessibility or notification permissions on any device without the Owner's explicit choice.
 
 ## What this does not prove
 
-- It does not prove insertion works in every ChatGPT or Chrome app version or layout.
-- It does not prove that ACTION_SET_TEXT acceptance always means visible rendered text.
+- It does not prove insertion and send work in every ChatGPT or Chrome app version or layout.
+- It does not prove that Android accepting ACTION_IME_ENTER means a remote message was delivered.
 - It does not prove physical-device, split-screen, or background-process behavior.
-- It does not connect notification delivery or Auto Follow.
+- It does not connect Auto Follow.
