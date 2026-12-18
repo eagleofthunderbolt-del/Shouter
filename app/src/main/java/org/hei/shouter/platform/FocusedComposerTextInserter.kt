@@ -118,7 +118,7 @@ internal class FocusedComposerTextInserter(
             val pendingKey = pendingSendKey(origin.packageName, targetWindowId, occurrenceId)
             val pendingSend = pendingSendByOccurrence[pendingKey]
             if (pendingSend?.text == text) {
-                if (isSendConfirmedAfterClick(text, origin, pendingSend.transcriptMatchCountBeforeClick)) {
+                if (awaitSendConfirmation(text, origin, pendingSend.transcriptMatchCountBeforeClick)) {
                     pendingSendByOccurrence.remove(pendingKey)
                     diagnostic("PENDING_SEND_CONFIRMED package=${origin.packageName}")
                     return ComposerRequestOutcome.SEND_ACTION_DISPATCHED
@@ -186,7 +186,29 @@ internal class FocusedComposerTextInserter(
             // After ACTION_SET_TEXT, WebView may reorder or replace its editor nodes.
             // Re-identify our exact draft by value instead of blindly selecting the
             // current bottommost candidate, which could now be a different field.
-            val matchingDrafts = freshEditors.filter { composerText(it, origin.packageName) == text }
+            var matchingDrafts = freshEditors.filter { composerText(it, origin.packageName) == text }
+            // Via's WebView can acknowledge ACTION_SET_TEXT before publishing the
+            // value in its accessibility tree. Wait for that same draft to become
+            // observable before scheduling another activation attempt. This is
+            // deliberately limited to Via; Chrome and native ChatGPT keep their
+            // existing insertion paths.
+            if (origin.packageName == VIA_BROWSER_PACKAGE && matchingDrafts.isEmpty()) {
+                for (attempt in 1..VIA_DRAFT_VERIFY_ATTEMPTS) {
+                    SystemClock.sleep(VIA_DRAFT_VERIFY_INTERVAL_MS)
+                    freshEditors.forEach { runCatching { it.recycle() } }
+                    freshEditors.clear()
+                    freshRoot?.recycle()
+                    freshRoot = targetRoot(origin.packageName) ?: break
+                    if (freshRoot?.packageName?.toString() != origin.packageName) break
+                    collectEditableNodes(freshRoot!!, origin.packageName, freshEditors)
+                    matchingDrafts = freshEditors.filter { composerText(it, origin.packageName) == text }
+                    diagnostic(
+                        "VIA_DRAFT_WAIT attempt=$attempt matches=${matchingDrafts.size} " +
+                            "editors=${freshEditors.size}"
+                    )
+                    if (matchingDrafts.isNotEmpty()) break
+                }
+            }
             if (matchingDrafts.size != 1 && origin.packageName == CHATGPT_PACKAGE &&
                 matchingDrafts.isEmpty() && tryChatGptAccessibilityInsertion(text, origin.packageName)
             ) {
@@ -215,7 +237,7 @@ internal class FocusedComposerTextInserter(
             }
             when (sendResult) {
                 FreshSendResult.CLICK_DISPATCHED -> {
-                    if (isSendConfirmedAfterClick(text, origin, transcriptBaselineBeforeSend)) {
+                    if (awaitSendConfirmation(text, origin, transcriptBaselineBeforeSend)) {
                         pendingSendByOccurrence.remove(pendingKey)
                         ComposerRequestOutcome.SEND_ACTION_DISPATCHED
                     } else {
@@ -426,6 +448,24 @@ internal class FocusedComposerTextInserter(
             service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
         }.getOrDefault(false)
         diagnostic("CHATGPT_IME_HIDE_ACTION visible=true accepted=$hidden")
+    }
+
+    /**
+     * Via publishes its post-send transcript update asynchronously. Poll the same
+     * originating window briefly after the single Send click; never click again
+     * during verification. Other apps retain their existing one-snapshot behavior.
+     */
+    private fun awaitSendConfirmation(
+        text: String,
+        origin: CommandOrigin,
+        transcriptMatchCountBeforeClick: Int
+    ): Boolean {
+        val attempts = if (origin.packageName == VIA_BROWSER_PACKAGE) VIA_SEND_VERIFY_ATTEMPTS else 1
+        repeat(attempts) { attempt ->
+            if (isSendConfirmedAfterClick(text, origin, transcriptMatchCountBeforeClick)) return true
+            if (attempt + 1 < attempts) SystemClock.sleep(VIA_SEND_VERIFY_INTERVAL_MS)
+        }
+        return false
     }
 
     private fun isSendConfirmedAfterClick(
@@ -864,6 +904,10 @@ internal class FocusedComposerTextInserter(
         private const val MAX_PENDING_SEND_OCCURRENCES = 64
         private const val CHATGPT_DRAFT_VERIFY_ATTEMPTS = 24
         private const val CHATGPT_DRAFT_VERIFY_INTERVAL_MS = 150L
+        private const val VIA_DRAFT_VERIFY_ATTEMPTS = 10
+        private const val VIA_DRAFT_VERIFY_INTERVAL_MS = 100L
+        private const val VIA_SEND_VERIFY_ATTEMPTS = 12
+        private const val VIA_SEND_VERIFY_INTERVAL_MS = 125L
         private const val MAX_NODES = 3000
         private const val MAX_DIAGNOSTIC_CANDIDATES = 12
         private const val MAX_ANCESTOR_DEPTH = 4
