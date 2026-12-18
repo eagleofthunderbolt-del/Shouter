@@ -31,6 +31,15 @@ class DiagnosticServiceManifestTest {
         get() = instrumentation.targetContext
 
     @Test
+    fun notificationPermissionIsDeclaredForOwnerControlledRuntimeGrant() {
+        val requestedPermissions = context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_PERMISSIONS
+        ).requestedPermissions.orEmpty()
+        assertTrue(android.Manifest.permission.POST_NOTIFICATIONS in requestedPermissions)
+    }
+
+    @Test
     fun diagnosticServiceIsRegisteredBehindTheSystemBindingPermission() {
         val component = ComponentName(context, ChatGptDiagnosticAccessibilityService::class.java)
         val serviceInfo = context.packageManager.getServiceInfo(

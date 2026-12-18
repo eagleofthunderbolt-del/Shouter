@@ -1,6 +1,7 @@
 package org.hei.shouter.platform
 
 import android.accessibilityservice.AccessibilityService
+import android.os.Build
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 import org.hei.shouter.core.CommandOrigin
@@ -8,12 +9,9 @@ import org.hei.shouter.core.ComposerRequestOutcome
 import org.hei.shouter.core.ShouterOriginAwareComposerPort
 
 /**
- * Inserts into only the currently focused, empty, editable input in the app
- * that emitted the command. It never submits or sends.
- *
- * The active root is used only for findFocus(FOCUS_INPUT); no child/sibling
- * traversal or existing input text materialization is performed. Text length
- * is checked solely to avoid overwriting a non-empty draft.
+ * Inserts the activation text into only the currently focused, empty, editable
+ * input in the app that emitted the command, then invokes that input's IME
+ * editor action. It never clicks arbitrary controls or traverses the view tree.
  */
 internal class FocusedComposerTextInserter(
     private val service: AccessibilityService
@@ -29,8 +27,7 @@ internal class FocusedComposerTextInserter(
 
             target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                 ?: return ComposerRequestOutcome.REJECTED
-            // Do not overwrite an existing draft. Read length only; never convert
-            // or retain the user's current input text.
+            // Read length only; never convert or retain the existing composer text.
             val targetTextLength = target.text?.length
             if (!FocusedComposerEligibility.accepts(
                     origin = origin,
@@ -47,10 +44,18 @@ internal class FocusedComposerTextInserter(
                     text
                 )
             }
-            if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) {
-                ComposerRequestOutcome.ACCEPTED
+            if (!target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) {
+                return ComposerRequestOutcome.REJECTED
+            }
+
+            // ACTION_IME_ENTER invokes the focused editor's IME action (normally
+            // Send for chat composers). Do not fall back to blind clicks or keys.
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                ComposerRequestOutcome.SEND_FAILED
+            } else if (target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) {
+                ComposerRequestOutcome.SENT
             } else {
-                ComposerRequestOutcome.REJECTED
+                ComposerRequestOutcome.SEND_FAILED
             }
         } catch (_: RuntimeException) {
             ComposerRequestOutcome.FAILED

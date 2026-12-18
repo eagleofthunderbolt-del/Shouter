@@ -6,7 +6,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import org.hei.shouter.core.*
 
-/** Text-only command ingress; only ImDeactivating can request focused empty-composer insertion. */
+/** Text-only command ingress with origin-scoped composer send and Android notification effects. */
 class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
     private val eventRateLimiter = DiagnosticEventRateLimiter(50L)
@@ -27,7 +27,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             override fun isEnabled() = preferences.masterEnabled()
             override fun disable() = runCatching { preferences.setMasterEnabled(false); true }.getOrDefault(false)
         },
-        ShouterNotificationPort { NotificationOutcome.FAILED },
+        AndroidShouterNotificationPort(this),
         FocusedComposerTextInserter(this)
     ) }
 
@@ -165,11 +165,17 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
 
     private fun executeIfNeeded(envelope: CommandEnvelope): String {
         val command = envelope.command as? CommandParseResult.Recognized ?: return ""
-        if (command.action != ShouterAction.INSERT_ACTIVATION_TEXT) return ""
         val execution = effectCoordinator.process(envelope)
-        val result = (execution.result as? ShouterEffectResult.ComposerInsertionRequested)?.outcome
-            ?: ComposerRequestOutcome.FAILED
-        return "; COMPOSER_INSERTION: " + result
+        return when (val result = execution.result) {
+            is ShouterEffectResult.ComposerInsertionRequested ->
+                "; COMPOSER_INSERTION_AND_SEND: " + result.outcome
+            is ShouterEffectResult.NotificationAttempted ->
+                "; NOTIFICATION: " + result.outcome
+            is ShouterEffectResult.OwnerNotifiedAndDisabled ->
+                "; NOTIFICATION: " + result.notification + "; MASTER_OFF_PERSISTED: " + result.masterDisabledPersisted
+            ShouterEffectResult.MasterOff -> "; EFFECT_SKIPPED: MASTER_OFF"
+            else -> "; EFFECT_NOT_COMPLETED: " + result::class.simpleName
+        }
     }
 
     private fun describe(result: CommandParseResult?): String = when (result) {

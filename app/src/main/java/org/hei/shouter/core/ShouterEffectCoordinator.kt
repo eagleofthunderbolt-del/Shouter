@@ -18,7 +18,7 @@ data class ShouterCommandExecution(
 )
 
 enum class NotificationOutcome { POSTED, DENIED, FAILED }
-enum class ComposerRequestOutcome { ACCEPTED, REJECTED, FAILED }
+enum class ComposerRequestOutcome { ACCEPTED, SENT, SEND_FAILED, REJECTED, FAILED }
 
 interface ShouterMasterPort {
     fun isEnabled(): Boolean
@@ -35,7 +35,7 @@ fun interface ShouterNotificationPort {
 }
 
 fun interface ShouterComposerPort {
-    /** Requests text insertion only. Implementations must not submit/send. */
+    /** Requests the command's guarded text insertion and configured send action. */
     fun requestTextInsertion(text: String): ComposerRequestOutcome
 }
 

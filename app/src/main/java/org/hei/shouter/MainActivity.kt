@@ -1,6 +1,9 @@
 package org.hei.shouter
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -106,7 +109,7 @@ class MainActivity : Activity() {
             setPadding(0, 22, 0, 6)
         })
         content.addView(TextView(this).apply {
-            text = "Shouter observes text exposed by ChatGPT and Chrome Android accessibility events while Master is ON and this consent remains accepted. It reads text from one changed source node, or parses the text items supplied by the same supported event independently when source text is unavailable. Items are never joined and separate events are never combined. It does not traverse child nodes or siblings or reconstruct conversations. Observed text is passed to the command parser in memory and discarded after processing, with a 100,000-character limit per item.\n\nFor the exact Shouter-ImDeactivating command only, Shouter may inspect the active window root solely to locate the focused input in the same app that emitted the command. It reads the focused input's text length only and inserts the exact text Wake up and read only when that input is editable, focused, and empty. It does not read or retain existing composer text, overwrite drafts, press Enter, click Send, or submit messages. If the focused input cannot be safely identified or is not empty, insertion is rejected. NotifyOwner and NotifyButContinue remain recognition-only in this build; notifications and Auto Follow are not connected.\n\nDiagnostics retain at most 100 observations in memory and include event metadata and outcomes, not message text. They are not written to disk or transmitted. Clear history erases the log and counters. Events dropped by the 50 ms rate limit are recorded as skipped without reading their text. A command is recognized only when its complete command line appears in one changed source node or one item from a single event. Multiple distinct recognized commands in one event are rejected as ambiguous."
+            text = "Shouter observes text exposed by ChatGPT and Chrome Android accessibility events while Master is ON and this consent remains accepted. It reads text from one changed source node, or parses the text items supplied by the same supported event independently when source text is unavailable. Items are never joined and separate events are never combined. It does not traverse child nodes or siblings or reconstruct conversations. Observed text is passed to the command parser in memory and discarded after processing, with a 100,000-character limit per item.\n\nFor the exact Shouter-ImDeactivating command only, Shouter locates the focused input in the same app that emitted the command. It reads the focused input's text length only and proceeds only when the input is editable, focused, and empty. It inserts exactly Wake up and read, then automatically invokes that input's IME editor action to attempt sending. Existing composer text is never read, retained, or overwritten. If insertion is rejected, sending is not attempted. The IME action may be unavailable or behave differently across apps; diagnostics report the action result, not proof of delivery.\n\nNotifyOwner and NotifyButContinue post Android notifications using the command payload. NotifyOwner turns Master OFF after the notification attempt, even if Android denies or the attempt fails. NotifyButContinue leaves Master ON. Android notification permission may be requested by the Owner using the Enable notifications button; Shouter does not silently request it. Auto Follow is not connected.\n\nDiagnostics retain at most 100 observations in memory and include event metadata and outcomes, not message text. They are not written to disk or transmitted. Clear history erases the log and counters. Events dropped by the 50 ms rate limit are recorded as skipped without reading their text. A command is recognized only when its complete command line appears in one changed source node or one item from a single event. Multiple distinct recognized commands in one event are rejected as ambiguous."
         })
         consent = CheckBox(this).apply {
             id = R.id.accessibility_consent
@@ -127,6 +130,21 @@ class MainActivity : Activity() {
             text = "Open Android Accessibility Settings"
             setOnClickListener {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        })
+        content.addView(Button(this).apply {
+            text = "Enable notifications"
+            setOnClickListener {
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+                } else {
+                    startActivity(
+                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    )
+                }
             }
         })
 
@@ -161,6 +179,23 @@ class MainActivity : Activity() {
         renderControls()
         if (migration is ShouterRuntimePreferences.MigrationResult.Failed) {
             showError("Legacy settings migration failed. Shouter remains OFF.")
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_NOTIFICATIONS) {
+            Toast.makeText(
+                this,
+                if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+                    "Notifications enabled" else "Notifications not granted",
+                Toast.LENGTH_SHORT
+            ).show()
+            renderControls()
         }
     }
 
@@ -255,6 +290,8 @@ class MainActivity : Activity() {
         if (value and android.view.accessibility.AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT != 0) {
             "CONTENT_CHANGE_TYPE_TEXT ($value)"
         } else value.toString()
+
+    private companion object { const val REQUEST_NOTIFICATIONS = 7302 }
 
     private fun showError(message: String?) {
         if (::status.isInitialized) status.text = "Could not save setting: ${message ?: "unknown error"}"
