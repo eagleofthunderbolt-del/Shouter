@@ -593,6 +593,18 @@ internal class FocusedComposerTextInserter(
 
         return try {
             walk(freshRoot)
+            val candidateSummary = candidates.values.take(MAX_DIAGNOSTIC_CANDIDATES).joinToString(";") { candidate ->
+                val bounds = Rect()
+                runCatching { candidate.getBoundsInScreen(bounds) }
+                val label = listOfNotNull(
+                    runCatching { candidate.text?.toString() }.getOrNull(),
+                    runCatching { candidate.contentDescription?.toString() }.getOrNull()
+                ).joinToString("/").take(80)
+                val id = runCatching { candidate.viewIdResourceName.orEmpty() }.getOrDefault("")
+                val clazz = runCatching { candidate.className?.toString().orEmpty() }.getOrDefault("")
+                "class=$clazz,id=$id,label=$label,bounds=${bounds.flattenToString()}"
+            }
+            diagnostic("SEND_CONTROL_CANDIDATES package=$packageName count=${candidates.size} [$candidateSummary]")
             when {
                 visited > MAX_NODES -> FreshSendResult.NOT_FOUND
                 candidates.isEmpty() -> FreshSendResult.NOT_FOUND
@@ -657,6 +669,5 @@ internal class FocusedComposerTextInserter(
             "url_bar", "location_bar", "toolbar", "top_controls",
             "tab_switcher", "search_box_text", "menu_button"
         )
-        private val SEND_LABELS = setOf("send", "send message", "send prompt", "submit")
     }
 }
