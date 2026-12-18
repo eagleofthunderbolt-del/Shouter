@@ -159,25 +159,49 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         observedAtMillis: Long,
         sourceFailure: String
     ): CommandParseResult? {
-        val eventText = DiagnosticEventTextReader.singleTextPayload(event)
-        if (eventText == null) {
+        val eventTexts = DiagnosticEventTextReader.textPayloads(event)
+        if (eventTexts.isEmpty()) {
             DiagnosticObserverStatus.recordObservation(
                 packageName, eventType, contentChangeTypes, observedAtMillis,
-                     "$sourceFailure; EVENT_TEXT_UNAVAILABLE_OR_AMBIGUOUS"
+                "$sourceFailure; EVENT_TEXT_EMPTY"
             )
             return null
         }
-        if (eventText.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
-            DiagnosticObserverStatus.recordObservation(
-                packageName, eventType, contentChangeTypes, observedAtMillis,
-                     "EVENT_TEXT_TOO_LARGE: exceeds 100,000-character parser limit"
-            )
-            return null
+
+        val parsedResults = mutableListOf<CommandParseResult>()
+        var oversizedItems = 0
+        eventTexts.forEach { item ->
+            if (item.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
+                oversizedItems++
+            } else {
+                parseObservedText(
+                    packageName, eventType, contentChangeTypes, observedAtMillis, item
+                )?.let(parsedResults::add)
+            }
         }
-        return processObservedText(
-            packageName, eventType, contentChangeTypes, observedAtMillis, eventText,
-            prefix = "EVENT_TEXT_FALLBACK ($sourceFailure)"
+
+        val recognized = parsedResults
+            .filterIsInstance<CommandParseResult.Recognized>()
+            .distinctBy { it.commandToken to it.action }
+
+        val outcome = when {
+            recognized.size == 1 ->
+                "EVENT_TEXT_ITEMS (${eventTexts.size}; parsed independently): " +
+                    describeResult(recognized.single())
+            recognized.size > 1 ->
+                "EVENT_TEXT_ITEMS_AMBIGUOUS: ${recognized.size} different commands recognized"
+            oversizedItems == eventTexts.size ->
+                "EVENT_TEXT_ITEMS_TOO_LARGE: all ${eventTexts.size} items exceed 100,000 characters"
+            else -> {
+                val rejected = parsedResults.filterIsInstance<CommandParseResult.Rejected>().firstOrNull()
+                "$sourceFailure; EVENT_TEXT_ITEMS_NO_COMMAND (items=${eventTexts.size}, oversized=$oversizedItems)" +
+                    (rejected?.let { "; ${describeResult(it)}" } ?: "")
+            }
+        }
+        DiagnosticObserverStatus.recordObservation(
+            packageName, eventType, contentChangeTypes, observedAtMillis, outcome
         )
+        return recognized.singleOrNull()
     }
 
     private fun processObservedText(
@@ -188,16 +212,9 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         text: CharSequence,
         prefix: String? = null
     ): CommandParseResult? {
-        val envelope = commandBridge.recognizeEnvelope(
-            packageName = packageName,
-            eventType = eventType,
-            contentChangeTypes = contentChangeTypes,
-            sourceText = text,
-            masterEnabled = true,
-            disclosureAccepted = true,
-            observedAtMillis = observedAtMillis
+        val parsed = parseObservedText(
+            packageName, eventType, contentChangeTypes, observedAtMillis, text
         )
-        val parsed = envelope?.command
         var outcome = describeResult(parsed)
         if (prefix != null) outcome = "$prefix: $outcome"
         // Parse the event text in memory, then discard it. Diagnostics retain no message content.
@@ -207,6 +224,21 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         return parsed
     }
 
+    private fun parseObservedText(
+        packageName: String?,
+        eventType: Int,
+        contentChangeTypes: Int,
+        observedAtMillis: Long,
+        text: CharSequence
+    ): CommandParseResult? = commandBridge.recognizeEnvelope(
+        packageName = packageName,
+        eventType = eventType,
+        contentChangeTypes = contentChangeTypes,
+        sourceText = text,
+        masterEnabled = true,
+        disclosureAccepted = true,
+        observedAtMillis = observedAtMillis
+    )?.command
     private fun describeResult(result: CommandParseResult?): String = when (result) {
         null -> "NOT_PROCESSED"
         CommandParseResult.NoCommand -> "NO_COMMAND"
