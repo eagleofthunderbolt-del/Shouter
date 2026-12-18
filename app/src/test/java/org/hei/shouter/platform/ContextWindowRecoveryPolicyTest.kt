@@ -8,10 +8,32 @@ class ContextWindowRecoveryPolicyTest {
     @Test
     fun recoveryInspectionIgnoresPerKeystrokeTextChangedEvents() {
         assertFalse(ContextWindowRecoveryPolicy.shouldInspectEvent(
-            android.view.accessibility.AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
+            android.view.accessibility.AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
+            listOf("Context window full")
+        ))
+    }
+
+    @Test
+    fun ordinaryWindowContentChangesDoNotTriggerRecoveryInspection() {
+        assertFalse(ContextWindowRecoveryPolicy.shouldInspectEvent(
+            android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+            emptyList()
+        ))
+        assertFalse(ContextWindowRecoveryPolicy.shouldInspectEvent(
+            android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+            listOf("A normal ChatGPT message", "New chat")
+        ))
+    }
+
+    @Test
+    fun exactContextFullNoticeTriggersRecoveryInspection() {
+        assertTrue(ContextWindowRecoveryPolicy.shouldInspectEvent(
+            android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+            listOf("Context window full")
         ))
         assertTrue(ContextWindowRecoveryPolicy.shouldInspectEvent(
-            android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+            listOf("  CONTEXT WINDOW FULL  ")
         ))
     }
 
