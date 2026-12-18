@@ -21,7 +21,7 @@ class ChatGptCommandEventBridgeTest {
         parser = parser,
         expectedPackages = setOf("com.openai.chatgpt", "com.android.chrome"),
         expectedEventType = 2048,
-        requiredContentChangeType = 2,
+        requiredContentChangeType = 0,
         additionalExpectedEventType = 16,
         maxTextCharacters = 100
     )
@@ -40,10 +40,19 @@ class ChatGptCommandEventBridgeTest {
         assertEquals("Need help", recognized.payload)
     }
 
-    @Test fun ignoresWrongPackageEventTypeAndNonTextChanges() {
+    @Test fun acceptsWindowContentChangedEventsRegardlessOfChangeSubtype() {
+        for (changeFlags in listOf(0, 1, 2, 4)) {
+            val result = bridge.recognize(
+                "com.openai.chatgpt", 2048, changeFlags,
+                "//Shouter-NotifyOwner (test payload)", true, true
+            )
+            assertTrue(result is CommandParseResult.Recognized)
+        }
+    }
+
+    @Test fun ignoresWrongPackageAndUnsupportedEventType() {
         assertNull(bridge.recognize("other.app", 2048, 2, "//Shouter-ImDeactivating", true, true))
         assertNull(bridge.recognize("com.openai.chatgpt", 32, 2, "//Shouter-ImDeactivating", true, true))
-        assertNull(bridge.recognize("com.openai.chatgpt", 2048, 1, "//Shouter-ImDeactivating", true, true))
     }
 
     @Test fun acceptsViewTextChangedEventWithoutWindowContentFlags() {

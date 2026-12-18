@@ -222,7 +222,7 @@ class MainActivity : Activity() {
         appendLine("Auto Follow: " + autoFollowState)
         appendLine("Diagnostic service connected: " + DiagnosticObserverStatus.serviceConnected)
         appendLine()
-        appendLine("OBSERVATIONS (latest 1,000; captured source text and event text items)")
+        appendLine("OBSERVATIONS (latest 300; captured source text and event text items)")
         val observations = DiagnosticObserverStatus.observationsSnapshot()
         if (observations.isEmpty()) appendLine("No eligible accessibility observations recorded.")
         observations.forEachIndexed { index, observation ->
@@ -251,7 +251,7 @@ class MainActivity : Activity() {
         appendLine("Recognized NotifyOwner: " + DiagnosticObserverStatus.notifyOwnerCommandsRecognized)
         appendLine("Recognized NotifyButContinue: " + DiagnosticObserverStatus.notifyButContinueCommandsRecognized)
         appendLine()
-        appendLine("Temporary development capture: observed text is retained in memory in the latest 1,000 observations, up to 100,000 characters per item.")
+        appendLine("Temporary development capture: observed text is retained in memory in the latest 300 observations, up to 100,000 characters per item.")
         appendLine("Copy diagnostics includes captured text and copies it to the clipboard. It may contain private content; inspect before sharing.")
         appendLine("Shouter does not write this observation log to disk or transmit it. Clear history clears it; process termination also clears it.")
     }

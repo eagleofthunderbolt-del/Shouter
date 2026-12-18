@@ -9,7 +9,7 @@ import org.hei.shouter.core.*
 /** Text-only command ingress with origin-scoped composer send and Android notification effects. */
 class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
-    private val eventRateLimiter = DiagnosticEventRateLimiter(50L)
+    private val eventRateLimiter = DiagnosticEventRateLimiter(500L)
     private val contextWindowRecovery by lazy { ContextWindowFullRecovery(this) }
     private val parser by lazy { ShouterCommandParser(listOf(
         CommandDefinition("Shouter-ImDeactivating", ShouterAction.INSERT_ACTIVATION_TEXT),
@@ -19,7 +19,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private val commandBridge by lazy { ChatGptCommandEventBridge(
         parser, DiagnosticObservationGate.ALLOWED_PACKAGES,
         AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
-        AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT,
+        0, // Posted-message updates may be reported as subtree or other content changes.
         AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
     ) }
     private val effectCoordinator by lazy { ShouterEffectCoordinator(
@@ -66,7 +66,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         if (!eventRateLimiter.tryAcquire(android.os.SystemClock.elapsedRealtime())) {
             DiagnosticObserverStatus.recordThrottled()
             DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes, observedAt,
-                "SKIPPED: 50 ms rate limit; source text was not read")
+                "SKIPPED: 500 ms rate limit; source text was not read")
             return
         }
         if (ContextWindowRecoveryPolicy.shouldInspectEvent(eventType)) {
@@ -96,10 +96,29 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         val source = try { event.source } catch (_: RuntimeException) {
             return recordEventTextFallback(event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_ACCESS_FAILED")
         }
-        if (source == null) return recordEventTextFallback(
-            event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_UNAVAILABLE"
-        )
+        if (source == null) {
+            if (!CommandSourcePolicy.shouldUseEventTextFallback(eventType, sourceAvailable = false)) {
+                DiagnosticObserverStatus.recordObservation(
+                    packageName, eventType, contentChangeTypes, observedAtMillis,
+                    "EDITABLE_SOURCE_UNAVAILABLE: EVENT_TEXT_FALLBACK_SKIPPED"
+                )
+                return null
+            }
+            return recordEventTextFallback(
+                event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_UNAVAILABLE"
+            )
+        }
         return try {
+            // Text-change events commonly originate from the live composer while
+            // the Owner is still typing the command. Never execute commands from
+            // editable inputs; only a non-editable posted-message source qualifies.
+            if (!CommandSourcePolicy.shouldParseSource(source.isEditable)) {
+                DiagnosticObserverStatus.recordObservation(
+                    packageName, eventType, contentChangeTypes, observedAtMillis,
+                    "EDITABLE_SOURCE_IGNORED"
+                )
+                return null
+            }
             val text = source.text
             when {
                 text == null -> recordEventTextFallback(
@@ -122,6 +141,13 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         event: AccessibilityEvent, packageName: String?, eventType: Int,
         contentChangeTypes: Int, observedAtMillis: Long, sourceFailure: String
     ): CommandParseResult? {
+        if (!CommandSourcePolicy.shouldUseEventTextFallback(eventType, sourceAvailable = false)) {
+            DiagnosticObserverStatus.recordObservation(
+                packageName, eventType, contentChangeTypes, observedAtMillis,
+                sourceFailure + "; EDITABLE_SOURCE_UNAVAILABLE: EVENT_TEXT_FALLBACK_SKIPPED"
+            )
+            return null
+        }
         val items = DiagnosticEventTextReader.textPayloads(event)
         if (items.isEmpty()) {
             DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes,
@@ -220,7 +246,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     }
 }
 
-/** Process-local counters and a observation log bounded to 1,000 entries with temporary raw text capture. */
+/** Process-local counters and a observation log bounded to 300 entries with temporary raw text capture. */
 object DiagnosticObserverStatus {
     @Volatile var serviceConnected = false
         internal set
@@ -247,7 +273,7 @@ object DiagnosticObserverStatus {
     ) {
         observations += DiagnosticObservation(packageName ?: "unknown", eventType, contentChangeTypes,
             observedAtMillis, outcome, observedTexts.toList())
-        while (observations.size > 1000) observations.removeAt(0)
+        while (observations.size > 300) observations.removeAt(0)
     }
     @Synchronized fun clearHistory() {
         observations.clear(); matchingEvents = 0; matchingChromeEvents = 0

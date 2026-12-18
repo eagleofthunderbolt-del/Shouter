@@ -51,7 +51,10 @@ class DiagnosticEventTextReaderFallbackTest {
             unsupported.text.add("//Shouter-ImDeactivating")
             windowWithoutTextFlag.text.add("//Shouter-ImDeactivating")
             assertTrue(DiagnosticEventTextReader.textPayloads(unsupported).isEmpty())
-            assertTrue(DiagnosticEventTextReader.textPayloads(windowWithoutTextFlag).isEmpty())
+            assertEquals(
+                listOf("//Shouter-ImDeactivating"),
+                DiagnosticEventTextReader.textPayloads(windowWithoutTextFlag).map { it.toString() }
+            )
         } finally {
             empty.recycle()
             unsupported.recycle()
