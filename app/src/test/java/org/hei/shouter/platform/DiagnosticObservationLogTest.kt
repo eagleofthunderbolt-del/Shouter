@@ -8,19 +8,27 @@ class DiagnosticObservationLogTest {
     @Test
     fun retainsOnlyLatestTwoHundredFiftyRecognitionResults() {
         DiagnosticObserverStatus.clearHistory()
-        repeat(400) { index ->
-            DiagnosticObserverStatus.recordObservation(
-                "com.openai.chatgpt", 2048, 2, index.toLong(), "NO_COMMAND"
+        DiagnosticObserverStatus.configureObservationSettings(cap = 250, delayMillis = 0)
+        try {
+            repeat(400) { index ->
+                DiagnosticObserverStatus.recordObservation(
+                    "com.openai.chatgpt", 2048, 2, index.toLong(), "NO_COMMAND"
+                )
+            }
+
+            val observations = DiagnosticObserverStatus.observationsSnapshot()
+            assertEquals(250, observations.size)
+            assertEquals("com.openai.chatgpt", observations.first().packageName)
+            assertEquals(150L, observations.first().observedAtMillis)
+            assertEquals(399L, observations.last().observedAtMillis)
+            assertEquals("NO_COMMAND", observations.last().outcome)
+        } finally {
+            DiagnosticObserverStatus.clearHistory()
+            DiagnosticObserverStatus.configureObservationSettings(
+                cap = 250,
+                delayMillis = ShouterRuntimePreferences.DEFAULT_DIAGNOSTIC_DELAY
             )
         }
-
-        val observations = DiagnosticObserverStatus.observationsSnapshot()
-        assertEquals(250, observations.size)
-        assertEquals("com.openai.chatgpt", observations.first().packageName)
-        assertEquals(150L, observations.first().observedAtMillis)
-        assertEquals(399L, observations.last().observedAtMillis)
-        assertEquals("NO_COMMAND", observations.last().outcome)
-        DiagnosticObserverStatus.clearHistory()
     }
 
     @Test
