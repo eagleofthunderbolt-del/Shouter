@@ -18,6 +18,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private val pendingCommandIdentityByWindow = mutableMapOf<String, String>()
     private val pendingCommandRunnables = mutableMapOf<String, Runnable>()
     private val pendingCommandEnvelopes = mutableMapOf<String, CommandEnvelope>()
+    private val pendingCommandRetryCounts = mutableMapOf<String, Int>()
     private val lastActivationEnvelopeByPackage = mutableMapOf<String, CommandEnvelope>()
     private val contextRecoveryInProgress = mutableSetOf<String>()
     private var pendingCommandGeneration = 0L
@@ -164,6 +165,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         pendingCommandRunnables.clear()
         pendingCommandIdentityByWindow.clear()
         pendingCommandEnvelopes.clear()
+        pendingCommandRetryCounts.clear()
     }
 
     /**
@@ -241,7 +243,32 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                     }
                     val activationNeedsRetry = isActivationCommand &&
                         !outcome.contains("SEND_ACTION_DISPATCHED") && !outcome.contains("COMPOSER_INSERTION_AND_SEND: SENT")
-                    if (!activationNeedsRetry) {
+                    if (activationNeedsRetry) {
+                        // Keep this occurrence pending until delivery is confirmed.
+                        // The composer adapter guards against duplicate sends while
+                        // the exact draft remains visible.
+                        val retries = (pendingCommandRetryCounts[key] ?: 0) + 1
+                        if (retries <= MAX_ACTIVATION_DELIVERY_RETRIES) {
+                            pendingCommandRetryCounts[key] = retries
+                            pendingCommandIdentityByWindow[key] = commandIdentity
+                            pendingCommandEnvelopes[key] = envelope
+                            DiagnosticObserverStatus.recordObservation(
+                                envelope.origin.packageName, envelope.eventType, 0, System.currentTimeMillis(),
+                                "ACTIVATION_DELIVERY_RETRY_SCHEDULED: attempt=$retries outcome=$outcome",
+                                textSource = "DELAYED_COMMAND"
+                            )
+                            schedulePendingCommand(key, ACTIVATION_DELIVERY_RETRY_DELAY_MS)
+                        } else {
+                            pendingCommandRetryCounts.remove(key)
+                            lastCommandIdentityByWindow[key] = commandIdentity
+                            DiagnosticObserverStatus.recordObservation(
+                                envelope.origin.packageName, envelope.eventType, 0, System.currentTimeMillis(),
+                                "ACTIVATION_DELIVERY_RETRIES_EXHAUSTED: attempts=$retries outcome=$outcome",
+                                textSource = "DELAYED_COMMAND"
+                            )
+                        }
+                    } else {
+                        pendingCommandRetryCounts.remove(key)
                         // NotifyButContinue must never repeat its owner notification
                         // merely because its composer send could not be confirmed.
                         lastCommandIdentityByWindow[key] = commandIdentity
@@ -601,6 +628,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     companion object {
+        private const val ACTIVATION_DELIVERY_RETRY_DELAY_MS = 2_000L
+        private const val MAX_ACTIVATION_DELIVERY_RETRIES = 5
         private const val MAX_SCREEN_NODES = 3000
         private const val COMMAND_EXECUTION_DELAY_MS = 0L
         private const val WINDOW_FOCUS_SETTLE_DELAY_MS = 100L
