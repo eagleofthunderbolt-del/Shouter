@@ -19,7 +19,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private val commandBridge by lazy { ChatGptCommandEventBridge(
         parser, DiagnosticObservationGate.ALLOWED_PACKAGES,
         AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
-        AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT,
+        0, // Posted-message updates may be reported as subtree or other content changes.
         AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
     ) }
     private val effectCoordinator by lazy { ShouterEffectCoordinator(
