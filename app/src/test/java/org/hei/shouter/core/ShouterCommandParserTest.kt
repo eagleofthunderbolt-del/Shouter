@@ -44,6 +44,13 @@ class ShouterCommandParserTest {
         assertEquals("bottom payload", result.payload)
     }
 
+    @Test fun consecutiveIdenticalCommandsHaveDifferentOccurrenceIdentities() {
+        val token = "Shouter-ImDeactivating"
+        val first = commandOccurrenceIdentity("Earlier response\n//$token", token, null)
+        val second = commandOccurrenceIdentity("Earlier response\n//$token\nIntervening message\n//$token", token, null)
+        assertTrue(first != second)
+    }
+
     @Test fun recognizesRequiredStandaloneActivationLine() {
         assertEquals(
             CommandParseResult.Recognized(ShouterAction.INSERT_ACTIVATION_TEXT, reactivate, "Finished.", null),

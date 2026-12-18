@@ -22,6 +22,7 @@ internal class AutoFollowController(
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var requestedPackage: String? = null
+    private var diagnosticPackage: String? = null
     private var pendingTick: Runnable? = null
     private var lastContentChangeAtMillis = 0L
     private var lastGenerationSignalAtMillis = 0L
@@ -35,6 +36,7 @@ internal class AutoFollowController(
         }
         if (packageName == null || packageName !in ALLOWED_PACKAGES) return
         requestedPackage = packageName
+        diagnosticPackage = packageName
         if (contentChanged) lastContentChangeAtMillis = System.currentTimeMillis()
         if (pendingTick == null) postTick(0L)
     }
@@ -106,8 +108,12 @@ internal class AutoFollowController(
         var scrolled = false
         for (target in orderedTargets) {
             try {
-                if (!scrolled && target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
-                    scrolled = true
+                if (!scrolled) {
+                    val acceptedAction = performVerticalScroll(target)
+                    if (acceptedAction != null) {
+                        scrolled = true
+                        reportState("SCROLL_ACTION_ACCEPTED action=$acceptedAction")
+                    }
                 }
             } catch (_: RuntimeException) {
                 // A virtual WebView node can disappear between inspection and action.
@@ -128,6 +134,13 @@ internal class AutoFollowController(
         postTick(FOLLOW_INTERVAL_MS)
     }
 
+    private fun performVerticalScroll(target: AccessibilityNodeInfo): String? {
+        if (runCatching { target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) }.getOrDefault(false)) return "FORWARD"
+        val downAction = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id
+        if (runCatching { target.performAction(downAction) }.getOrDefault(false)) return "DOWN"
+        return null
+    }
+
     private fun isActivityRecent(now: Long): Boolean =
         now - lastGenerationSignalAtMillis <= GENERATION_GRACE_MS ||
             now - lastContentChangeAtMillis <= CONTENT_CHANGE_GRACE_MS
@@ -140,7 +153,7 @@ internal class AutoFollowController(
     private fun reportState(state: String) {
         if (state == lastReportedState && tickCount % DIAGNOSTIC_EVERY_TICKS != 0) return
         lastReportedState = state
-        diagnostic("AUTO_FOLLOW state=$state ticks=$tickCount")
+        diagnostic("AUTO_FOLLOW package=${diagnosticPackage ?: "unknown"} state=$state ticks=$tickCount")
     }
 
     private fun obtainRoot(packageName: String): AccessibilityNodeInfo? {
@@ -238,8 +251,8 @@ internal class AutoFollowController(
     private companion object {
         const val FOLLOW_INTERVAL_MS = 75L
         const val ROOT_RETRY_INTERVAL_MS = 150L
-        const val CONTENT_CHANGE_GRACE_MS = 1_800L
-        const val GENERATION_GRACE_MS = 2_500L
+        const val CONTENT_CHANGE_GRACE_MS = 5_000L
+        const val GENERATION_GRACE_MS = 5_000L
         const val MAX_NODES = 2500
         const val MIN_SCROLL_WIDTH_RATIO = 0.55
         const val MIN_SCROLL_BOTTOM_RATIO = 0.35

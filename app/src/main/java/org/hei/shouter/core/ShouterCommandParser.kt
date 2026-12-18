@@ -9,6 +9,20 @@ enum class ShouterAction { INSERT_ACTIVATION_TEXT, NOTIFY_OWNER, NOTIFY_BUT_CONT
 
 data class CommandDefinition(val token: String, val action: ShouterAction)
 
+/** Stable identity for the bottommost visible command occurrence. */
+internal fun commandOccurrenceIdentity(snapshot: String, commandToken: String, payload: String?): String {
+    val lines = snapshot.split('\n')
+    val prefix = "//$commandToken"
+    val activeLineIndex = lines.indexOfLast { raw ->
+        val line = raw.trim().let { value ->
+            if (value.length >= 2 && value.first() == '`' && value.last() == '`') value.substring(1, value.lastIndex).trim() else value
+        }
+        line.startsWith(prefix) && (line.length == prefix.length || line.getOrNull(prefix.length)?.isWhitespace() == true)
+    }
+    val context = if (activeLineIndex >= 0) lines.take(activeLineIndex).joinToString("\n").takeLast(240).trim() else ""
+    return commandToken + "\u0000" + (payload ?: "") + "\u0000" + context
+}
+
 
 sealed class CommandParseResult {
     data class Recognized(

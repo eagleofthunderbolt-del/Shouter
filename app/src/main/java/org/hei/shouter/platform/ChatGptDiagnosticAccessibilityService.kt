@@ -68,8 +68,9 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                     preferences.masterEnabled() && preferences.autoFollowConfigured() && preferences.autoFollowEnabled()
                 },
                 diagnostic = { detail ->
+                    val diagnosticPackage = Regex("package=([^\\s]+)").find(detail)?.groupValues?.get(1)
                     DiagnosticObserverStatus.recordObservation(
-                        null,
+                        diagnosticPackage,
                         AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
                         0,
                         System.currentTimeMillis(),
@@ -575,12 +576,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         // Include nearby transcript context in the command identity. A later
         // identical command is a new occurrence, while the same old assistant
         // echo remains the same occurrence even if the tree briefly omits it.
-        val commandOffset = snapshot.lastIndexOf("//" + result.commandToken)
-        val commandContext = if (commandOffset >= 0) {
-            snapshot.substring((commandOffset - 160).coerceAtLeast(0), commandOffset).trim()
-        } else ""
-        val identity = result.commandToken + "\u0000" + (result.payload ?: "") +
-            "\u0000" + commandContext
+        val identity = commandOccurrenceIdentity(snapshot, result.commandToken, result.payload)
         val duplicate = lastCommandIdentityByWindow[key] == identity
         val alreadyPending = pendingCommandIdentityByWindow[key] == identity
         val origin = CommandOrigin.fromPackageName(packageName)

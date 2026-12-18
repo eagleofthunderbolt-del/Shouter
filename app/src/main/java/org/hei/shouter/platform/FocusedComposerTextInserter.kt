@@ -26,18 +26,27 @@ internal class FocusedComposerTextInserter(
     private data class PendingSend(
         val text: String,
         val transcriptMatchCountBeforeClick: Int,
-        val lastClickAtMillis: Long,
-        val attempts: Int
+        val firstClickAtMillis: Long
     )
-    private val pendingSendByPackage = mutableMapOf<String, PendingSend>()
+    private val pendingSendByOccurrence = mutableMapOf<String, PendingSend>()
 
     /** Exact Android accessibility window ID captured with the command snapshot. */
     @Volatile var targetWindowId: Int = -1
 
     /** Clear delivery state from the previous conversation before replaying into New chat. */
     fun prepareForNewConversation(packageName: String) {
-        pendingSendByPackage.remove(packageName)
+        pendingSendByOccurrence.keys.filter { it.startsWith("$packageName:") }
+            .forEach(pendingSendByOccurrence::remove)
         diagnostic("PENDING_SEND_RESET package=$packageName reason=NEW_CONVERSATION")
+    }
+
+    private fun pendingSendKey(packageName: String, windowId: Int, occurrenceId: String?): String =
+        "$packageName:$windowId:${occurrenceId ?: "legacy"}"
+
+    private fun trimPendingSendState() {
+        if (pendingSendByOccurrence.size <= MAX_PENDING_SEND_OCCURRENCES) return
+        val oldest = pendingSendByOccurrence.minByOrNull { it.value.firstClickAtMillis }?.key ?: return
+        pendingSendByOccurrence.remove(oldest)
     }
 
     private fun targetRoot(packageName: String): AccessibilityNodeInfo? {
@@ -63,7 +72,10 @@ internal class FocusedComposerTextInserter(
         } catch (_: RuntimeException) { null }
     }
 
-    override fun requestTextInsertion(text: String, origin: CommandOrigin): ComposerRequestOutcome {
+    override fun requestTextInsertion(text: String, origin: CommandOrigin): ComposerRequestOutcome =
+        requestTextInsertion(text, origin, null)
+
+    override fun requestTextInsertion(text: String, origin: CommandOrigin, occurrenceId: String?): ComposerRequestOutcome {
         var initialRoot: AccessibilityNodeInfo? = null
         val initialEditors = mutableListOf<AccessibilityNodeInfo>()
         var freshRoot: AccessibilityNodeInfo? = null
@@ -78,27 +90,18 @@ internal class FocusedComposerTextInserter(
             val transcriptBaselineBeforeSend = countVisibleTranscriptMatches(initialRoot, text)
 
             collectEditableNodes(initialRoot, origin.packageName, initialEditors)
-            val pendingSend = pendingSendByPackage[origin.packageName]
-            var sendAttempt = 1
+            val pendingKey = pendingSendKey(origin.packageName, targetWindowId, occurrenceId)
+            val pendingSend = pendingSendByOccurrence[pendingKey]
             if (pendingSend?.text == text) {
-                sendAttempt = pendingSend.attempts + 1
                 if (isSendConfirmedAfterClick(text, origin, pendingSend.transcriptMatchCountBeforeClick)) {
-                    pendingSendByPackage.remove(origin.packageName)
+                    pendingSendByOccurrence.remove(pendingKey)
+                    diagnostic("PENDING_SEND_CONFIRMED package=${origin.packageName}")
                     return ComposerRequestOutcome.SEND_ACTION_DISPATCHED
                 }
-                val draftStillPresent = initialEditors.any {
-                    composerText(it, origin.packageName) == text
-                }
-                if (!draftStillPresent) {
-                    // The composer cleared but no new transcript evidence exists.
-                    // Keep polling without reinserting or clicking Send again.
-                    return ComposerRequestOutcome.SEND_NOT_CONFIRMED
-                }
-                val elapsed = System.currentTimeMillis() - pendingSend.lastClickAtMillis
-                if (elapsed < SEND_RETRY_DELAY_MS || pendingSend.attempts >= MAX_SEND_CLICK_ATTEMPTS) {
-                    return ComposerRequestOutcome.SEND_NOT_CONFIRMED
-                }
-                diagnostic("SEND_RETRY package=" + origin.packageName + " attempt=" + sendAttempt)
+                val draftStillPresent = initialEditors.any { composerText(it, origin.packageName) == text }
+                diagnostic("PENDING_SEND_WAIT package=${origin.packageName} draftStillPresent=$draftStillPresent " +
+                    "ageMillis=${System.currentTimeMillis() - pendingSend.firstClickAtMillis}")
+                return ComposerRequestOutcome.SEND_NOT_CONFIRMED
             }
             var target = selectEditorForOrigin(initialEditors, initialRoot, origin.packageName)
             recordEditorCandidates(origin.packageName, initialEditors, initialRoot, target)
@@ -164,10 +167,11 @@ internal class FocusedComposerTextInserter(
             when (clickFreshSendControl(freshRoot, origin.packageName)) {
                 FreshSendResult.CLICK_DISPATCHED -> {
                     if (isSendConfirmedAfterClick(text, origin, transcriptBaselineBeforeSend)) {
-                        pendingSendByPackage.remove(origin.packageName)
+                        pendingSendByOccurrence.remove(pendingKey)
                         ComposerRequestOutcome.SEND_ACTION_DISPATCHED
                     } else {
-                        pendingSendByPackage[origin.packageName] = PendingSend(text, transcriptBaselineBeforeSend, System.currentTimeMillis(), sendAttempt)
+                        pendingSendByOccurrence[pendingKey] = PendingSend(text, transcriptBaselineBeforeSend, System.currentTimeMillis())
+                        trimPendingSendState()
                         ComposerRequestOutcome.SEND_NOT_CONFIRMED
                     }
                 }
@@ -581,8 +585,7 @@ internal class FocusedComposerTextInserter(
     }
 
     companion object {
-        private const val SEND_RETRY_DELAY_MS = 2_000L
-        private const val MAX_SEND_CLICK_ATTEMPTS = 3
+        private const val MAX_PENDING_SEND_OCCURRENCES = 64
         private const val MAX_NODES = 3000
         private const val MAX_DIAGNOSTIC_CANDIDATES = 12
         private const val MAX_ANCESTOR_DEPTH = 4

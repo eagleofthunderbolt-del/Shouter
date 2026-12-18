@@ -67,6 +67,10 @@ fun interface ShouterComposerPort {
 interface ShouterOriginAwareComposerPort : ShouterComposerPort {
     fun requestTextInsertion(text: String, origin: CommandOrigin): ComposerRequestOutcome
 
+    /** Carries the visible command occurrence through retries so identical later commands remain independent. */
+    fun requestTextInsertion(text: String, origin: CommandOrigin, occurrenceId: String?): ComposerRequestOutcome =
+        requestTextInsertion(text, origin)
+
     override fun requestTextInsertion(text: String): ComposerRequestOutcome =
         ComposerRequestOutcome.REJECTED
 }
@@ -179,7 +183,7 @@ class ShouterEffectCoordinator(
             recentCommandEffects[identity] = observedAtMillis
             return ShouterEffectResult.DuplicateCommand
         }
-        val result = execute(command, origin)
+        val result = execute(command, origin, occurrenceId)
         // Do not consume an activation command until the send is confirmed in the
         // originating UI. Failed targeting, insertion, or send attempts remain retryable.
         val retryUntilSendConfirmed =
@@ -200,10 +204,14 @@ class ShouterEffectCoordinator(
         return result
     }
 
-    private fun execute(command: CommandParseResult.Recognized, origin: CommandOrigin? = null): ShouterEffectResult =
+    private fun execute(
+        command: CommandParseResult.Recognized,
+        origin: CommandOrigin? = null,
+        occurrenceId: String? = null
+    ): ShouterEffectResult =
         when (command.action) {
             ShouterAction.INSERT_ACTIVATION_TEXT ->
-                ShouterEffectResult.ComposerInsertionRequested(requestActivationText(origin))
+                ShouterEffectResult.ComposerInsertionRequested(requestActivationText(origin, occurrenceId))
 
             ShouterAction.NOTIFY_OWNER -> {
                 val notification = postSafely(requireNotNull(command.payload))
@@ -224,16 +232,16 @@ class ShouterEffectCoordinator(
                 // The owner notification, containing the exact command payload, must be
                 // posted before Shouter asks the originating AI to continue.
                 val notification = postSafely(requireNotNull(command.payload))
-                val composerOutcome = requestActivationText(origin)
+                val composerOutcome = requestActivationText(origin, occurrenceId)
                 ShouterEffectResult.NotificationAndComposerRequested(notification, composerOutcome)
             }
         }
 
-    private fun requestActivationText(origin: CommandOrigin?): ComposerRequestOutcome = try {
+    private fun requestActivationText(origin: CommandOrigin?, occurrenceId: String?): ComposerRequestOutcome = try {
         val configuredText = activationText()
         if (configuredText.isBlank()) ComposerRequestOutcome.REJECTED
         else if (origin != null && composer is ShouterOriginAwareComposerPort) {
-            composer.requestTextInsertion(configuredText, origin)
+            composer.requestTextInsertion(configuredText, origin, occurrenceId)
         } else {
             composer.requestTextInsertion(configuredText)
         }
