@@ -38,7 +38,16 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             override fun disable() = runCatching { preferences.setMasterEnabled(false); true }.getOrDefault(false)
         },
         AndroidShouterNotificationPort(this),
-        FocusedComposerTextInserter(this),
+        FocusedComposerTextInserter(this, diagnostic = { detail ->
+            DiagnosticObserverStatus.recordObservation(
+                rootInActiveWindow?.packageName?.toString(),
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                0,
+                System.currentTimeMillis(),
+                detail,
+                textSource = "COMPOSER_TARGET_METADATA"
+            )
+        }),
         activationText = { preferences.activationText() }
     ) }
 
@@ -157,7 +166,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 pendingCommandIdentityByWindow.remove(key)
                 if (preferences.masterEnabled()) {
                     val outcome = executeIfNeeded(envelope)
-                    if (outcome != "; COMPOSER_INSERTION_AND_SEND: COMPOSER_NOT_EMPTY") {
+                    if (!outcome.contains("COMPOSER_NOT_EMPTY") && !outcome.contains("SEND_NOT_CONFIRMED")) {
                         lastCommandIdentityByWindow[key] = pendingCommandIdentity(envelope)
                     }
                     DiagnosticObserverStatus.recordObservation(
