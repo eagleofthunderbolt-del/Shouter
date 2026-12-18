@@ -156,7 +156,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             if (text.isNotEmpty()) {
                 val now = System.currentTimeMillis()
                 val result = processObservedEnvelope(
-                    packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0, now, text
+                    packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0, now, text,
+                    textSource = "PERIODIC_SCREEN_TREE"
                 )
                 if (result is CommandParseResult.Recognized) {
                     DiagnosticObserverStatus.recordRecognizedCommand(result.action)
@@ -268,19 +269,25 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             else -> sourceFailure + "; EVENT_TEXT_ITEMS_NO_COMMAND (items=" + items.size + ", oversized=" + oversized + ")" +
                 (parsed.filterIsInstance<CommandParseResult.Rejected>().firstOrNull()?.let { "; " + describe(it) } ?: "")
         }
-        DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes, observedAtMillis, outcome)
+        DiagnosticObserverStatus.recordObservation(
+            packageName, eventType, contentChangeTypes, observedAtMillis, outcome,
+            observedText = items.joinToString("\\n"), textSource = "ACCESSIBILITY_EVENT_TEXT"
+        )
         return unique.singleOrNull()?.command
     }
 
     private fun processObservedEnvelope(
         packageName: String?, eventType: Int, contentChangeTypes: Int,
-        observedAtMillis: Long, text: CharSequence
+        observedAtMillis: Long, text: CharSequence,
+        textSource: String = "ACCESSIBILITY_SOURCE_NODE"
     ): CommandParseResult? {
         val envelope = parseEnvelope(packageName, eventType, contentChangeTypes, observedAtMillis, text)
         val result = envelope?.command
         DiagnosticObserverStatus.recordObservation(
             packageName, eventType, contentChangeTypes, observedAtMillis,
-            describe(result) + (envelope?.let { executeIfNeeded(it) } ?: "")
+            describe(result) + (envelope?.let { executeIfNeeded(it) } ?: ""),
+            observedText = text.toString(),
+            textSource = textSource
         )
         return result
     }
@@ -318,7 +325,10 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private fun releaseSourceNode(node: AccessibilityNodeInfo) { node.recycle() }
     override fun onInterrupt() {}
 
-    companion object { private const val MAX_SCREEN_NODES = 3000 }
+    companion object {
+        private const val MAX_SCREEN_NODES = 3000
+        private const val MAX_DIAGNOSTIC_TEXT_PREVIEW = 4000
+    }
     override fun onUnbind(intent: Intent?): Boolean {
         DiagnosticObserverStatus.serviceConnected = false
         return super.onUnbind(intent)
@@ -362,15 +372,23 @@ object DiagnosticObserverStatus {
     }
     @Synchronized fun recordObservation(
         packageName: String?, eventType: Int, contentChangeTypes: Int,
-        observedAtMillis: Long, outcome: String
+        observedAtMillis: Long, outcome: String,
+        observedText: String? = null,
+        textSource: String? = null
     ) {
         val previous = lastObservationAtMillis
         if (previous != null && observedAtMillis - previous < minimumObservationDelayMillis) return
         lastObservationAtMillis = observedAtMillis
         observations += DiagnosticObservation(packageName ?: "unknown", eventType, contentChangeTypes,
-            observedAtMillis, outcome)
+            observedAtMillis, outcome, observedText?.let(::boundedTextPreview), textSource)
         while (observations.size > maxObservations) observations.removeAt(0)
     }
+    private fun boundedTextPreview(value: String): String {
+        val normalized = value.replace("\\r", "")
+        return if (normalized.length <= MAX_DIAGNOSTIC_TEXT_PREVIEW) normalized
+        else "[...earlier text omitted...]\\n" + normalized.takeLast(MAX_DIAGNOSTIC_TEXT_PREVIEW)
+    }
+
     @Synchronized fun clearHistory() {
         observations.clear(); lastObservationAtMillis = null; matchingEvents = 0; matchingChromeEvents = 0
         ignoredEvents = 0; throttledEvents = 0; activationCommandsRecognized = 0
@@ -395,7 +413,8 @@ object DiagnosticObserverStatus {
 
 data class DiagnosticObservation(
     val packageName: String, val eventType: Int, val contentChangeTypes: Int,
-    val observedAtMillis: Long, val outcome: String
+    val observedAtMillis: Long, val outcome: String,
+    val textPreview: String? = null, val textSource: String? = null
 )
 
 internal object DiagnosticObservationGate {
