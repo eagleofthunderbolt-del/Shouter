@@ -42,7 +42,7 @@ internal class FocusedComposerTextInserter(
             if (target == null) return if (initialEditors.isEmpty()) ComposerRequestOutcome.NO_EDITABLE_COMPOSER
                 else ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
 
-            val existingText = target.text
+            val existingText = composerText(target, origin.packageName)
             val pendingSend = pendingSendByPackage[origin.packageName]
             if (pendingSend?.text == text) {
                 if (existingText.isNullOrEmpty()) {
@@ -87,7 +87,7 @@ internal class FocusedComposerTextInserter(
             val refreshedEditor = selectEditorForOrigin(freshEditors, freshRoot, origin.packageName)
                 ?: return if (freshEditors.size > 1) ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
                 else ComposerRequestOutcome.COMPOSER_TEXT_NOT_CONFIRMED
-            if (refreshedEditor.text?.toString() != text) {
+            if (composerText(refreshedEditor, origin.packageName) != text) {
                 return ComposerRequestOutcome.COMPOSER_TEXT_NOT_CONFIRMED
             }
 
@@ -131,7 +131,7 @@ internal class FocusedComposerTextInserter(
             if (activeRoot.packageName?.toString() != origin.packageName) return false
             collectEditableNodes(activeRoot, origin.packageName, editors)
             val editor = selectEditorForOrigin(editors, activeRoot, origin.packageName) ?: return false
-            editor.text.isNullOrEmpty() &&
+            composerText(editor, origin.packageName) == null &&
                 !transcriptContainedTextBeforeClick &&
                 containsVisibleTranscriptText(activeRoot, text)
         } catch (_: RuntimeException) {
@@ -179,13 +179,37 @@ internal class FocusedComposerTextInserter(
             val clazz = runCatching { editor.className?.toString().orEmpty() }.getOrDefault("")
             val hint = runCatching { hasComposerHint(editor) }.getOrDefault(false)
             val focused = runCatching { editor.isFocused }.getOrDefault(false)
+            val textLength = runCatching { editor.text?.length ?: 0 }.getOrDefault(-1)
+            val hintLength = runCatching { editor.hintText?.length ?: 0 }.getOrDefault(-1)
+            val textMatchesHint = runCatching {
+                val value = editor.text?.toString()?.trim().orEmpty()
+                val placeholder = editor.hintText?.toString()?.trim().orEmpty()
+                value.isNotEmpty() && placeholder.isNotEmpty() && value == placeholder
+            }.getOrDefault(false)
             val page = packageName != CHROME_PACKAGE ||
                 runCatching { isChromePageNode(editor, root) }.getOrDefault(false)
-            "class=$clazz,id=$id,focused=$focused,hint=$hint,page=$page,bounds=${bounds.flattenToString()},selected=${editor === selected}"
+            "class=$clazz,id=$id,focused=$focused,hint=$hint,textLength=$textLength,hintLength=$hintLength,textMatchesHint=$textMatchesHint,page=$page,bounds=${bounds.flattenToString()},selected=${editor === selected}"
         }
         runCatching {
             diagnostic("COMPOSER_CANDIDATES package=$packageName count=${editors.size} selected=${selected != null} [$details]")
         }
+    }
+
+    /**
+     * Chrome/WebView can expose a contenteditable placeholder through node.text
+     * instead of hintText. Treat that exact placeholder (and invisible-only text)
+     * as empty, but preserve every other non-empty draft.
+     */
+    private fun composerText(editor: AccessibilityNodeInfo, packageName: String): String? {
+        val value = editor.text?.toString().orEmpty()
+        if (value.isEmpty() || value.all { it.isWhitespace() || it == '\u200B' || it == '\uFEFF' }) {
+            return null
+        }
+        if (packageName == CHROME_PACKAGE) {
+            val placeholder = editor.hintText?.toString()?.trim().orEmpty()
+            if (placeholder.isNotEmpty() && value.trim() == placeholder) return null
+        }
+        return value
     }
 
     private fun dismissKeyboardIfVisible() {
