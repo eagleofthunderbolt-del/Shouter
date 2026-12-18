@@ -169,7 +169,7 @@ internal class FocusedComposerTextInserter(
         root: AccessibilityNodeInfo,
         selected: AccessibilityNodeInfo?
     ) {
-        val details = editors.joinToString(";") { editor ->
+        val details = editors.take(MAX_DIAGNOSTIC_CANDIDATES).joinToString(";") { editor ->
             val bounds = Rect()
             runCatching { editor.getBoundsInScreen(bounds) }
             val id = runCatching { editor.viewIdResourceName.orEmpty() }.getOrDefault("")
@@ -404,6 +404,7 @@ internal class FocusedComposerTextInserter(
 
     companion object {
         private const val MAX_NODES = 3000
+        private const val MAX_DIAGNOSTIC_CANDIDATES = 12
         private const val MAX_ANCESTOR_DEPTH = 4
         private const val CHROME_PAGE_REGION_START = 0.35f
         private const val CHATGPT_PACKAGE = "com.openai.chatgpt"
