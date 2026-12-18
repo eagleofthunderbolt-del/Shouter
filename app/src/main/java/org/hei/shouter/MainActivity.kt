@@ -212,7 +212,7 @@ class MainActivity : Activity() {
         rendering = false
     }
 
-    /** Copies a bounded in-memory observation log; entries can contain private page text. */
+    /** Copies a bounded in-memory recognition-result log; raw page text is never retained. */
     private fun buildDiagnosticsReport(): String = buildString {
         appendLine("Shouter diagnostics")
         appendLine("Android: " + android.os.Build.VERSION.RELEASE + " (API " + android.os.Build.VERSION.SDK_INT + ")")
@@ -222,7 +222,7 @@ class MainActivity : Activity() {
         appendLine("Auto Follow: " + autoFollowState)
         appendLine("Diagnostic service connected: " + DiagnosticObserverStatus.serviceConnected)
         appendLine()
-        appendLine("OBSERVATIONS (latest 300; captured source text and event text items)")
+        appendLine("OBSERVATIONS (latest 500; recognition results only)")
         val observations = DiagnosticObserverStatus.observationsSnapshot()
         if (observations.isEmpty()) appendLine("No eligible accessibility observations recorded.")
         observations.forEachIndexed { index, observation ->
@@ -232,14 +232,7 @@ class MainActivity : Activity() {
             appendLine("Event type: " + eventTypeLabel(observation.eventType))
             appendLine("Content-change flags: " + contentChangeLabels(observation.contentChangeTypes))
             appendLine("Parser result: " + observation.outcome)
-            if (observation.observedTexts.isEmpty()) {
-                appendLine("Observed text: unavailable or not read")
-            } else {
-                observation.observedTexts.forEachIndexed { textIndex, observedText ->
-                    appendLine("Observed text item ${textIndex + 1}:")
-                    appendLine(observedText)
-                }
-            }
+            appendLine("Raw text: not retained")
         }
         appendLine()
         appendLine("OBSERVATION SUMMARY")
@@ -251,8 +244,8 @@ class MainActivity : Activity() {
         appendLine("Recognized NotifyOwner: " + DiagnosticObserverStatus.notifyOwnerCommandsRecognized)
         appendLine("Recognized NotifyButContinue: " + DiagnosticObserverStatus.notifyButContinueCommandsRecognized)
         appendLine()
-        appendLine("Temporary development capture: observed text is retained in memory in the latest 300 observations, up to 100,000 characters per item.")
-        appendLine("Copy diagnostics includes captured text and copies it to the clipboard. It may contain private content; inspect before sharing.")
+        appendLine("Recognition-only diagnostics: raw source text and event text are processed immediately and never retained.")
+        appendLine("Copy diagnostics includes event metadata and recognition results, not page text.")
         appendLine("Shouter does not write this observation log to disk or transmit it. Clear history clears it; process termination also clears it.")
     }
 
