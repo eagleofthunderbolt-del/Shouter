@@ -16,6 +16,7 @@ import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import java.text.DateFormat
@@ -31,6 +32,12 @@ class MainActivity : Activity() {
     private lateinit var autoFollow: RadioGroup
     private lateinit var status: TextView
     private lateinit var integrationStatus: TextView
+    private lateinit var capSlider: SeekBar
+    private lateinit var delaySlider: SeekBar
+    private lateinit var frequencySlider: SeekBar
+    private lateinit var capValue: TextView
+    private lateinit var delayValue: TextView
+    private lateinit var frequencyValue: TextView
     private var rendering = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -101,6 +108,24 @@ class MainActivity : Activity() {
             }
         }
         content.addView(autoFollow)
+
+        content.addView(TextView(this).apply { text = "Tuning controls"; textSize = 20f; setPadding(0, 24, 0, 8) })
+        content.addView(TextView(this).apply { text = "Adjust these sliders. Values are saved automatically."; textSize = 14f })
+        val capPair = addSlider(content, "Diagnostic cap", "Maximum diagnostic entries kept (50–1,000).", 50, 1000, 10, preferences.observationCap(), { "$it entries" }) { value ->
+            runCatching { preferences.setObservationCap(value) }.onFailure { showError(it.message) }
+        }
+        capSlider = capPair.first
+        capValue = capPair.second
+        val delayPair = addSlider(content, "Diagnostic delay", "Minimum time between saved diagnostic entries.", 0, 5000, 100, preferences.diagnosticDelayMillis(), { if (it == 0) "No delay" else "$it ms" }) { value ->
+            runCatching { preferences.setDiagnosticDelayMillis(value) }.onFailure { showError(it.message) }
+        }
+        delaySlider = delayPair.first
+        delayValue = delayPair.second
+        val frequencyPair = addSlider(content, "Accessibility frequency", "Maximum accessibility events Shouter processes each second.", 1, 30, 1, preferences.accessibilityEventsPerSecond(), { "$it events/second" }) { value ->
+            runCatching { preferences.setAccessibilityEventsPerSecond(value) }.onFailure { showError(it.message) }
+        }
+        frequencySlider = frequencyPair.first
+        frequencyValue = frequencyPair.second
 
         content.addView(Button(this).apply {
             text = "Open Android Accessibility Settings"
@@ -212,7 +237,39 @@ class MainActivity : Activity() {
             append(ConversationHistoryRecorder(this@MainActivity).historyDirectory().absolutePath)
             append("\nHistory is stored locally in separate ChatGPT Android and Chrome files.")
         }
+        if (::capSlider.isInitialized) capSlider.progress = preferences.observationCap() - 50
+        if (::delaySlider.isInitialized) delaySlider.progress = preferences.diagnosticDelayMillis() / 100
+        if (::frequencySlider.isInitialized) frequencySlider.progress = preferences.accessibilityEventsPerSecond() - 1
+        if (::capValue.isInitialized) capValue.text = "${preferences.observationCap()} entries"
+        if (::delayValue.isInitialized) delayValue.text = if (preferences.diagnosticDelayMillis() == 0) "No delay" else "${preferences.diagnosticDelayMillis()} ms"
+        if (::frequencyValue.isInitialized) frequencyValue.text = "${preferences.accessibilityEventsPerSecond()} events/second"
         rendering = false
+    }
+
+    private fun addSlider(
+        parent: LinearLayout, heading: String, explanation: String,
+        min: Int, max: Int, step: Int, initial: Int,
+        display: (Int) -> String, onValueChanged: (Int) -> Unit
+    ): Pair<SeekBar, TextView> {
+        parent.addView(TextView(this).apply { text = heading; textSize = 17f; setPadding(0, 18, 0, 2) })
+        parent.addView(TextView(this).apply { text = explanation; textSize = 13f })
+        val value = TextView(this).apply { text = display(initial); textSize = 14f; setPadding(0, 2, 0, 0) }
+        parent.addView(value)
+        val slider = SeekBar(this).apply {
+            this.max = (max - min) / step
+            progress = (initial - min) / step
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val selected = min + progress * step
+                    value.text = display(selected)
+                    if (fromUser && !rendering) onValueChanged(selected)
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        }
+        parent.addView(slider)
+        return slider to value
     }
 
     /** Copies a bounded in-memory recognition-result log; raw page text is never retained. */
