@@ -69,18 +69,20 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 "SKIPPED: 50 ms rate limit; source text was not read")
             return
         }
-        val recoveryOutcome = contextWindowRecovery.inspectAndRecover(packageName, event.windowId)
-        if (recoveryOutcome == ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED) {
+        if (ContextWindowRecoveryPolicy.shouldInspectEvent(eventType)) {
+            val recoveryOutcome = contextWindowRecovery.inspectAndRecover(packageName, event.windowId)
+            if (recoveryOutcome == ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED) {
+                DiagnosticObserverStatus.recordObservation(
+                    packageName, eventType, contentChangeTypes, observedAt,
+                    "CONTEXT_WINDOW_FULL: NEW_CHAT_CLICKED"
+                )
+                return
+            }
             DiagnosticObserverStatus.recordObservation(
                 packageName, eventType, contentChangeTypes, observedAt,
-                "CONTEXT_WINDOW_FULL: NEW_CHAT_CLICKED"
+                "CONTEXT_WINDOW_FULL_RECOVERY: " + recoveryOutcome
             )
-            return
         }
-        DiagnosticObserverStatus.recordObservation(
-            packageName, eventType, contentChangeTypes, observedAt,
-            "CONTEXT_WINDOW_FULL_RECOVERY: " + recoveryOutcome
-        )
         val result = try {
             recognizeChangedNode(event, packageName, eventType, contentChangeTypes, observedAt)
         } catch (_: RuntimeException) { DiagnosticObserverStatus.recordIgnored(); return }
