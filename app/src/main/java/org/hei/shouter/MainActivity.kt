@@ -2,6 +2,7 @@ package org.hei.shouter
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.pm.PackageManager
 import android.os.Build
 import android.content.ClipData
@@ -188,6 +189,11 @@ class MainActivity : Activity() {
         }
         content.addView(integrationStatus)
         content.addView(Button(this).apply {
+            id = R.id.view_conversation_history_button
+            text = "View saved conversation history"
+            setOnClickListener { showConversationHistoryPicker() }
+        })
+        content.addView(Button(this).apply {
             id = R.id.clear_history_button
             text = "Clear diagnostic history"
             setOnClickListener {
@@ -305,6 +311,60 @@ class MainActivity : Activity() {
         }
         parent.addView(slider)
         return slider to value
+    }
+
+    private fun showConversationHistoryPicker() {
+        val directory = ConversationHistoryRecorder(this).historyDirectory()
+        val files = listOf(
+            "ChatGPT Android" to java.io.File(directory, "chatgpt-android-history.txt"),
+            "ChatGPT in Chrome" to java.io.File(directory, "chatgpt-chrome-history.txt")
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Saved conversation history")
+            .setItems(files.map { (label, _) -> label }.toTypedArray()) { _, which ->
+                val (label, file) = files[which]
+                showConversationHistory(label, file)
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showConversationHistory(label: String, file: java.io.File) {
+        val history = runCatching {
+            if (file.isFile) file.readText() else ""
+        }.getOrElse {
+            showError("Could not read conversation history: ${it.message}")
+            return
+        }
+        val displayText = if (history.isBlank()) {
+            "No conversation history has been saved for this app yet."
+        } else {
+            history
+        }
+        val textView = TextView(this).apply {
+            text = displayText
+            textSize = 14f
+            setTextIsSelectable(true)
+            setPadding(20, 16, 20, 16)
+            typeface = android.graphics.Typeface.MONOSPACE
+        }
+        val scrollView = ScrollView(this).apply {
+            addView(textView)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (resources.displayMetrics.density * 520).toInt()
+            )
+        }
+        AlertDialog.Builder(this)
+            .setTitle(label)
+            .setView(scrollView)
+            .setPositiveButton("Close", null)
+            .setNeutralButton("Copy") { _, _ ->
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("$label history", history))
+                Toast.makeText(this, "Conversation history copied", Toast.LENGTH_SHORT).show()
+            }
+            .show()
     }
 
     /** Copies a bounded in-memory recognition-result log; raw page text is never retained. */
