@@ -150,6 +150,43 @@ class ShouterEffectCoordinatorTest {
         assertEquals(listOf("Wake up and read", "Wake up and read"), fixture.composer.requests)
     }
 
+    @Test fun exactActivationDraftCanBeReusedButOtherDraftsCannot() {
+        assertTrue(canReuseComposerDraft("Wake up and read", "Wake up and read"))
+        assertFalse(canReuseComposerDraft("My unsent message", "Wake up and read"))
+        assertFalse(canReuseComposerDraft(null, "Wake up and read"))
+    }
+
+    @Test fun unconfirmedSendDoesNotConsumeCommandDeduplicationIdentity() {
+        val fixture = Fixture()
+        fixture.composer.outcome = ComposerRequestOutcome.SEND_NOT_CONFIRMED
+        fun envelope(at: Long) = CommandEnvelope(
+            CommandParseResult.Recognized(
+                ShouterAction.INSERT_ACTIVATION_TEXT,
+                "Shouter-ImDeactivating",
+                "//Shouter-ImDeactivating",
+                null
+            ),
+            CommandOrigin.CHATGPT_ANDROID,
+            at,
+            2048
+        )
+
+        val unconfirmed = fixture.coordinator.process(envelope(10_000L))
+        fixture.composer.outcome = ComposerRequestOutcome.SEND_ACTION_DISPATCHED
+        val confirmed = fixture.coordinator.process(envelope(11_000L))
+        val duplicate = fixture.coordinator.process(envelope(12_000L))
+
+        assertEquals(
+            ShouterEffectResult.ComposerInsertionRequested(ComposerRequestOutcome.SEND_NOT_CONFIRMED),
+            unconfirmed.result
+        )
+        assertEquals(
+            ShouterEffectResult.ComposerInsertionRequested(ComposerRequestOutcome.SEND_ACTION_DISPATCHED),
+            confirmed.result
+        )
+        assertEquals(ShouterEffectResult.DuplicateCommand, duplicate.result)
+    }
+
     @Test fun masterOffDoesNotConsumeCommandDeduplicationIdentity() {
         val master = FakeMaster(enabled = false)
         val fixture = Fixture(master = master)
