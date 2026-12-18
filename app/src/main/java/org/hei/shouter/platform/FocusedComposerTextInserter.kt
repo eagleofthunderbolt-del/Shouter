@@ -19,6 +19,21 @@ import org.hei.shouter.core.ShouterOriginAwareComposerPort
 internal fun hasConfirmedNewTranscriptSend(transcriptMatchesBeforeClick: Int, transcriptMatchesAfterClick: Int, draftStillPresent: Boolean): Boolean =
     !draftStillPresent && transcriptMatchesAfterClick > transcriptMatchesBeforeClick
 
+
+internal fun isExplicitSendLabel(rawLabel: String): Boolean {
+    val normalized = rawLabel.lowercase()
+        .replace(Regex("[^a-z0-9 ]"), " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+    return normalized in setOf("send", "send message", "send prompt", "submit")
+}
+
+internal fun isExplicitSendResourceId(rawId: String): Boolean =
+    rawId.lowercase().substringAfterLast('/') in setOf(
+        "send", "send_button", "sendbutton", "send_message",
+        "send_message_button", "send_prompt", "send_prompt_button"
+    )
+
 internal class FocusedComposerTextInserter(
     private val service: AccessibilityService,
     private val diagnostic: (String) -> Unit = {}
@@ -202,6 +217,16 @@ internal class FocusedComposerTextInserter(
         if (packageName != CHATGPT_PACKAGE) return false
         var root: AccessibilityNodeInfo? = null
         val editors = mutableListOf<AccessibilityNodeInfo>()
+
+        fun reacquireEditor(): AccessibilityNodeInfo? {
+            editors.forEach { runCatching { it.recycle() } }
+            editors.clear()
+            root?.recycle()
+            root = targetRoot(packageName) ?: return null
+            collectEditableNodes(root!!, packageName, editors)
+            return selectChatGptEditor(editors)
+        }
+
         try {
             root = targetRoot(packageName)
                 ?: run {
@@ -219,6 +244,7 @@ internal class FocusedComposerTextInserter(
                 diagnostic("CHATGPT_FOCUSED_INSERTION_FAILED reason=NONMATCHING_DRAFT")
                 return false
             }
+
             if (current != text) {
                 diagnostic("CHATGPT_FOCUSED_INSERTION_FALLBACK")
                 if (!editor.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
@@ -226,18 +252,9 @@ internal class FocusedComposerTextInserter(
                     return false
                 }
 
-                // Focusing can replace the Compose editor and its containing tree.
-                // Discard every old node before attempting SET_TEXT.
-                editors.forEach { runCatching { it.recycle() } }
-                editors.clear()
-                root?.recycle()
-                root = targetRoot(packageName)
-                    ?: run {
-                        diagnostic("CHATGPT_FOCUSED_INSERTION_FAILED reason=ROOT_LOST_AFTER_FOCUS")
-                        return false
-                    }
-                collectEditableNodes(root!!, packageName, editors)
-                editor = selectChatGptEditor(editors)
+                // Focusing may replace the Compose editor and its containing tree.
+                // Always discard old nodes and reacquire the unique focused editor.
+                editor = reacquireEditor()
                     ?: run {
                         diagnostic("CHATGPT_FOCUSED_INSERTION_FAILED reason=EDITOR_LOST_AFTER_FOCUS")
                         return false
@@ -251,24 +268,55 @@ internal class FocusedComposerTextInserter(
                     val args = Bundle().apply {
                         putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
                     }
-                    if (!editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                    val accepted = editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                    diagnostic(
+                        "CHATGPT_SET_TEXT_ATTEMPT accepted=$accepted focused=${editor.isFocused} " +
+                            "class=${editor.className} editors=${editors.size}"
+                    )
+                    if (!accepted) {
                         diagnostic("CHATGPT_FOCUSED_INSERTION_FAILED reason=SET_TEXT_REJECTED")
                         return false
                     }
                 }
             }
 
-            // SET_TEXT may trigger another Compose redraw. Verify against a new tree.
-            editors.forEach { runCatching { it.recycle() } }
-            editors.clear()
-            root?.recycle()
-            root = targetRoot(packageName)
+            // Compose can acknowledge SET_TEXT before publishing the new value to
+            // Accessibility. Verify from a newly acquired tree, then make one safe
+            // retry only if the editor is still empty. Never overwrite a new draft.
+            editor = reacquireEditor()
                 ?: run {
                     diagnostic("CHATGPT_FOCUSED_INSERTION_FAILED reason=ROOT_LOST_AFTER_INSERT")
                     return false
                 }
-            collectEditableNodes(root!!, packageName, editors)
-            val matchingDrafts = editors.count { composerText(it, packageName) == text }
+            var matchingDrafts = editors.count { composerText(it, packageName) == text }
+            if (matchingDrafts == 0) {
+                current = composerText(editor, packageName)
+                if (!current.isNullOrEmpty() && current != text) {
+                    diagnostic("CHATGPT_FOCUSED_INSERTION_FAILED reason=DRAFT_CHANGED_BEFORE_RETRY")
+                    return false
+                }
+                if (current != text) {
+                    val retryArgs = Bundle().apply {
+                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                    }
+                    val retryAccepted = editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, retryArgs)
+                    diagnostic(
+                        "CHATGPT_SET_TEXT_RETRY accepted=$retryAccepted focused=${editor.isFocused} " +
+                            "class=${editor.className} editors=${editors.size}"
+                    )
+                    if (!retryAccepted) {
+                        diagnostic("CHATGPT_FOCUSED_INSERTION_FAILED reason=SET_TEXT_RETRY_REJECTED")
+                        return false
+                    }
+                    editor = reacquireEditor()
+                        ?: run {
+                            diagnostic("CHATGPT_FOCUSED_INSERTION_FAILED reason=ROOT_LOST_AFTER_RETRY")
+                            return false
+                        }
+                    matchingDrafts = editors.count { composerText(it, packageName) == text }
+                }
+            }
+
             if (matchingDrafts != 1) {
                 diagnostic("CHATGPT_FOCUSED_INSERTION_FAILED reason=VERIFY_MISMATCH matches=$matchingDrafts editors=${editors.size}")
                 return false
@@ -583,20 +631,11 @@ internal class FocusedComposerTextInserter(
                 .replace(Regex("\\s+"), " ")
                 .trim()
         }
-        val explicitLabel = labels.any { label ->
-            label in SEND_LABELS ||
-                label.startsWith("send ") ||
-                label.endsWith(" send") ||
-                label.contains("send message") ||
-                label.contains("send prompt")
-        }
+        val explicitLabel = labels.any(::isExplicitSendLabel)
         val resourceId = runCatching {
             node.viewIdResourceName.orEmpty().lowercase()
         }.getOrDefault("")
-        val explicitResourceId = resourceId.substringAfterLast('/').let { id ->
-            id == "send" || id == "send_button" || id == "sendbutton" ||
-                id.endsWith("_send") || id.endsWith("_send_button")
-        }
+        val explicitResourceId = isExplicitSendResourceId(resourceId.substringAfterLast('/'))
         return explicitLabel || explicitResourceId
     }
 
