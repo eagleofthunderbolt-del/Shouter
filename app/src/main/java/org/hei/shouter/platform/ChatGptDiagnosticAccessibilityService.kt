@@ -94,10 +94,13 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         stopPeriodicScreenInspection()
         val task = object : Runnable {
             override fun run() {
-                if (!::preferences.isInitialized || !preferences.masterEnabled()) return
-                inspectCurrentScreenForCommands()
-                val interval = (1000L / preferences.accessibilityEventsPerSecond().coerceIn(1, 30))
-                screenInspectionHandler.postDelayed(this, interval)
+                if (::preferences.isInitialized && preferences.masterEnabled()) {
+                    inspectCurrentScreenForCommands()
+                }
+                if (::preferences.isInitialized) {
+                    val interval = 1000L / preferences.accessibilityEventsPerSecond().coerceIn(1, 30)
+                    screenInspectionHandler.postDelayed(this, interval)
+                }
             }
         }
         screenInspectionRunnable = task
