@@ -1,6 +1,9 @@
 package org.hei.shouter
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -129,6 +132,21 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             }
         })
+        content.addView(Button(this).apply {
+            text = "Enable notifications"
+            setOnClickListener {
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+                } else {
+                    startActivity(
+                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    )
+                }
+            }
+        })
 
         status = TextView(this).apply { textSize = 14f; setPadding(0, 24, 0, 0) }
         content.addView(status)
@@ -161,6 +179,23 @@ class MainActivity : Activity() {
         renderControls()
         if (migration is ShouterRuntimePreferences.MigrationResult.Failed) {
             showError("Legacy settings migration failed. Shouter remains OFF.")
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_NOTIFICATIONS) {
+            Toast.makeText(
+                this,
+                if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+                    "Notifications enabled" else "Notifications not granted",
+                Toast.LENGTH_SHORT
+            ).show()
+            renderControls()
         }
     }
 
@@ -256,7 +291,7 @@ class MainActivity : Activity() {
             "CONTENT_CHANGE_TYPE_TEXT ($value)"
         } else value.toString()
 
-    private fun showError(message: String?) {
+    private companion object { const val REQUEST_NOTIFICATIONS = 7302 }\n\n    private fun showError(message: String?) {
         if (::status.isInitialized) status.text = "Could not save setting: ${message ?: "unknown error"}"
     }
 }
