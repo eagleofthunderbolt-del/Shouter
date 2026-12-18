@@ -268,8 +268,12 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                         schedulePendingCommand(key, ORIGIN_WINDOW_RETRY_DELAY_MS)
                         return@Runnable
                     }
+                    // Retry only when insertion itself was not confirmed. SEND_NOT_CONFIRMED
+                    // means the Send click was already dispatched; the inserter owns
+                    // pending-send verification and must never be driven through another
+                    // activation retry.
                     val activationNeedsRetry = isActivationCommand &&
-                        (outcome.contains("COMPOSER_TEXT_NOT_CONFIRMED") || outcome.contains("SEND_NOT_CONFIRMED"))
+                        shouldRetryChatGptActivation(outcome)
                     val retryCount = activationRetryCountByExecutionId[envelope.executionId] ?: 0
                     if (activationNeedsRetry && retryCount < MAX_CHATGPT_ACTIVATION_RETRIES &&
                         envelope.origin == CommandOrigin.CHATGPT_ANDROID && preferences.masterEnabled()) {
@@ -930,3 +934,7 @@ internal fun isFailureDiagnosticOutcome(outcome: String): Boolean {
         "CANCELLED:", "EXCEPTION:"
     ).any { marker -> value.contains(marker) }
 }
+
+
+internal fun shouldRetryChatGptActivation(outcome: String): Boolean =
+    outcome.contains("COMPOSER_TEXT_NOT_CONFIRMED")
