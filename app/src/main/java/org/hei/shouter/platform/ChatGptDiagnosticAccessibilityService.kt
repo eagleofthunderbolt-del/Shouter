@@ -465,8 +465,10 @@ object DiagnosticObserverStatus {
         bypassDelay: Boolean = false
     ) {
         val previous = lastObservationAtMillis
-        if (!bypassDelay && previous != null && observedAtMillis - previous < minimumObservationDelayMillis) return
-        lastObservationAtMillis = observedAtMillis
+        if (!bypassDelay) {
+            if (previous != null && observedAtMillis - previous < minimumObservationDelayMillis) return
+            lastObservationAtMillis = observedAtMillis
+        }
         observations += DiagnosticObservation(packageName ?: "unknown", eventType, contentChangeTypes,
             observedAtMillis, outcome, observedText?.let(::boundedTextPreview), textSource)
         while (observations.size > maxObservations) observations.removeAt(0)
