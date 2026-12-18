@@ -18,10 +18,10 @@ class DiagnosticObservationLogTest {
         assertEquals(500, observations.size)
         assertEquals("com.openai.chatgpt", observations.first().packageName)
         assertEquals(100L, observations.first().observedAtMillis)
-        assertEquals(399L, observations.last().observedAtMillis)
+        assertEquals(599L, observations.last().observedAtMillis)
         assertEquals("NO_COMMAND", observations.last().outcome)
         assertEquals(listOf("observed-100"), observations.first().observedTexts)
-        assertEquals(listOf("observed-399"), observations.last().observedTexts)
+        assertEquals(listOf("observed-599"), observations.last().observedTexts)
         DiagnosticObserverStatus.clearHistory()
     }
 
