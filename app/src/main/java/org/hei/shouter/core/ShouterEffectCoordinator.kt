@@ -172,14 +172,16 @@ class ShouterEffectCoordinator(
             return ShouterEffectResult.DuplicateCommand
         }
         val result = execute(command, origin)
-        // A busy composer is temporary: keep this activation command eligible for
-        // another periodic scan after the user clears their draft. Do not consume
-        // the dedupe identity until insertion can actually proceed.
-        val retryWhenComposerBusy =
+        // Do not consume an activation command until the send is confirmed in the
+        // originating UI. Failed targeting, insertion, or send attempts remain retryable.
+        val retryUntilSendConfirmed =
             command.action == ShouterAction.INSERT_ACTIVATION_TEXT &&
                 result is ShouterEffectResult.ComposerInsertionRequested &&
-                result.outcome in setOf(ComposerRequestOutcome.COMPOSER_NOT_EMPTY, ComposerRequestOutcome.SEND_NOT_CONFIRMED)
-        if (!retryWhenComposerBusy) {
+                result.outcome !in setOf(
+                    ComposerRequestOutcome.SENT,
+                    ComposerRequestOutcome.SEND_ACTION_DISPATCHED
+                )
+        if (!retryUntilSendConfirmed) {
             recentCommandEffects[identity] = observedAtMillis
             val cutoff = observedAtMillis - COMMAND_DEDUPE_WINDOW_MILLIS
             recentCommandEffects.entries.removeAll { it.value < cutoff }
