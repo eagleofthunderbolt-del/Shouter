@@ -219,9 +219,16 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 val activePackage = try { activeRoot?.packageName?.toString() } catch (_: RuntimeException) { null }
                 val expectedWindowId = key.substringAfterLast(':').toIntOrNull()
                 val activeWindowId = try { activeRoot?.windowId } catch (_: RuntimeException) { null }
-                val targetStillActive = activeRoot != null &&
+                val sameOriginWindow = activeRoot != null &&
                     activePackage == envelope.origin.packageName &&
                     (expectedWindowId == null || activeWindowId == expectedWindowId)
+                // Intentional ChatGPT-to-Chrome handoff: only allow the active Chrome
+                // window when its browser URL bar proves it is chatgpt.com / chat.openai.com.
+                val verifiedChromeHandoff = activeRoot != null &&
+                    envelope.origin == CommandOrigin.CHATGPT_ANDROID &&
+                    activePackage == DiagnosticObservationGate.CHROME_PACKAGE &&
+                    composerInserter.isChatGptChromeWindow(activeRoot)
+                val targetStillActive = sameOriginWindow || verifiedChromeHandoff
                 activeRoot?.let(::releaseSourceNode)
                 if (!targetStillActive) {
                     DiagnosticObserverStatus.recordObservation(
@@ -235,10 +242,13 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 pendingCommandEnvelopes.remove(key)
                 pendingCommandIdentityByWindow.remove(key)
                 if (preferences.masterEnabled()) {
-                    val outcome = executeIfNeeded(envelope)
+                    val executionEnvelope = if (verifiedChromeHandoff) {
+                        envelope.copy(origin = CommandOrigin.CHROME_ANDROID)
+                    } else envelope
+                    val outcome = executeIfNeeded(executionEnvelope)
                     if ((envelope.command as? CommandParseResult.Recognized)?.action == ShouterAction.INSERT_ACTIVATION_TEXT ||
                         (envelope.command as? CommandParseResult.Recognized)?.action == ShouterAction.NOTIFY_BUT_CONTINUE) {
-                        lastActivationEnvelopeByPackage[envelope.origin.packageName] = envelope
+                        lastActivationEnvelopeByPackage[executionEnvelope.origin.packageName] = executionEnvelope
                     }
                     val isActivationCommand =
                         (envelope.command as? CommandParseResult.Recognized)?.action == ShouterAction.INSERT_ACTIVATION_TEXT
