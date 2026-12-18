@@ -162,6 +162,26 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         val envelope = pendingCommandEnvelopes[key] ?: return
         val task = Runnable {
             if (pendingCommandEnvelopes[key] == envelope) {
+                // A delayed command belongs to the exact package/window that exposed it.
+                // Do not let an app switch (or a different Chrome/GPT window) redirect it.
+                val activeRoot = try { rootInActiveWindow } catch (_: RuntimeException) { null }
+                val activePackage = try { activeRoot?.packageName?.toString() } catch (_: RuntimeException) { null }
+                val expectedWindowId = key.substringAfterLast(':').toIntOrNull()
+                val activeWindowId = try { activeRoot?.windowId } catch (_: RuntimeException) { null }
+                val targetStillActive = activeRoot != null &&
+                    activePackage == envelope.origin.packageName &&
+                    (expectedWindowId == null || activeWindowId == expectedWindowId)
+                activeRoot?.let(::releaseSourceNode)
+                if (!targetStillActive) {
+                    DiagnosticObserverStatus.recordObservation(
+                        envelope.origin.packageName, envelope.eventType, 0, System.currentTimeMillis(),
+                        "DELAYED_COMMAND_HELD: ORIGIN_WINDOW_NOT_ACTIVE; retrying without changing target",
+                        textSource = "DELAYED_COMMAND"
+                    )
+                    schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
+                    return@Runnable
+                }
+
                 pendingCommandRunnables.remove(key)
                 pendingCommandEnvelopes.remove(key)
                 pendingCommandIdentityByWindow.remove(key)
