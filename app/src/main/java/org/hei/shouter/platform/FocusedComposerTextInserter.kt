@@ -432,7 +432,7 @@ internal class FocusedComposerTextInserter(
                 visited > MAX_NODES -> FreshSendResult.NOT_FOUND
                 candidates.isEmpty() -> FreshSendResult.NOT_FOUND
                 candidates.size != 1 -> FreshSendResult.AMBIGUOUS
-                candidates.values.single().let { target ->
+                else -> candidates.values.single().let { target ->
                     val bounds = Rect()
                     runCatching { target.getBoundsInScreen(bounds) }
                     val dispatched = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
@@ -442,7 +442,6 @@ internal class FocusedComposerTextInserter(
                     )
                     if (dispatched) FreshSendResult.CLICK_DISPATCHED else FreshSendResult.CLICK_FAILED
                 }
-                else -> FreshSendResult.CLICK_FAILED
             }
         } finally {
             candidates.values.forEach { runCatching { it.recycle() } }
