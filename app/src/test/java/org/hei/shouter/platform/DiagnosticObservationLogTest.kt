@@ -104,6 +104,21 @@ class DiagnosticObservationLogTest {
         }
     }
     @Test
+    fun duplicateFailureArchiveEntriesAreSuppressedOnlyWithinTwoSeconds() {
+        val first = DiagnosticObservation(
+            "com.openai.chatgpt", 2048, 0, 10_000L,
+            "SEND_NOT_CONFIRMED", textSource = "DELAYED_COMMAND"
+        )
+        val repeat = first.copy(observedAtMillis = 11_500L)
+        val later = first.copy(observedAtMillis = 12_500L)
+        val changed = first.copy(outcome = "SEND_FAILED", observedAtMillis = 10_100L)
+
+        assertTrue(isDuplicateFailureDiagnostic(first, repeat))
+        assertTrue(!isDuplicateFailureDiagnostic(first, later))
+        assertTrue(!isDuplicateFailureDiagnostic(first, changed))
+    }
+
+    @Test
     fun chatGptActivationRetriesOnlyWhenComposerInsertionWasNotConfirmed() {
         assertTrue(shouldRetryChatGptActivation("COMPOSER_TEXT_NOT_CONFIRMED"))
         assertTrue(!shouldRetryChatGptActivation("SEND_NOT_CONFIRMED"))
@@ -113,7 +128,8 @@ class DiagnosticObservationLogTest {
     @Test
     fun failureClassifierKeepsDeliveryFailuresButIgnoresNormalRecognition() {
         assertTrue(isFailureDiagnosticOutcome("COMPOSER_TEXT_NOT_CONFIRMED"))
-        assertTrue(isFailureDiagnosticOutcome("SEND_VERIFICATION: draftStillPresent=true"))
+        assertTrue(!isFailureDiagnosticOutcome("SEND_VERIFICATION package=com.openai.chatgpt draftStillPresent=true transcriptMatch=false editors=1"))
+        assertTrue(isFailureDiagnosticOutcome("SEND_NOT_CONFIRMED"))
         assertTrue(isFailureDiagnosticOutcome("NO_EDITABLE_COMPOSER"))
         assertTrue(isFailureDiagnosticOutcome("DELAYED_COMMAND_EXECUTION: SEND FAILED"))
         assertTrue(!isFailureDiagnosticOutcome("NO_COMMAND"))
