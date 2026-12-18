@@ -166,7 +166,7 @@ class ShouterRuntimePreferences(context: Context) {
         private const val MAX_ACTIVATION_TEXT_LENGTH = 1000
         const val DEFAULT_OBSERVATION_CAP = 250
         const val DEFAULT_DIAGNOSTIC_DELAY = 1000
-        const val DEFAULT_ACCESSIBILITY_FREQUENCY = 30
+        const val DEFAULT_ACCESSIBILITY_FREQUENCY = 1
         private const val KEY_MIGRATION_DONE = "legacy_migration_done"
         private const val KEY_CONSENT_GATE_REMOVAL_MIGRATED = "consent_gate_removal_migrated"
         private const val LEGACY_PREFS = "shouter_owner_control"
