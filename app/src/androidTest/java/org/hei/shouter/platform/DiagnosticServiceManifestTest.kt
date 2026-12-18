@@ -210,7 +210,7 @@ class DiagnosticServiceManifestTest {
 
 
     @Test
-    fun copyDiagnosticsButtonCopiesParserOutcomeWithoutMessageText() {
+    fun copyDiagnosticsButtonIncludesCapturedObservationText() {
         resetOwnerPreferences()
         val activity = instrumentation.startActivitySync(
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
