@@ -21,6 +21,7 @@ import android.widget.TextView
 import java.text.DateFormat
 import java.util.Date
 import org.hei.shouter.platform.DiagnosticObserverStatus
+import org.hei.shouter.platform.ConversationHistoryRecorder
 import org.hei.shouter.platform.ShouterRuntimePreferences
 
 /** Owner settings surface. Accessibility permission is always enabled manually by the Owner. */
@@ -207,7 +208,9 @@ class MainActivity : Activity() {
             append(if (DiagnosticObserverStatus.serviceConnected) "connected" else "not connected")
             append("\nRecent observations: ")
             append(DiagnosticObserverStatus.observationsSnapshot().size)
-            append("\nCopy diagnostics includes observed text; review carefully before sharing.")
+            append("\nConversation history folder: ")
+            append(ConversationHistoryRecorder(this).historyDirectory().absolutePath)
+            append("\nHistory is stored locally in separate ChatGPT Android and Chrome files.")
         }
         rendering = false
     }
