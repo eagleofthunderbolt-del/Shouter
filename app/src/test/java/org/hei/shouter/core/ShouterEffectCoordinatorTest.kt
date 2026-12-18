@@ -40,7 +40,7 @@ class ShouterEffectCoordinatorTest {
 
     private class FakeComposer : ShouterComposerPort {
         val requests = mutableListOf<String>()
-        var outcome = ComposerRequestOutcome.ACCEPTED
+        var outcome = ComposerRequestOutcome.SENT
         var throwOnRequest = false
         override fun requestTextInsertion(text: String): ComposerRequestOutcome {
             requests += text
@@ -95,7 +95,7 @@ class ShouterEffectCoordinatorTest {
         val composer = object : ShouterOriginAwareComposerPort {
             override fun requestTextInsertion(text: String, origin: CommandOrigin): ComposerRequestOutcome {
                 observedOrigins += origin
-                return ComposerRequestOutcome.ACCEPTED
+                return ComposerRequestOutcome.SENT
             }
         }
         val fixture = Fixture()
@@ -115,7 +115,7 @@ class ShouterEffectCoordinatorTest {
             16
         )
         val result = coordinator.process(envelope)
-        assertEquals(ShouterEffectResult.ComposerInsertionRequested(ComposerRequestOutcome.ACCEPTED), result.result)
+        assertEquals(ShouterEffectResult.ComposerInsertionRequested(ComposerRequestOutcome.SENT), result.result)
         assertEquals(listOf(CommandOrigin.CHROME_ANDROID), observedOrigins)
     }
 
@@ -167,7 +167,7 @@ class ShouterEffectCoordinatorTest {
         assertTrue(fixture.composer.requests.isEmpty())
     }
 
-    @Test fun activationCommandRequestsExactComposerTextWithoutSending() {
+    @Test fun activationCommandRequestsExactComposerTextAndSend() {
         val fixture = Fixture()
         val result = fixture.coordinator.process {
             ConversationCaptureResult.Complete("//Shouter-ImDeactivating")
