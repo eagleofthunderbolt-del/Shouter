@@ -155,15 +155,20 @@ internal class FocusedComposerTextInserter(
                 return ComposerRequestOutcome.COMPOSER_NOT_EMPTY
             }
 
-            // Reuse only our exact activation draft. Never overwrite another draft.
+            // Native ChatGPT needs a focused Compose editor before SET_TEXT is reliable.
+            // Keep the browser-specific insertion paths unchanged.
             if (!canReuseComposerDraft(existingText, text)) {
-                val args = Bundle().apply {
-                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-                }
-                if (!target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-                    if (origin.packageName != CHATGPT_PACKAGE ||
-                        !tryChatGptAccessibilityInsertion(text, origin.packageName)
-                    ) return ComposerRequestOutcome.INSERTION_FAILED
+                if (origin.packageName == CHATGPT_PACKAGE) {
+                    if (!tryChatGptAccessibilityInsertion(text, origin.packageName)) {
+                        return ComposerRequestOutcome.INSERTION_FAILED
+                    }
+                } else {
+                    val args = Bundle().apply {
+                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                    }
+                    if (!target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                        return ComposerRequestOutcome.INSERTION_FAILED
+                    }
                 }
             }
 
@@ -296,18 +301,33 @@ internal class FocusedComposerTextInserter(
             }
 
             if (current != text) {
-                // Keep the IME closed: do not click or focus the composer. The
-                // native ChatGPT editor accepts SET_TEXT asynchronously on this
-                // Android build, so verification below waits for its published value.
-                diagnostic(
-                    "CHATGPT_INPUT_FOCUS_SKIPPED reason=KEEP_IME_CLOSED " +
-                        "focused=${editor.isFocused} class=${editor.className}"
-                )
-                if (!setText(editor, "initial")) {
+                // ChatGPT's native Compose editor did not publish SET_TEXT while
+                // unfocused on the tested Android 12 device. Request input focus,
+                // reacquire the node because Compose may replace it, then insert.
+                if (!editor.isFocused) {
+                    val focusAccepted = runCatching {
+                        editor.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                    }.getOrDefault(false)
+                    diagnostic(
+                        "CHATGPT_INPUT_FOCUS_REQUEST accepted=$focusAccepted " +
+                            "focusedBefore=false class=${editor.className}"
+                    )
+                    editor = reacquireEditor()
+                        ?: run {
+                            diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=EDITOR_LOST_AFTER_FOCUS")
+                            return false
+                        }
+                    current = composerText(editor, packageName)
+                    if (!current.isNullOrEmpty() && current != text) {
+                        diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=DRAFT_CHANGED_AFTER_FOCUS")
+                        return false
+                    }
+                }
+                if (current != text && !setText(editor, "initial")) {
                     diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=SET_TEXT_REJECTED")
                     return false
                 }
-                if (!awaitExactDraft("initial")) {
+                if (current != text && !awaitExactDraft("initial")) {
                     editor = reacquireEditor()
                         ?: run {
                             diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=ROOT_LOST_AFTER_INSERT")
@@ -373,7 +393,32 @@ internal class FocusedComposerTextInserter(
             editor.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
         }.getOrDefault(false)
         diagnostic("CHATGPT_IME_SEND_ACTION accepted=$accepted exactDraftMatches=$exactDraftMatches")
-        return if (accepted) FreshSendResult.CLICK_DISPATCHED else FreshSendResult.CLICK_FAILED
+        if (accepted) {
+            hideChatGptKeyboardIfVisible()
+            return FreshSendResult.CLICK_DISPATCHED
+        }
+        return FreshSendResult.CLICK_FAILED
+    }
+
+    /** Hide the keyboard only when Android exposes an actual input-method window. */
+    private fun hideChatGptKeyboardIfVisible() {
+        val imeVisible = runCatching {
+            service.windows.any { window ->
+                try {
+                    window.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD
+                } finally {
+                    window.recycle()
+                }
+            }
+        }.getOrDefault(false)
+        if (!imeVisible) {
+            diagnostic("CHATGPT_IME_HIDE_SKIPPED reason=NO_INPUT_METHOD_WINDOW")
+            return
+        }
+        val hidden = runCatching {
+            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        }.getOrDefault(false)
+        diagnostic("CHATGPT_IME_HIDE_ACTION visible=true accepted=$hidden")
     }
 
     private fun isSendConfirmedAfterClick(
@@ -810,7 +855,7 @@ internal class FocusedComposerTextInserter(
 
     companion object {
         private const val MAX_PENDING_SEND_OCCURRENCES = 64
-        private const val CHATGPT_DRAFT_VERIFY_ATTEMPTS = 12
+        private const val CHATGPT_DRAFT_VERIFY_ATTEMPTS = 24
         private const val CHATGPT_DRAFT_VERIFY_INTERVAL_MS = 150L
         private const val MAX_NODES = 3000
         private const val MAX_DIAGNOSTIC_CANDIDATES = 12
