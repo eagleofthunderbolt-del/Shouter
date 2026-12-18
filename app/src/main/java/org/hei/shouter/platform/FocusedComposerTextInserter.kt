@@ -114,14 +114,15 @@ internal class FocusedComposerTextInserter(
             var matchingDrafts = emptyList<AccessibilityNodeInfo>()
             do {
                 freshRoot?.recycle()
-                freshRoot = targetRoot(origin.packageName)
+                val currentRoot = targetRoot(origin.packageName)
                     ?: return ComposerRequestOutcome.INSERTION_FAILED
-                if (freshRoot.packageName?.toString() != origin.packageName) {
+                freshRoot = currentRoot
+                if (currentRoot.packageName?.toString() != origin.packageName) {
                     return ComposerRequestOutcome.ORIGIN_WINDOW_MISMATCH
                 }
                 freshEditors.forEach { runCatching { it.recycle() } }
                 freshEditors.clear()
-                collectEditableNodes(freshRoot, origin.packageName, freshEditors)
+                collectEditableNodes(currentRoot, origin.packageName, freshEditors)
                 // Match the exact inserted value, not whichever editor is currently bottommost.
                 matchingDrafts = freshEditors.filter { composerText(it, origin.packageName) == text }
                 if (matchingDrafts.size == 1 || matchingDrafts.size > 1) break
