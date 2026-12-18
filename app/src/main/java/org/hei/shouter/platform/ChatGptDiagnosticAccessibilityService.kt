@@ -247,36 +247,16 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 observedAtMillis, sourceFailure + "; EVENT_TEXT_EMPTY")
             return null
         }
-        val envelopes = mutableListOf<CommandEnvelope>()
-        val parsed = mutableListOf<CommandParseResult>()
-        var oversized = 0
-        items.forEach { item ->
-            if (item.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) oversized++
-            else {
-                val envelope = parseEnvelope(packageName, eventType, contentChangeTypes, observedAtMillis, item)
-                if (envelope != null) {
-                    parsed += envelope.command
-                    if (envelope.command is CommandParseResult.Recognized) envelopes += envelope
-                }
-            }
+        val candidates = items.filter {
+            it.length <= ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS
         }
-        val unique = envelopes.distinctBy {
-            val c = it.command as CommandParseResult.Recognized
-            Triple(c.commandToken, c.action, c.payload)
+        val results = candidates.mapNotNull {
+            processObservedEnvelope(
+                packageName, eventType, contentChangeTypes, observedAtMillis, it,
+                textSource = "ACCESSIBILITY_EVENT_TEXT", windowId = event.windowId
+            )
         }
-        val outcome = when {
-            unique.size == 1 -> "EVENT_TEXT_ITEMS (" + items.size + "; parsed independently): " +
-                describe(unique.single().command) + executeIfNeeded(unique.single())
-            unique.size > 1 -> "EVENT_TEXT_ITEMS_AMBIGUOUS: " + unique.size + " different commands recognized"
-            oversized == items.size -> "EVENT_TEXT_ITEMS_TOO_LARGE: all " + items.size + " items exceed 100,000 characters"
-            else -> sourceFailure + "; EVENT_TEXT_ITEMS_NO_COMMAND (items=" + items.size + ", oversized=" + oversized + ")" +
-                (parsed.filterIsInstance<CommandParseResult.Rejected>().firstOrNull()?.let { "; " + describe(it) } ?: "")
-        }
-        DiagnosticObserverStatus.recordObservation(
-            packageName, eventType, contentChangeTypes, observedAtMillis, outcome,
-            observedText = items.joinToString("\n"), textSource = "ACCESSIBILITY_EVENT_TEXT"
-        )
-        return unique.singleOrNull()?.command
+        return results.lastOrNull()
     }
 
     private fun processObservedEnvelope(
@@ -287,7 +267,6 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     ): CommandParseResult? {
         val snapshot = text.toString()
         val key = "${packageName ?: "unknown"}:$windowId"
-        val commandLine = snapshot.lineSequence().lastOrNull { it.startsWith("//Shouter-") }
         val result = parser.parseBottommost(snapshot)
         if (result !is CommandParseResult.Recognized) {
             lastCommandIdentityByWindow.remove(key)
@@ -297,7 +276,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             )
             return result
         }
-        val identity = commandLine ?: result.commandToken
+        val identity = result.commandToken + "\u0000" + (result.payload ?: "")
         val duplicate = lastCommandIdentityByWindow[key] == identity
         lastCommandIdentityByWindow[key] = identity
         val origin = CommandOrigin.fromPackageName(packageName)
