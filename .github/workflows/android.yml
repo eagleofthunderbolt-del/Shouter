@@ -87,19 +87,7 @@ jobs:
           disable-animations: true
           disable-linux-hw-accel: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: |
-            for attempt in 1 2 3; do
-              echo "Android instrumentation test attempt $attempt/3"
-              if gradle --no-daemon connectedDebugAndroidTest; then
-                exit 0
-              fi
-              if [ "$attempt" -lt 3 ]; then
-                echo "Gradle dependency resolution or test execution failed; retrying in 15 seconds."
-                sleep 15
-              fi
-            done
-            echo "::error::Android instrumentation tests failed after 3 attempts."
-            exit 1
+          script: bash scripts/run-emulator-tests.sh
       - name: Upload emulator instrumentation results
         if: always()
         uses: actions/upload-artifact@v4
