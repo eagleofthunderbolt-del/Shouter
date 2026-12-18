@@ -4,8 +4,8 @@
 
 Shouter recognizes explicit commands from ChatGPT Android (com.openai.chatgpt) and Chrome (com.android.chrome).
 
-- It listens for TYPE_WINDOW_CONTENT_CHANGED with the text-change flag and TYPE_VIEW_TEXT_CHANGED.
-- For each eligible event, it reads the text of that event's source node only when the source is non-editable. Editable composer sources are ignored so a command is not executed while the Owner is still typing it. If the source is unavailable on TYPE_VIEW_TEXT_CHANGED, event text-item fallback is skipped because it cannot distinguish live composer text from posted content. For other supported event types, fallback text items are parsed independently.
+- It listens for all TYPE_WINDOW_CONTENT_CHANGED subtypes and TYPE_VIEW_TEXT_CHANGED. Posted chat messages may be announced as subtree or other content changes rather than the text-change subtype alone.
+- For each eligible event, it reads the text of that event's source node only when the source is non-editable. Editable composer sources are ignored so a command is not executed while the Owner is still typing it. If the source is unavailable on TYPE_VIEW_TEXT_CHANGED, event text-item fallback is skipped because it cannot distinguish live composer text from posted content. For TYPE_WINDOW_CONTENT_CHANGED events, fallback text items are parsed independently when the source is unavailable.
 - It checks only the changed source node's editable flag to prevent commands from being executed while they are being typed. It does not manually walk child/sibling nodes, join event text items, combine separate events, reconstruct conversations, or capture screenshots. For context-window recovery only, it performs two targeted text lookups in the active window for the exact labels "Context window full" and "New chat".
 - For this development stage, the source-node text and each individual event text item are also retained in process memory with their observation. Each item is capped at 100,000 characters and marked if truncated. This is temporary diagnostic capture, not persistent storage.
 - The parser requires a complete active command line at column zero in one source-node value or one event text item. Items are never joined. If one event contains multiple different recognized commands, that event is rejected as ambiguous.
@@ -55,7 +55,7 @@ Instrumentation and JVM tests cover:
 - AccessibilityService registration, event subscriptions, package allowlist, and Owner controls.
 - Master gating and fresh-install OFF defaults, with no in-app Accessibility consent gate.
 - Independent event-text-item parsing, including multiple items without joining, plus empty and unsupported-event rejection.
-- Exact command parsing, package/event filtering, and command-origin propagation.
+- Exact command parsing across window-content-change subtypes, package/event filtering, and command-origin propagation.
 - Focused composer eligibility: same originating package, editable, focused, empty, and readable input only.
 - Effect-coordinator routing of the exact activation text and the SENT outcome.
 - NotifyOwner disabling Master after posted, denied, failed, or thrown notification attempts.
