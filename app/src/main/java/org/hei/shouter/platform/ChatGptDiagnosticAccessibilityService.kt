@@ -79,16 +79,10 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             )
             return
         }
-        if (recoveryOutcome in setOf(
-                ContextWindowFullRecovery.Outcome.BUTTON_NOT_UNIQUE,
-                ContextWindowFullRecovery.Outcome.CLICK_REJECTED,
-                ContextWindowFullRecovery.Outcome.FAILED
-            )) {
-            DiagnosticObserverStatus.recordObservation(
-                packageName, eventType, contentChangeTypes, observedAt,
-                "CONTEXT_WINDOW_FULL_RECOVERY: " + recoveryOutcome
-            )
-        }
+        DiagnosticObserverStatus.recordObservation(
+            packageName, eventType, contentChangeTypes, observedAt,
+            "CONTEXT_WINDOW_FULL_RECOVERY: " + recoveryOutcome
+        )
         val result = try {
             recognizeChangedNode(event, packageName, eventType, contentChangeTypes, observedAt)
         } catch (_: RuntimeException) { DiagnosticObserverStatus.recordIgnored(); return }
