@@ -112,7 +112,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             // Text-change events commonly originate from the live composer while
             // the Owner is still typing the command. Never execute commands from
             // editable inputs; only a non-editable posted-message source qualifies.
-            if (source.isEditable) {
+            if (!CommandSourcePolicy.shouldParseSource(source.isEditable)) {
                 DiagnosticObserverStatus.recordObservation(
                     packageName, eventType, contentChangeTypes, observedAtMillis,
                     "EDITABLE_SOURCE_IGNORED"
