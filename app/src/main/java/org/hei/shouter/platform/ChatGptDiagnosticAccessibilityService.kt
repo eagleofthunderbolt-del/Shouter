@@ -71,7 +71,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         DiagnosticObserverStatus.recordMatchingEvent(packageName)
         val observedAt = System.currentTimeMillis()
         recordAccessibilityText(event, packageName, observedAt)
-        if (ContextWindowRecoveryPolicy.shouldInspectEvent(eventType)) {
+        if (ContextWindowRecoveryPolicy.shouldInspectEvent(eventType, contextWindowNoticeTexts(event))) {
             val recoveryOutcome = contextWindowRecovery.inspectAndRecover(packageName, event.windowId)
             if (recoveryOutcome == ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED) {
                 conversationRecorder.startNewConversation(packageName, System.currentTimeMillis())
@@ -90,6 +90,18 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             recognizeChangedNode(event, packageName, eventType, contentChangeTypes, observedAt)
         } catch (_: RuntimeException) { DiagnosticObserverStatus.recordIgnored(); return }
         if (result is CommandParseResult.Recognized) DiagnosticObserverStatus.recordRecognizedCommand(result.action)
+    }
+
+    private fun contextWindowNoticeTexts(event: AccessibilityEvent): List<CharSequence?> {
+        val texts = mutableListOf<CharSequence?>()
+        try { texts.addAll(event.text) } catch (_: RuntimeException) { }
+        val source = runCatching { event.source }.getOrNull()
+        if (source != null) {
+            try { texts += source.text } catch (_: RuntimeException) {
+                // A stale event source must not block normal command recognition.
+            } finally { releaseSourceNode(source) }
+        }
+        return texts
     }
 
     private fun recordAccessibilityText(
