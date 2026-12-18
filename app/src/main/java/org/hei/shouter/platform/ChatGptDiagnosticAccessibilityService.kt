@@ -67,8 +67,10 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         if (!::preferences.isInitialized || event == null) {
             DiagnosticObserverStatus.recordIgnored(); return
         }
-        if (!DiagnosticObservationGate.preferencesAllowObservation { preferences.masterEnabled() }) {
-            DiagnosticObserverStatus.recordIgnored(); return
+        if (!preferences.masterEnabled()) {
+            cancelPendingCommands("MASTER_OFF")
+            DiagnosticObserverStatus.recordIgnored()
+            return
         }
         val packageName: String?
         val eventType: Int
@@ -79,9 +81,23 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             contentChangeTypes = event.contentChangeTypes
         } catch (_: RuntimeException) { DiagnosticObserverStatus.recordIgnored(); return }
 
-        if (!DiagnosticObservationGate.accepts(true, packageName) ||
-            !DiagnosticEventTextReader.acceptsEvent(eventType, contentChangeTypes)) {
-            DiagnosticObserverStatus.recordIgnored(); return
+        if (!DiagnosticObservationGate.accepts(true, packageName)) {
+            DiagnosticObserverStatus.recordIgnored()
+            return
+        }
+        // Window-state events are the wake-up signal for a command held while another
+        // app/window was in front. Defer briefly so rootInActiveWindow reflects the
+        // completed focus transition, then resume only the exact originating window.
+        if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            screenInspectionHandler.postDelayed(
+                { resumePendingCommandForActiveWindow() },
+                WINDOW_FOCUS_SETTLE_DELAY_MS
+            )
+            return
+        }
+        if (!DiagnosticEventTextReader.acceptsEvent(eventType, contentChangeTypes)) {
+            DiagnosticObserverStatus.recordIgnored()
+            return
         }
         DiagnosticObserverStatus.recordMatchingEvent(packageName)
         val observedAt = System.currentTimeMillis()
@@ -101,6 +117,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             override fun run() {
                 if (::preferences.isInitialized && preferences.masterEnabled()) {
                     inspectCurrentScreenForCommands()
+                } else if (::preferences.isInitialized) {
+                    cancelPendingCommands("MASTER_OFF")
                 }
                 if (::preferences.isInitialized) {
                     val interval = 1000L / preferences.accessibilityEventsPerSecond().coerceIn(1, 30)
@@ -118,22 +136,78 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         cancelPendingCommands()
     }
 
-    private fun cancelPendingCommands() {
+    private fun cancelPendingCommands(reason: String? = null) {
+        if (reason != null) {
+            pendingCommandEnvelopes.values.forEach { envelope ->
+                DiagnosticObserverStatus.recordObservation(
+                    envelope.origin.packageName, envelope.eventType, 0, System.currentTimeMillis(),
+                    "PENDING_COMMAND_CANCELLED: $reason",
+                    textSource = "DELAYED_COMMAND"
+                )
+            }
+        }
         pendingCommandRunnables.values.forEach(screenInspectionHandler::removeCallbacks)
         pendingCommandRunnables.clear()
         pendingCommandIdentityByWindow.clear()
         pendingCommandEnvelopes.clear()
     }
 
+    /**
+     * A command that belongs to a background window stays pending without a timer.
+     * Android window-state events and the periodic active-tree scan call this method
+     * when focus returns. The exact window ID is required except for an intentional
+     * post-New-chat replay, whose key uses -1 as a same-package wildcard.
+     */
+    private fun resumePendingCommandForActiveWindow() {
+        if (!preferences.masterEnabled()) {
+            cancelPendingCommands("MASTER_OFF")
+            return
+        }
+        val root = try { rootInActiveWindow } catch (_: RuntimeException) { null } ?: return
+        try {
+            val packageName = try { root.packageName?.toString() } catch (_: RuntimeException) { null } ?: return
+            val windowId = try { root.windowId } catch (_: RuntimeException) { return }
+            resumePendingCommandForActiveWindow(packageName, windowId)
+        } finally {
+            releaseSourceNode(root)
+        }
+    }
+
+    private fun resumePendingCommandForActiveWindow(packageName: String?, windowId: Int) {
+        if (packageName.isNullOrBlank() || !preferences.masterEnabled()) return
+        val exactKey = "$packageName:$windowId"
+        val replayKey = "$packageName:-1"
+        val key = when {
+            pendingCommandEnvelopes.containsKey(exactKey) -> exactKey
+            pendingCommandEnvelopes.containsKey(replayKey) -> replayKey
+            else -> return
+        }
+        if (pendingCommandRunnables.containsKey(key)) return
+        val envelope = pendingCommandEnvelopes[key] ?: return
+        DiagnosticObserverStatus.recordObservation(
+            envelope.origin.packageName, envelope.eventType, 0, System.currentTimeMillis(),
+            "ORIGIN_WINDOW_REACTIVATED: RESUMING_PENDING_COMMAND",
+            textSource = "DELAYED_COMMAND"
+        )
+        schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
+    }
+
     private fun schedulePendingCommand(key: String, delayMillis: Long) {
         val envelope = pendingCommandEnvelopes[key] ?: return
+        if (!preferences.masterEnabled()) {
+            cancelPendingCommands("MASTER_OFF")
+            return
+        }
+        if (pendingCommandRunnables.containsKey(key)) return
         val task = Runnable {
             if (pendingCommandEnvelopes[key] == envelope) {
-                // Keep commands bound to the app that exposed them. Context recovery
-                // happens in that same app after the first injection attempt.
-
-                // A delayed command belongs to the exact package/window that exposed it.
-                // Do not let an app switch (or a different Chrome/GPT window) redirect it.
+                pendingCommandRunnables.remove(key)
+                if (!preferences.masterEnabled()) {
+                    cancelPendingCommands("MASTER_OFF")
+                    return@Runnable
+                }
+                // A command belongs to the exact package/window that exposed it.
+                // Never redirect it into whichever app happens to be active now.
                 val activeRoot = try { rootInActiveWindow } catch (_: RuntimeException) { null }
                 val activePackage = try { activeRoot?.packageName?.toString() } catch (_: RuntimeException) { null }
                 val expectedWindowId = key.substringAfterLast(':').toIntOrNull()
@@ -145,14 +219,12 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 if (!targetStillActive) {
                     DiagnosticObserverStatus.recordObservation(
                         envelope.origin.packageName, envelope.eventType, 0, System.currentTimeMillis(),
-                        "DELAYED_COMMAND_HELD: ORIGIN_WINDOW_NOT_ACTIVE; retrying without changing target",
+                        "DELAYED_COMMAND_HELD: ORIGIN_WINDOW_NOT_ACTIVE; waiting for window activation",
                         textSource = "DELAYED_COMMAND"
                     )
-                    schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
                     return@Runnable
                 }
 
-                pendingCommandRunnables.remove(key)
                 pendingCommandEnvelopes.remove(key)
                 pendingCommandIdentityByWindow.remove(key)
                 if (preferences.masterEnabled()) {
@@ -175,6 +247,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                         "DELAYED_COMMAND_EXECUTION: " + outcome,
                         textSource = if (delayMillis == CONTEXT_RECOVERY_SETTLE_DELAY_MS) "AFTER_CONTEXT_RECOVERY" else "DELAYED_COMMAND"
                     )
+                    if (!preferences.masterEnabled()) cancelPendingCommands("MASTER_OFF")
                 }
             }
         }
@@ -259,6 +332,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private fun inspectCurrentScreenForCommands() {
         val root = try { rootInActiveWindow } catch (_: RuntimeException) { null } ?: return
         val packageName = try { root.packageName?.toString() } catch (_: RuntimeException) { null }
+        resumePendingCommandForActiveWindow(packageName, root.windowId)
         if (!DiagnosticObservationGate.accepts(true, packageName)) {
             releaseSourceNode(root)
             return
@@ -406,6 +480,9 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         val alreadyPending = pendingCommandIdentityByWindow[key] == identity
         val origin = CommandOrigin.fromPackageName(packageName)
         val effect = if (duplicate || alreadyPending) {
+            if (alreadyPending && !pendingCommandRunnables.containsKey(key)) {
+                schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
+            }
             "; EFFECT_SKIPPED: SAME_BOTTOMMOST_COMMAND_IN_WINDOW"
         } else if (origin != null) {
             val envelope = CommandEnvelope(result, origin, observedAtMillis, eventType)
@@ -467,6 +544,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     companion object {
         private const val MAX_SCREEN_NODES = 3000
         private const val COMMAND_EXECUTION_DELAY_MS = 0L
+        private const val WINDOW_FOCUS_SETTLE_DELAY_MS = 100L
         private const val CONTEXT_RECOVERY_SETTLE_DELAY_MS = 1_000L
         private const val POST_INJECTION_CONTEXT_CHECK_DELAY_MS = 350L
         private const val CONTEXT_WINDOW_FULL_LABEL = "Context window full"
