@@ -14,10 +14,9 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private var autoFollowController: AutoFollowController? = null
     private val screenInspectionHandler = Handler(Looper.getMainLooper())
     private var screenInspectionRunnable: Runnable? = null
-    private val lastCommandIdentityByWindow = mutableMapOf<String, String>()
-    // Retain consumed occurrences, not just the latest one. A stale assistant echo
-    // can disappear behind a newer command and later reappear in a refreshed tree.
-    private val consumedCommandIdentitiesByWindow = mutableMapOf<String, LinkedHashSet<String>>()
+    // Fingerprint the complete visible snapshot, not a short text fragment. A newly
+    // appended command changes this fingerprint even when its command text is identical.
+    private val lastCommandSnapshotDigestByWindow = mutableMapOf<String, String>()
     private val pendingCommandIdentityByWindow = mutableMapOf<String, String>()
     private val pendingCommandRunnables = mutableMapOf<String, Runnable>()
     private val pendingCommandEnvelopes = mutableMapOf<String, CommandEnvelope>()
@@ -306,8 +305,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                         outcome.contains("SEND_ACTION_DISPATCHED") || outcome.contains("COMPOSER_INSERTION_AND_SEND: SENT")) {
                         // A final result consumes this occurrence. A retryable outcome stays
                         // pending under the original identity and execution ID.
-                        lastCommandIdentityByWindow[key] = commandIdentity
-                        rememberConsumedCommandIdentity(key, commandIdentity)
+                        lastCommandSnapshotDigestByWindow[key] = commandIdentity
                         activationRetryCountByExecutionId.remove(envelope.executionId)
                     }
                     DiagnosticObserverStatus.recordObservation(
@@ -365,8 +363,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 }
                 val outcome = contextWindowRecovery.inspectAndRecover(targetPackage, windowId)
                 if (outcome == ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED) {
-                    lastCommandIdentityByWindow.clear()
-                    consumedCommandIdentitiesByWindow.clear()
+                    lastCommandSnapshotDigestByWindow.clear()
                     conversationRecorder.startNewConversation(targetPackage, System.currentTimeMillis())
                     val replayKey = "$targetPackage:$windowId"
                     // Replay only the activation request. In particular, do not repeat
@@ -409,7 +406,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
 
     private fun pendingCommandIdentity(envelope: CommandEnvelope): String {
         val command = envelope.command as? CommandParseResult.Recognized
-        return command?.commandToken.orEmpty() + "\u0000" + (command?.payload ?: "")
+        return commandSnapshotDigest(command?.commandToken.orEmpty() + "\u0000" + (command?.payload ?: "") + "\u0000" + envelope.observedAtMillis)
     }
 
     /**
@@ -594,17 +591,10 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             )
             return result
         }
-        // Include nearby transcript context in the command identity. A later
-        // identical command is a new occurrence, while the same old assistant
-        // echo remains the same occurrence even if the tree briefly omits it.
-        val commandOffset = snapshot.lastIndexOf("//" + result.commandToken)
-        val commandContext = if (commandOffset >= 0) {
-            snapshot.substring((commandOffset - 160).coerceAtLeast(0), commandOffset).trim()
-        } else ""
-        val identity = result.commandToken + "\u0000" + (result.payload ?: "") +
-            "\u0000" + commandContext
-        val duplicate = lastCommandIdentityByWindow[key] == identity ||
-            consumedCommandIdentitiesByWindow[key]?.contains(identity) == true
+        // Use the entire window snapshot as the occurrence boundary. This avoids
+        // collisions caused by the former 160-character context window and allows
+        // consecutive identical commands to be recognised when a new message appears.
+        val identity = commandSnapshotDigest(snapshot)
         val alreadyPending = pendingCommandIdentityByWindow[key] == identity
         val origin = CommandOrigin.fromPackageName(packageName)
         val effect = if (duplicate || alreadyPending) {
@@ -635,8 +625,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
             "; COMMAND_SCHEDULED: IMMEDIATE"
         } else {
-            lastCommandIdentityByWindow[key] = identity
-            rememberConsumedCommandIdentity(key, identity)
+            lastCommandSnapshotDigestByWindow[key] = identity
             ""
         }
         DiagnosticObserverStatus.recordObservation(
@@ -648,13 +637,11 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         return result
     }
 
-    private fun rememberConsumedCommandIdentity(windowKey: String, identity: String) {
-        val identities = consumedCommandIdentitiesByWindow.getOrPut(windowKey) { linkedSetOf() }
-        identities += identity
-        while (identities.size > MAX_CONSUMED_COMMAND_IDENTITIES_PER_WINDOW) {
-            identities.remove(identities.first())
-        }
-    }
+    private fun commandSnapshotDigest(snapshot: String): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(snapshot.toByteArray(Charsets.UTF_8))
+            .joinToString("") { byte -> "%02x".format(byte) }
+
 
     private fun parseEnvelope(
         packageName: String?, eventType: Int, contentChangeTypes: Int,
@@ -696,7 +683,6 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val MAX_SCREEN_NODES = 3000
-        private const val MAX_CONSUMED_COMMAND_IDENTITIES_PER_WINDOW = 50
         private const val COMMAND_EXECUTION_DELAY_MS = 0L
         private const val CHATGPT_ACTIVATION_RETRY_DELAY_MS = 500L
         private const val MAX_CHATGPT_ACTIVATION_RETRIES = 3
