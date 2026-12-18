@@ -20,7 +20,8 @@ internal class FocusedComposerTextInserter(
     override fun requestTextInsertion(text: String, origin: CommandOrigin): ComposerRequestOutcome {
         var root: AccessibilityNodeInfo? = null
         var target: AccessibilityNodeInfo? = null
-        var sendControl: AccessibilityNodeInfo? = null
+        val editableCandidates = mutableListOf<AccessibilityNodeInfo>()
+        val sendCandidates = mutableListOf<AccessibilityNodeInfo>()
         return try {
             root = service.rootInActiveWindow
                 ?: return ComposerRequestOutcome.ROOT_UNAVAILABLE
@@ -28,8 +29,6 @@ internal class FocusedComposerTextInserter(
                 return ComposerRequestOutcome.ORIGIN_WINDOW_MISMATCH
             }
 
-            val editableCandidates = mutableListOf<AccessibilityNodeInfo>()
-            val sendCandidates = mutableListOf<AccessibilityNodeInfo>()
             var visited = 0
 
             fun walk(node: AccessibilityNodeInfo) {
@@ -65,8 +64,6 @@ internal class FocusedComposerTextInserter(
                 editableCandidates.isEmpty() -> return ComposerRequestOutcome.NO_EDITABLE_COMPOSER
                 else -> return ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
             }
-            editableCandidates.filter { it !== target }.forEach { it.recycle() }
-            editableCandidates.clear()
 
             // Focus the identified composer if needed, then verify actual input focus.
             if (!target.isFocused) {
@@ -87,7 +84,7 @@ internal class FocusedComposerTextInserter(
 
             // Prefer a unique, explicit Send button in this same app/window.
             if (sendCandidates.size == 1) {
-                sendControl = sendCandidates.single()
+                val sendControl = sendCandidates.single()
                 if (sendControl.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                     return ComposerRequestOutcome.SENT
                 }
@@ -102,7 +99,8 @@ internal class FocusedComposerTextInserter(
         } catch (_: RuntimeException) {
             ComposerRequestOutcome.FAILED
         } finally {
-            editableCandidatesCleanup(target, sendControl)
+            editableCandidates.forEach { runCatching { it.recycle() } }
+            sendCandidates.forEach { runCatching { it.recycle() } }
             root?.recycle()
         }
     }
@@ -113,14 +111,6 @@ internal class FocusedComposerTextInserter(
             node.contentDescription?.toString()
         ).joinToString(" ").trim().lowercase()
         return label in SEND_LABELS
-    }
-
-    private fun editableCandidatesCleanup(
-        target: AccessibilityNodeInfo?,
-        sendControl: AccessibilityNodeInfo?
-    ) {
-        target?.recycle()
-        sendControl?.recycle()
     }
 
     override fun requestTextInsertion(text: String): ComposerRequestOutcome =
