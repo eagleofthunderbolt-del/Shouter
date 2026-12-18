@@ -42,7 +42,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private val composerInserter by lazy { FocusedComposerTextInserter(this, diagnostic = { detail ->
         // The inserter includes the originating package in its metadata. Preserve it
         // in the archive instead of labelling every composer diagnostic "unknown".
-        val targetPackage = Regex("""package=([^\\s]+)""")
+        val targetPackage = Regex("""package=([^\s]+)""")
             .find(detail)?.groupValues?.getOrNull(1)
         DiagnosticObserverStatus.recordObservation(
             targetPackage,
