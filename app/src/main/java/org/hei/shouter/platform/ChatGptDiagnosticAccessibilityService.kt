@@ -346,6 +346,9 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 "; COMPOSER_INSERTION_AND_SEND: " + result.outcome
             is ShouterEffectResult.NotificationAttempted ->
                 "; NOTIFICATION: " + result.outcome
+            is ShouterEffectResult.NotificationAndComposerRequested ->
+                "; NOTIFICATION_WITH_PAYLOAD: " + result.notification +
+                    "; ACTIVATION_INJECTION_AND_SEND: " + result.composer
             is ShouterEffectResult.OwnerNotifiedAndDisabled ->
                 "; NOTIFICATION: " + result.notification + "; MASTER_OFF_PERSISTED: " + result.masterDisabledPersisted
             ShouterEffectResult.MasterOff -> "; EFFECT_SKIPPED: MASTER_OFF"
