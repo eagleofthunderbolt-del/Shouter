@@ -6,41 +6,27 @@ import org.junit.Test
 
 class DiagnosticObservationLogTest {
     @Test
-    fun retainsOnlyLatestOneHundredObservations() {
+    fun retainsOnlyLatestOneHundredMetadataOnlyObservations() {
         DiagnosticObserverStatus.clearHistory()
         repeat(120) { index ->
             DiagnosticObserverStatus.recordObservation(
-                "com.openai.chatgpt", 2048, 2, index.toLong(),
-                "observation-$index", "NO_COMMAND"
+                "com.openai.chatgpt", 2048, 2, index.toLong(), "NO_COMMAND"
             )
         }
 
         val observations = DiagnosticObserverStatus.observationsSnapshot()
         assertEquals(100, observations.size)
-        assertEquals("observation-20", observations.first().sourceText)
-        assertEquals("observation-119", observations.last().sourceText)
+        assertEquals("com.openai.chatgpt", observations.first().packageName)
+        assertEquals(20L, observations.first().observedAtMillis)
+        assertEquals(119L, observations.last().observedAtMillis)
+        assertEquals("NO_COMMAND", observations.last().outcome)
         DiagnosticObserverStatus.clearHistory()
     }
 
     @Test
-    fun truncatesLongObservedTextAndMarksIt() {
-        DiagnosticObserverStatus.clearHistory()
+    fun clearHistoryErasesObservationMetadata() {
         DiagnosticObserverStatus.recordObservation(
-            "com.android.chrome", 2048, 2, 1L,
-            "x".repeat(100_001), "NO_COMMAND"
-        )
-
-        val observation = DiagnosticObserverStatus.observationsSnapshot().single()
-        assertEquals(100_000, observation.sourceText?.length)
-        assertTrue(observation.textTruncated)
-        DiagnosticObserverStatus.clearHistory()
-    }
-
-    @Test
-    fun clearHistoryErasesObservationText() {
-        DiagnosticObserverStatus.recordObservation(
-            "com.openai.chatgpt", 2048, 2, 1L,
-            "private observed text", "NO_COMMAND"
+            "com.android.chrome", 2048, 2, 1L, "NO_COMMAND"
         )
         DiagnosticObserverStatus.clearHistory()
 

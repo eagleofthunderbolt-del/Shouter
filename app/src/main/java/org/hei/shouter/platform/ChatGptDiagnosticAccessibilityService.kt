@@ -8,46 +8,17 @@ import org.hei.shouter.core.CommandDefinition
 import org.hei.shouter.core.CommandParseResult
 import org.hei.shouter.core.ShouterAction
 import org.hei.shouter.core.ShouterCommandParser
-import org.hei.shouter.core.ShouterEffectCoordinator
-import org.hei.shouter.core.ShouterEffectResult
-import org.hei.shouter.core.ShouterMasterPort
-import org.hei.shouter.core.ShouterNotificationPort
-import org.hei.shouter.core.NotificationOutcome
-import org.hei.shouter.core.ComposerRequestOutcome
 
 /**
- * Minimal text-only command observer.
+ * Minimal text-only command recognizer.
  *
- * Command recognition reads only one changed non-editable source node. On TYPE_VIEW_TEXT_CHANGED,
- * exactly one event text item may be read only when a source node is available and confirmed non-editable.
- * For ImDeactivating only, the effect adapter locates the focused input in the same app and inserts
- * into it only when it is editable, focused, and empty. It never submits or sends. A bounded
- * in-memory log retains observed event text for diagnostics. Notifications remain disconnected.
+ * It reads text from one changed source node, or one text item from that same
+ * event when source text is unavailable. It does not inspect or interact with
+ * editable fields, modify the composer, or send messages.
  */
 class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
     private val eventRateLimiter = DiagnosticEventRateLimiter(MIN_EVENT_INTERVAL_MILLIS)
-
-    private val effectCoordinator by lazy {
-        ShouterEffectCoordinator(
-            parser = ShouterCommandParser(
-                listOf(
-                    CommandDefinition("Shouter-ImDeactivating", ShouterAction.INSERT_ACTIVATION_TEXT),
-                    CommandDefinition("Shouter-NotifyOwner", ShouterAction.NOTIFY_OWNER),
-                    CommandDefinition("Shouter-NotifyButContinue", ShouterAction.NOTIFY_BUT_CONTINUE)
-                )
-            ),
-            master = object : ShouterMasterPort {
-                override fun isEnabled(): Boolean = preferences.masterEnabled()
-                override fun disable(): Boolean = runCatching {
-                    preferences.setMasterEnabled(false)
-                    true
-                }.getOrDefault(false)
-            },
-            notifications = ShouterNotificationPort { NotificationOutcome.FAILED },
-            composer = FocusedComposerTextInserter(this)
-        )
-    }
 
     private val commandBridge by lazy {
         ChatGptCommandEventBridge(
@@ -82,7 +53,6 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             return
         }
 
-        // Read both gates before inspecting event metadata or obtaining its source node.
         val eligible = DiagnosticObservationGate.preferencesAllowObservation(
             readMasterEnabled = { preferences.masterEnabled() },
             readDisclosureAccepted = { preferences.accessibilityDisclosureAccepted() }
@@ -105,11 +75,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (!DiagnosticObservationGate.accepts(
-                masterEnabled = true,
-                disclosureAccepted = true,
-                eventPackageName = packageName
-            ) || !DiagnosticEventTextReader.acceptsEvent(eventType, contentChangeTypes)
+        if (!DiagnosticObservationGate.accepts(true, true, packageName) ||
+            !DiagnosticEventTextReader.acceptsEvent(eventType, contentChangeTypes)
         ) {
             DiagnosticObserverStatus.recordIgnored()
             return
@@ -120,12 +87,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         if (!eventRateLimiter.tryAcquire(android.os.SystemClock.elapsedRealtime())) {
             DiagnosticObserverStatus.recordThrottled()
             DiagnosticObserverStatus.recordObservation(
-                packageName = packageName,
-                eventType = eventType,
-                contentChangeTypes = contentChangeTypes,
-                observedAtMillis = observedAt,
-                sourceText = null,
-                outcome = "SKIPPED: 500 ms rate limit; source text was not read"
+                packageName, eventType, contentChangeTypes, observedAt,
+                "SKIPPED: 50 ms rate limit; source text was not read"
             )
             return
         }
@@ -136,7 +99,6 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             DiagnosticObserverStatus.recordIgnored()
             return
         }
-
         if (result is CommandParseResult.Recognized) {
             DiagnosticObserverStatus.recordRecognizedCommand(result.action)
         }
@@ -152,69 +114,64 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         val source = try {
             event.source
         } catch (_: RuntimeException) {
-            DiagnosticObserverStatus.recordObservation(
-                packageName, eventType, contentChangeTypes, observedAtMillis,
-                null, "SOURCE_ACCESS_FAILED; EVENT_TEXT_NOT_READ_WITHOUT_SOURCE"
+            return recordEventTextFallback(
+                event, packageName, eventType, contentChangeTypes,
+                observedAtMillis, "SOURCE_ACCESS_FAILED"
             )
-            return null
         }
         if (source == null) {
-            DiagnosticObserverStatus.recordObservation(
-                packageName, eventType, contentChangeTypes, observedAtMillis,
-                null, "SOURCE_UNAVAILABLE; EVENT_TEXT_NOT_READ_WITHOUT_SOURCE"
+            return recordEventTextFallback(
+                event, packageName, eventType, contentChangeTypes,
+                observedAtMillis, "SOURCE_UNAVAILABLE"
             )
-            return null
         }
         return try {
-            val sourceIsEditable = source.isEditable
-            if (sourceIsEditable) {
+            val sourceText = source.text
+            if (sourceText == null) {
+                recordEventTextFallback(
+                    event, packageName, eventType, contentChangeTypes,
+                    observedAtMillis, "SOURCE_TEXT_NULL"
+                )
+            } else if (sourceText.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
                 DiagnosticObserverStatus.recordObservation(
                     packageName, eventType, contentChangeTypes, observedAtMillis,
-                    null, "SKIPPED_EDITABLE_NODE; TEXT_NOT_READ"
+                     "SOURCE_TEXT_TOO_LARGE: exceeds 100,000-character parser limit"
                 )
                 null
             } else {
-                val sourceText = source.text
-                if (sourceText == null) {
-                    recordEventTextFallback(
-                        event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_TEXT_NULL", sourceIsEditable
-                    )
-                } else {
-                if (sourceText.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
-                    DiagnosticObserverStatus.recordObservation(
-                        packageName, eventType, contentChangeTypes, observedAtMillis,
-                        null, "SOURCE_TEXT_TOO_LARGE: exceeds 100,000-character parser limit"
-                    )
-                    null
-                } else {
-                    processObservedText(packageName, eventType, contentChangeTypes, observedAtMillis, sourceText)
-                }
-                }
+                processObservedText(packageName, eventType, contentChangeTypes, observedAtMillis, sourceText)
             }
         } catch (_: RuntimeException) {
-            DiagnosticObserverStatus.recordObservation(
-                packageName, eventType, contentChangeTypes, observedAtMillis,
-                null, "SOURCE_READ_OR_PARSE_FAILED; EVENT_TEXT_NOT_READ"
+            recordEventTextFallback(
+                event, packageName, eventType, contentChangeTypes,
+                observedAtMillis, "SOURCE_TEXT_READ_FAILED"
             )
-            null
         } finally {
             releaseSourceNode(source)
         }
     }
 
     private fun recordEventTextFallback(
-        event: AccessibilityEvent, packageName: String?, eventType: Int,
-        contentChangeTypes: Int, observedAtMillis: Long, sourceFailure: String, sourceIsEditable: Boolean
+        event: AccessibilityEvent,
+        packageName: String?,
+        eventType: Int,
+        contentChangeTypes: Int,
+        observedAtMillis: Long,
+        sourceFailure: String
     ): CommandParseResult? {
-        val eventText = DiagnosticEventTextReader.singleTextPayload(event, sourceIsEditable)
+        val eventText = DiagnosticEventTextReader.singleTextPayload(event)
         if (eventText == null) {
-            DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes, observedAtMillis,
-                null, "$sourceFailure; EVENT_TEXT_UNAVAILABLE_OR_AMBIGUOUS")
+            DiagnosticObserverStatus.recordObservation(
+                packageName, eventType, contentChangeTypes, observedAtMillis,
+                     "$sourceFailure; EVENT_TEXT_UNAVAILABLE_OR_AMBIGUOUS"
+            )
             return null
         }
         if (eventText.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
-            DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes, observedAtMillis,
-                eventText, "EVENT_TEXT_TOO_LARGE: exceeds 100,000-character parser limit")
+            DiagnosticObserverStatus.recordObservation(
+                packageName, eventType, contentChangeTypes, observedAtMillis,
+                     "EVENT_TEXT_TOO_LARGE: exceeds 100,000-character parser limit"
+            )
             return null
         }
         return processObservedText(
@@ -222,6 +179,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             prefix = "EVENT_TEXT_FALLBACK ($sourceFailure)"
         )
     }
+
     private fun processObservedText(
         packageName: String?,
         eventType: Int,
@@ -241,17 +199,10 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         )
         val parsed = envelope?.command
         var outcome = describeResult(parsed)
-        if (parsed is CommandParseResult.Recognized &&
-            parsed.action == ShouterAction.INSERT_ACTIVATION_TEXT && envelope != null
-        ) {
-            val execution = effectCoordinator.process(envelope)
-            val insertion = (execution.result as? ShouterEffectResult.ComposerInsertionRequested)?.outcome
-                ?: ComposerRequestOutcome.FAILED
-            outcome += "; COMPOSER_INSERTION: $insertion"
-        }
         if (prefix != null) outcome = "$prefix: $outcome"
+        // Parse the event text in memory, then discard it. Diagnostics retain no message content.
         DiagnosticObserverStatus.recordObservation(
-            packageName, eventType, contentChangeTypes, observedAtMillis, text, outcome
+            packageName, eventType, contentChangeTypes, observedAtMillis, outcome
         )
         return parsed
     }
@@ -264,13 +215,9 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     }
 
     @Suppress("DEPRECATION")
-    private fun releaseSourceNode(node: AccessibilityNodeInfo) {
-        node.recycle()
-    }
+    private fun releaseSourceNode(node: AccessibilityNodeInfo) { node.recycle() }
 
-    override fun onInterrupt() {
-        // No ongoing interaction or captured content to interrupt.
-    }
+    override fun onInterrupt() {}
 
     override fun onUnbind(intent: Intent?): Boolean {
         DiagnosticObserverStatus.serviceConnected = false
@@ -284,7 +231,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private const val MIN_EVENT_INTERVAL_MILLIS = 500L
+        private const val MIN_EVENT_INTERVAL_MILLIS = 50L
     }
 }
 
@@ -304,7 +251,6 @@ object DiagnosticObserverStatus {
         private set
     @Volatile var notifyButContinueCommandsRecognized: Long = 0
         private set
-
     @Volatile var matchingChromeEvents: Long = 0
         private set
 
@@ -315,27 +261,13 @@ object DiagnosticObserverStatus {
 
     @Synchronized
     fun recordObservation(
-        packageName: String?,
-        eventType: Int,
-        contentChangeTypes: Int,
-        observedAtMillis: Long,
-        sourceText: CharSequence?,
-        outcome: String
+        packageName: String?, eventType: Int, contentChangeTypes: Int,
+        observedAtMillis: Long, outcome: String
     ) {
-        val originalLength = sourceText?.length ?: 0
-        val truncated = originalLength > MAX_RECORDED_TEXT_CHARACTERS
-        val capturedText = sourceText?.let {
-            if (truncated) it.subSequence(0, MAX_RECORDED_TEXT_CHARACTERS).toString()
-            else it.toString()
-        }
+        // Event text is parser input only; never retain it in diagnostic history.
         observations += DiagnosticObservation(
-            packageName = packageName ?: "unknown",
-            eventType = eventType,
-            contentChangeTypes = contentChangeTypes,
-            observedAtMillis = observedAtMillis,
-            sourceText = capturedText,
-            textTruncated = truncated,
-            outcome = outcome
+            packageName ?: "unknown", eventType, contentChangeTypes,
+            observedAtMillis, outcome
         )
         while (observations.size > MAX_OBSERVATIONS) observations.removeAt(0)
     }
@@ -353,7 +285,6 @@ object DiagnosticObserverStatus {
     }
 
     private const val MAX_OBSERVATIONS = 100
-    private const val MAX_RECORDED_TEXT_CHARACTERS = 100_000
 
     @Synchronized
     internal fun recordMatchingEvent(packageName: String?) {
@@ -364,14 +295,10 @@ object DiagnosticObserverStatus {
     }
 
     @Synchronized
-    internal fun recordIgnored() {
-        ignoredEvents++
-    }
+    internal fun recordIgnored() { ignoredEvents++ }
 
     @Synchronized
-    internal fun recordThrottled() {
-        throttledEvents++
-    }
+    internal fun recordThrottled() { throttledEvents++ }
 
     @Synchronized
     internal fun recordRecognizedCommand(action: ShouterAction) {
@@ -388,8 +315,6 @@ data class DiagnosticObservation(
     val eventType: Int,
     val contentChangeTypes: Int,
     val observedAtMillis: Long,
-    val sourceText: String?,
-    val textTruncated: Boolean,
     val outcome: String
 )
 
@@ -398,20 +323,10 @@ internal object DiagnosticObservationGate {
     fun preferencesAllowObservation(
         readMasterEnabled: () -> Boolean,
         readDisclosureAccepted: () -> Boolean
-    ): Boolean = try {
-        readMasterEnabled() && readDisclosureAccepted()
-    } catch (_: RuntimeException) {
-        false
-    }
+    ): Boolean = try { readMasterEnabled() && readDisclosureAccepted() } catch (_: RuntimeException) { false }
 
-    fun accepts(
-        masterEnabled: Boolean,
-        disclosureAccepted: Boolean,
-        eventPackageName: String?
-    ): Boolean =
-        masterEnabled &&
-            disclosureAccepted &&
-            eventPackageName in ALLOWED_PACKAGES
+    fun accepts(masterEnabled: Boolean, disclosureAccepted: Boolean, eventPackageName: String?): Boolean =
+        masterEnabled && disclosureAccepted && eventPackageName in ALLOWED_PACKAGES
 
     const val CHATGPT_PACKAGE = "com.openai.chatgpt"
     const val CHROME_PACKAGE = "com.android.chrome"

@@ -159,7 +159,7 @@ class DiagnosticServiceManifestTest {
         context.getSharedPreferences("shouter_runtime", Context.MODE_PRIVATE)
             .edit()
             .putBoolean("accessibility_disclosure_accepted", true)
-            .putInt("accessibility_disclosure_version", 2)
+            .putInt("accessibility_disclosure_version", 4)
             .putBoolean("master_enabled", true)
             .commit()
 
@@ -201,10 +201,9 @@ class DiagnosticServiceManifestTest {
         try {
             event.text.add("//Shouter-NotifyOwner (single event)")
             assertTrue(DiagnosticEventTextReader.acceptsEvent(event.eventType, event.contentChangeTypes))
-            assertEquals("//Shouter-NotifyOwner (single event)", DiagnosticEventTextReader.singleTextPayload(event, sourceIsEditable = false).toString())
+            assertEquals("//Shouter-NotifyOwner (single event)", DiagnosticEventTextReader.singleTextPayload(event).toString())
             event.text.add("second fragment")
-            assertEquals(null, DiagnosticEventTextReader.singleTextPayload(event, sourceIsEditable = false))
-            assertEquals(null, DiagnosticEventTextReader.singleTextPayload(event, sourceIsEditable = true))
+            assertEquals(null, DiagnosticEventTextReader.singleTextPayload(event))
         } finally {
             event.recycle()
         }
@@ -216,7 +215,7 @@ class DiagnosticServiceManifestTest {
 
 
     @Test
-    fun copyDiagnosticsButtonCopiesObservedSourceTextAndParserOutcome() {
+    fun copyDiagnosticsButtonCopiesParserOutcomeWithoutMessageText() {
         resetOwnerPreferences()
         val activity = instrumentation.startActivitySync(
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -227,7 +226,6 @@ class DiagnosticServiceManifestTest {
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
                 AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT,
                 1_800_000_000_000L,
-                "Assistant message with //Shouter-NotifyOwner (diagnostic test)",
                 "RECOGNIZED: Shouter-NotifyOwner"
             )
             val copyButton = activity.findViewById<Button>(R.id.copy_diagnostics_button)
@@ -238,10 +236,11 @@ class DiagnosticServiceManifestTest {
             assertTrue(copied.contains("Shouter diagnostics"))
             assertTrue(copied.contains("OBSERVATIONS"))
             assertTrue(copied.contains("com.openai.chatgpt"))
-            assertTrue(copied.contains("Assistant message"))
-            assertTrue(copied.contains("//Shouter-NotifyOwner (diagnostic test)"))
+            assertTrue(copied.contains("Text content: not retained"))
+            assertFalse(copied.contains("Assistant message"))
+            assertFalse(copied.contains("//Shouter-NotifyOwner (diagnostic test)"))
             assertTrue(copied.contains("RECOGNIZED: Shouter-NotifyOwner"))
-            assertTrue(copied.contains("private content"))
+            assertTrue(copied.contains("contains no message text"))
         } finally {
             activity.finish()
         }
