@@ -281,6 +281,9 @@ class MainActivity : Activity() {
         val autoFollowState = if (!preferences.autoFollowConfigured()) "not chosen" else if (preferences.autoFollowEnabled()) "ON" else "OFF"
         appendLine("Auto Follow: " + autoFollowState)
         appendLine("Diagnostic service connected: " + DiagnosticObserverStatus.serviceConnected)
+        appendLine("Diagnostic cap: " + preferences.observationCap())
+        appendLine("Diagnostic delay: " + preferences.diagnosticDelayMillis() + " ms")
+        appendLine("Accessibility frequency: " + preferences.accessibilityEventsPerSecond() + " events/second")
         appendLine()
         appendLine("OBSERVATIONS (latest 250; recognition results only)")
         val observations = DiagnosticObserverStatus.observationsSnapshot()
