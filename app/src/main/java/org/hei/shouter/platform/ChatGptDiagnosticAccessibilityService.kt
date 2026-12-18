@@ -2,7 +2,8 @@ package org.hei.shouter.platform
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
-import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import org.hei.shouter.core.*
@@ -10,7 +11,8 @@ import org.hei.shouter.core.*
 /** Text-only command ingress with origin-scoped composer send and Android notification effects. */
 class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
-    private val eventRateLimiter by lazy { DiagnosticEventRateLimiter(1000L / preferences.accessibilityEventsPerSecond()) }
+    private val screenInspectionHandler = Handler(Looper.getMainLooper())
+    private var screenInspectionRunnable: Runnable? = null
     private val contextWindowRecovery by lazy { ContextWindowFullRecovery(this) }
     private val conversationRecorder by lazy { ConversationHistoryRecorder(this) }
     private val parser by lazy { ShouterCommandParser(listOf(
@@ -40,6 +42,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             preferences = ShouterRuntimePreferences(this)
             DiagnosticObserverStatus.configureObservationSettings(preferences.observationCap(), preferences.diagnosticDelayMillis())
             DiagnosticObserverStatus.serviceConnected = true
+            startPeriodicScreenInspection()
         } catch (_: RuntimeException) { DiagnosticObserverStatus.serviceConnected = false }
     }
 
@@ -63,11 +66,6 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             !DiagnosticEventTextReader.acceptsEvent(eventType, contentChangeTypes)) {
             DiagnosticObserverStatus.recordIgnored(); return
         }
-        eventRateLimiter.setEventsPerSecond(preferences.accessibilityEventsPerSecond())
-        if (!eventRateLimiter.tryAcquire(SystemClock.elapsedRealtime())) {
-            DiagnosticObserverStatus.recordThrottled()
-            return
-        }
         DiagnosticObserverStatus.recordMatchingEvent(packageName)
         val observedAt = System.currentTimeMillis()
         recordAccessibilityText(event, packageName, observedAt)
@@ -90,6 +88,80 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             recognizeChangedNode(event, packageName, eventType, contentChangeTypes, observedAt)
         } catch (_: RuntimeException) { DiagnosticObserverStatus.recordIgnored(); return }
         if (result is CommandParseResult.Recognized) DiagnosticObserverStatus.recordRecognizedCommand(result.action)
+    }
+
+    private fun startPeriodicScreenInspection() {
+        stopPeriodicScreenInspection()
+        val task = object : Runnable {
+            override fun run() {
+                if (!::preferences.isInitialized || !preferences.masterEnabled()) return
+                inspectCurrentScreenForCommands()
+                val interval = (1000L / preferences.accessibilityEventsPerSecond().coerceIn(1, 30))
+                screenInspectionHandler.postDelayed(this, interval)
+            }
+        }
+        screenInspectionRunnable = task
+        screenInspectionHandler.post(task)
+    }
+
+    private fun stopPeriodicScreenInspection() {
+        screenInspectionRunnable?.let(screenInspectionHandler::removeCallbacks)
+        screenInspectionRunnable = null
+    }
+
+    /**
+     * Re-reads the currently visible accessibility tree on a timer. This is independent
+     * of Android's change-event delivery, so a command that remains visible is retried.
+     * Bounds prevent a large or pathological UI tree from monopolizing the service.
+     */
+    private fun inspectCurrentScreenForCommands() {
+        val root = try { rootInActiveWindow } catch (_: RuntimeException) { null } ?: return
+        val packageName = try { root.packageName?.toString() } catch (_: RuntimeException) { null }
+        if (!DiagnosticObservationGate.accepts(true, packageName)) {
+            releaseSourceNode(root)
+            return
+        }
+        val text = StringBuilder()
+        var visited = 0
+        fun collect(node: AccessibilityNodeInfo) {
+            if (visited >= MAX_SCREEN_NODES || text.length >= ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) return
+            visited++
+            try {
+                node.text?.toString()?.takeIf { it.isNotBlank() }?.let {
+                    if (text.isNotEmpty()) text.append('\n')
+                    val remaining = ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS - text.length
+                    text.append(it.take(remaining.coerceAtLeast(0)))
+                }
+                if (text.length < ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
+                    node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let {
+                        if (text.isNotEmpty()) text.append('\n')
+                        val remaining = ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS - text.length
+                        text.append(it.take(remaining.coerceAtLeast(0)))
+                    }
+                }
+                for (index in 0 until node.childCount) {
+                    if (visited >= MAX_SCREEN_NODES || text.length >= ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) break
+                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
+                    try { collect(child) } finally { releaseSourceNode(child) }
+                }
+            } catch (_: RuntimeException) {
+                // A node can become stale while the active UI changes.
+            }
+        }
+        try {
+            collect(root)
+            if (text.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                val result = processObservedEnvelope(
+                    packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0, now, text
+                )
+                if (result is CommandParseResult.Recognized) {
+                    DiagnosticObserverStatus.recordRecognizedCommand(result.action)
+                }
+            }
+        } finally {
+            releaseSourceNode(root)
+        }
     }
 
     private fun contextWindowNoticeTexts(event: AccessibilityEvent): List<CharSequence?> {
@@ -242,11 +314,14 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     @Suppress("DEPRECATION")
     private fun releaseSourceNode(node: AccessibilityNodeInfo) { node.recycle() }
     override fun onInterrupt() {}
+
+    companion object { private const val MAX_SCREEN_NODES = 3000 }
     override fun onUnbind(intent: Intent?): Boolean {
         DiagnosticObserverStatus.serviceConnected = false
         return super.onUnbind(intent)
     }
     override fun onDestroy() {
+        stopPeriodicScreenInspection()
         DiagnosticObserverStatus.serviceConnected = false
         super.onDestroy()
     }
