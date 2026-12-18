@@ -743,7 +743,7 @@ object FailureDiagnosticArchive {
     @Synchronized
     fun trimToCap(context: android.content.Context, cap: Int) {
         val file = archiveFile(context)
-        writeRecords(file, readRecords(file).takeLast(cap.coerceIn(10, 500)))
+        writeRecords(file, readRecords(file).takeLast(cap.coerceIn(50, 1000)))
     }
 
     @Synchronized
@@ -764,7 +764,7 @@ object FailureDiagnosticArchive {
             "FAILED", "FAILURE", "ERROR", "NOT_CONFIRMED", "NOT_COMPLETED",
             "NO_EDITABLE_COMPOSER", "ROOT_UNAVAILABLE", "DRAFTSTILLPRESENT=TRUE",
             "CANCELLED:", "EXCEPTION:"
-        ).any(value::contains)
+        ).any { marker -> value.contains(marker) }
     }
 
     private fun readRecords(file: java.io.File): List<DiagnosticObservation> {
