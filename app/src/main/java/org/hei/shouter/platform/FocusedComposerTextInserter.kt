@@ -52,6 +52,8 @@ internal class FocusedComposerTextInserter(
     override fun requestTextInsertion(text: String, origin: CommandOrigin): ComposerRequestOutcome {
         var initialRoot: AccessibilityNodeInfo? = null
         val initialEditors = mutableListOf<AccessibilityNodeInfo>()
+        var focusRoot: AccessibilityNodeInfo? = null
+        val focusEditors = mutableListOf<AccessibilityNodeInfo>()
         var freshRoot: AccessibilityNodeInfo? = null
         val freshEditors = mutableListOf<AccessibilityNodeInfo>()
         return try {
