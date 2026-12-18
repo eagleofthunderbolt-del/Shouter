@@ -57,6 +57,10 @@ sealed interface ShouterEffectResult {
     data class Rejected(val reason: String) : ShouterEffectResult
     data class ComposerInsertionRequested(val outcome: ComposerRequestOutcome) : ShouterEffectResult
     data class NotificationAttempted(val outcome: NotificationOutcome) : ShouterEffectResult
+    data class NotificationAndComposerRequested(
+        val notification: NotificationOutcome,
+        val composer: ComposerRequestOutcome
+    ) : ShouterEffectResult
     data class OwnerNotifiedAndDisabled(
         val notification: NotificationOutcome,
         val masterDisabledPersisted: Boolean
@@ -154,20 +158,8 @@ class ShouterEffectCoordinator(
 
     private fun execute(command: CommandParseResult.Recognized, origin: CommandOrigin? = null): ShouterEffectResult =
         when (command.action) {
-            ShouterAction.INSERT_ACTIVATION_TEXT -> {
-                val outcome = try {
-                    val configuredText = activationText()
-                    if (configuredText.isBlank()) ComposerRequestOutcome.REJECTED
-                    else if (origin != null && composer is ShouterOriginAwareComposerPort) {
-                        composer.requestTextInsertion(configuredText, origin)
-                    } else {
-                        composer.requestTextInsertion(configuredText)
-                    }
-                } catch (_: RuntimeException) {
-                    ComposerRequestOutcome.FAILED
-                }
-                ShouterEffectResult.ComposerInsertionRequested(outcome)
-            }
+            ShouterAction.INSERT_ACTIVATION_TEXT ->
+                ShouterEffectResult.ComposerInsertionRequested(requestActivationText(origin))
 
             ShouterAction.NOTIFY_OWNER -> {
                 val notification = postSafely(requireNotNull(command.payload))
@@ -184,11 +176,26 @@ class ShouterEffectCoordinator(
                 ShouterEffectResult.OwnerNotifiedAndDisabled(notification, disabled)
             }
 
-            ShouterAction.NOTIFY_BUT_CONTINUE ->
-                ShouterEffectResult.NotificationAttempted(
-                    postSafely(requireNotNull(command.payload))
-                )
+            ShouterAction.NOTIFY_BUT_CONTINUE -> {
+                // The owner notification, containing the exact command payload, must be
+                // posted before Shouter asks the originating AI to continue.
+                val notification = postSafely(requireNotNull(command.payload))
+                val composerOutcome = requestActivationText(origin)
+                ShouterEffectResult.NotificationAndComposerRequested(notification, composerOutcome)
+            }
         }
+
+    private fun requestActivationText(origin: CommandOrigin?): ComposerRequestOutcome = try {
+        val configuredText = activationText()
+        if (configuredText.isBlank()) ComposerRequestOutcome.REJECTED
+        else if (origin != null && composer is ShouterOriginAwareComposerPort) {
+            composer.requestTextInsertion(configuredText, origin)
+        } else {
+            composer.requestTextInsertion(configuredText)
+        }
+    } catch (_: RuntimeException) {
+        ComposerRequestOutcome.FAILED
+    }
 
     private fun postSafely(payload: String): NotificationOutcome = try {
         notifications.post(payload)
