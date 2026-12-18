@@ -138,6 +138,8 @@ class ShouterEffectCoordinator(
         val identity = listOf(origin.name, command.commandToken, command.payload.orEmpty()).joinToString("|")
         val previous = recentCommandEffects[identity]
         if (previous != null && observedAtMillis - previous in 0 until COMMAND_DEDUPE_WINDOW_MILLIS) {
+            // Refresh the window while the same command remains visible.
+            recentCommandEffects[identity] = observedAtMillis
             return ShouterEffectResult.DuplicateCommand
         }
         recentCommandEffects[identity] = observedAtMillis
