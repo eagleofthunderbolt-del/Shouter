@@ -61,4 +61,13 @@ class DiagnosticObservationLogTest {
             DiagnosticObserverStatus.configureObservationSettings(cap = 250, delayMillis = ShouterRuntimePreferences.DEFAULT_DIAGNOSTIC_DELAY)
         }
     }
+    @Test
+    fun failureClassifierKeepsDeliveryFailuresButIgnoresNormalRecognition() {
+        assertTrue(isFailureDiagnosticOutcome("COMPOSER_TEXT_NOT_CONFIRMED"))
+        assertTrue(isFailureDiagnosticOutcome("SEND_VERIFICATION: draftStillPresent=true"))
+        assertTrue(isFailureDiagnosticOutcome("NO_EDITABLE_COMPOSER"))
+        assertTrue(!isFailureDiagnosticOutcome("NO_COMMAND"))
+        assertTrue(!isFailureDiagnosticOutcome("REJECTED: malformed command"))
+    }
+
 }
