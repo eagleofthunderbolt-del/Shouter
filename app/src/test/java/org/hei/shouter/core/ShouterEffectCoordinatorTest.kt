@@ -89,6 +89,55 @@ class ShouterEffectCoordinatorTest {
         assertEquals(listOf("from Chrome"), fixture.notifications.payloads)
     }
 
+    @Test fun repeatedVisibleCommandExecutesNotificationOnlyOnceWithinDedupeWindow() {
+        val fixture = Fixture()
+        fun envelope(at: Long) = CommandEnvelope(
+            CommandParseResult.Recognized(
+                ShouterAction.NOTIFY_BUT_CONTINUE,
+                "Shouter-NotifyButContinue",
+                "",
+                "same visible command"
+            ),
+            CommandOrigin.CHATGPT_ANDROID,
+            at,
+            2048
+        )
+
+        val first = fixture.coordinator.process(envelope(10_000L))
+        val repeated = fixture.coordinator.process(envelope(11_000L))
+        val afterWindow = fixture.coordinator.process(
+            envelope(10_000L + ShouterEffectCoordinator.COMMAND_DEDUPE_WINDOW_MILLIS)
+        )
+
+        assertEquals(ShouterEffectResult.NotificationAttempted(NotificationOutcome.POSTED), first.result)
+        assertEquals(ShouterEffectResult.DuplicateCommand, repeated.result)
+        assertEquals(ShouterEffectResult.NotificationAttempted(NotificationOutcome.POSTED), afterWindow.result)
+        assertEquals(listOf("same visible command", "same visible command"), fixture.notifications.payloads)
+    }
+
+    @Test fun masterOffDoesNotConsumeCommandDeduplicationIdentity() {
+        val master = FakeMaster(enabled = false)
+        val fixture = Fixture(master = master)
+        val envelope = CommandEnvelope(
+            CommandParseResult.Recognized(
+                ShouterAction.NOTIFY_BUT_CONTINUE,
+                "Shouter-NotifyButContinue",
+                "",
+                "retry after master on"
+            ),
+            CommandOrigin.CHATGPT_ANDROID,
+            20_000L,
+            2048
+        )
+        assertEquals(ShouterEffectResult.MasterOff, fixture.coordinator.process(envelope).result)
+        master.enabled = true
+        assertEquals(
+            ShouterEffectResult.NotificationAttempted(NotificationOutcome.POSTED),
+            fixture.coordinator.process(envelope).result
+        )
+        assertEquals(listOf("retry after master on"), fixture.notifications.payloads)
+    }
+
     @Test fun passesEnvelopeOriginToOriginAwareComposer() {
         val notifications = FakeNotifications()
         val observedOrigins = mutableListOf<CommandOrigin>()
@@ -233,7 +282,7 @@ class ShouterEffectCoordinatorTest {
         val second = fixture.coordinator.process {
             throw AssertionError("Session must remain disabled after NotifyOwner")
         }
-        assertEquals(ShouterEffectResult.MasterOff, second)
+        assertEquals(ShouterEffectResult.SessionDisabled, second)
         assertEquals(1, master.disables)
     }
 
