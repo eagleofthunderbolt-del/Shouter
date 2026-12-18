@@ -23,8 +23,11 @@ internal fun hasConfirmedNewTranscriptSend(transcriptMatchesBeforeClick: Int, tr
 /** A dispatched Send must never be clicked again after its exact draft disappears. */
 internal fun shouldRetryPendingSend(draftStillPresent: Boolean): Boolean = draftStillPresent
 
-internal fun shouldDispatchChatGptImeSend(exactDraftMatches: Int, supportsImeEnter: Boolean): Boolean =
-    exactDraftMatches == 1 && supportsImeEnter
+internal fun shouldDispatchChatGptImeSend(
+    exactDraftMatches: Int,
+    supportsImeEnter: Boolean,
+    editorFocused: Boolean
+): Boolean = exactDraftMatches == 1 && supportsImeEnter && editorFocused
 
 
 internal fun isExplicitSendLabel(rawLabel: String): Boolean {
@@ -385,8 +388,12 @@ internal class FocusedComposerTextInserter(
                 it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
             }
         }.getOrDefault(false)
-        if (!shouldDispatchChatGptImeSend(exactDraftMatches, supportsImeEnter)) {
-            diagnostic("CHATGPT_IME_SEND_SKIPPED exactDraftMatches=$exactDraftMatches supportsImeEnter=$supportsImeEnter")
+        val editorFocused = runCatching { editor.isFocused }.getOrDefault(false)
+        if (!shouldDispatchChatGptImeSend(exactDraftMatches, supportsImeEnter, editorFocused)) {
+            diagnostic(
+                "CHATGPT_IME_SEND_SKIPPED exactDraftMatches=$exactDraftMatches " +
+                    "supportsImeEnter=$supportsImeEnter editorFocused=$editorFocused"
+            )
             return FreshSendResult.NOT_FOUND
         }
         val accepted = runCatching {
