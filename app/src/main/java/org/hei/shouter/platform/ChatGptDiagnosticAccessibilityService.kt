@@ -2,6 +2,7 @@ package org.hei.shouter.platform
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import org.hei.shouter.core.*
@@ -9,6 +10,7 @@ import org.hei.shouter.core.*
 /** Text-only command ingress with origin-scoped composer send and Android notification effects. */
 class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
+    private val eventRateLimiter by lazy { DiagnosticEventRateLimiter(1000L / preferences.accessibilityEventsPerSecond()) }
     private val contextWindowRecovery by lazy { ContextWindowFullRecovery(this) }
     private val conversationRecorder by lazy { ConversationHistoryRecorder(this) }
     private val parser by lazy { ShouterCommandParser(listOf(
@@ -36,6 +38,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         try {
             preferences = ShouterRuntimePreferences(this)
+            DiagnosticObserverStatus.configureObservationSettings(preferences.observationCap(), preferences.diagnosticDelayMillis())
             DiagnosticObserverStatus.serviceConnected = true
         } catch (_: RuntimeException) { DiagnosticObserverStatus.serviceConnected = false }
     }
@@ -59,6 +62,11 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         if (!DiagnosticObservationGate.accepts(true, packageName) ||
             !DiagnosticEventTextReader.acceptsEvent(eventType, contentChangeTypes)) {
             DiagnosticObserverStatus.recordIgnored(); return
+        }
+        eventRateLimiter.setEventsPerSecond(preferences.accessibilityEventsPerSecond())
+        if (!eventRateLimiter.tryAcquire(SystemClock.elapsedRealtime())) {
+            DiagnosticObserverStatus.recordThrottled()
+            return
         }
         DiagnosticObserverStatus.recordMatchingEvent(packageName)
         val observedAt = System.currentTimeMillis()
@@ -234,7 +242,10 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
 
 /** Process-local counters and a observation log bounded to 250 recognition-result entries. */
 object DiagnosticObserverStatus {
-    const val MAX_OBSERVATIONS = 250
+    @Volatile var maxObservations = ShouterRuntimePreferences.DEFAULT_OBSERVATION_CAP
+        private set
+    @Volatile private var minimumObservationDelayMillis = ShouterRuntimePreferences.DEFAULT_DIAGNOSTIC_DELAY
+    private var lastObservationAtElapsedMillis: Long? = null
     @Volatile var serviceConnected = false
         internal set
     @Volatile var matchingEvents = 0L
@@ -254,13 +265,22 @@ object DiagnosticObserverStatus {
     private val observations = mutableListOf<DiagnosticObservation>()
 
     @Synchronized fun observationsSnapshot(): List<DiagnosticObservation> = observations.toList()
+    @Synchronized fun configureObservationSettings(cap: Int, delayMillis: Int) {
+        maxObservations = cap.coerceIn(50, 1000)
+        minimumObservationDelayMillis = delayMillis.coerceIn(0, 5000)
+        while (observations.size > maxObservations) observations.removeAt(0)
+    }
     @Synchronized fun recordObservation(
         packageName: String?, eventType: Int, contentChangeTypes: Int,
         observedAtMillis: Long, outcome: String
     ) {
+        val now = SystemClock.elapsedRealtime()
+        val previous = lastObservationAtElapsedMillis
+        if (previous != null && now - previous < minimumObservationDelayMillis) return
+        lastObservationAtElapsedMillis = now
         observations += DiagnosticObservation(packageName ?: "unknown", eventType, contentChangeTypes,
             observedAtMillis, outcome)
-        while (observations.size > MAX_OBSERVATIONS) observations.removeAt(0)
+        while (observations.size > maxObservations) observations.removeAt(0)
     }
     @Synchronized fun clearHistory() {
         observations.clear(); matchingEvents = 0; matchingChromeEvents = 0
