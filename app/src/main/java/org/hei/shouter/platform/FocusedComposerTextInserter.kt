@@ -1,7 +1,7 @@
 package org.hei.shouter.platform
 
 import android.accessibilityservice.AccessibilityService
-import android.os.Build
+import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 import org.hei.shouter.core.CommandOrigin
@@ -10,53 +10,31 @@ import org.hei.shouter.core.ShouterOriginAwareComposerPort
 
 /**
  * Inserts into one unambiguous composer in the command's originating app.
- * Send controls are discovered again after insertion because ChatGPT redraws
- * its composer and invalidates the pre-insertion accessibility nodes.
+ *
+ * Every operation after ACTION_SET_TEXT uses a newly acquired accessibility
+ * tree. WebView/Compose UIs can replace both the editable node and its Send
+ * button while the text is being inserted.
  */
 internal class FocusedComposerTextInserter(
     private val service: AccessibilityService
 ) : ShouterOriginAwareComposerPort {
 
     override fun requestTextInsertion(text: String, origin: CommandOrigin): ComposerRequestOutcome {
-        var root: AccessibilityNodeInfo? = null
-        val editableCandidates = mutableListOf<AccessibilityNodeInfo>()
+        var initialRoot: AccessibilityNodeInfo? = null
+        val initialEditors = mutableListOf<AccessibilityNodeInfo>()
+        var freshRoot: AccessibilityNodeInfo? = null
+        val freshEditors = mutableListOf<AccessibilityNodeInfo>()
         return try {
-            root = service.rootInActiveWindow
+            initialRoot = service.rootInActiveWindow
                 ?: return ComposerRequestOutcome.ROOT_UNAVAILABLE
-            if (root.packageName?.toString() != origin.packageName) {
+            if (initialRoot.packageName?.toString() != origin.packageName) {
                 return ComposerRequestOutcome.ORIGIN_WINDOW_MISMATCH
             }
 
-            var visited = 0
-            fun walk(node: AccessibilityNodeInfo) {
-                if (++visited > MAX_NODES) return
-                try {
-                    if (node.packageName?.toString() == origin.packageName &&
-                        node.isVisibleToUser && node.isEnabled && node.isEditable
-                    ) {
-                        editableCandidates += AccessibilityNodeInfo.obtain(node)
-                    }
-                    for (i in 0 until node.childCount) {
-                        if (visited >= MAX_NODES) break
-                        val child = try { node.getChild(i) } catch (_: RuntimeException) { null } ?: continue
-                        try { walk(child) } finally { child.recycle() }
-                    }
-                } catch (_: RuntimeException) {
-                    // Accessibility nodes can become stale while the app redraws.
-                }
-            }
-
-            walk(root)
-            if (visited > MAX_NODES) return ComposerRequestOutcome.FAILED
-
-            val focused = editableCandidates.filter { it.isFocused }
-            val target = when {
-                focused.size == 1 -> focused.single()
-                focused.size > 1 -> return ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
-                editableCandidates.size == 1 -> editableCandidates.single()
-                editableCandidates.isEmpty() -> return ComposerRequestOutcome.NO_EDITABLE_COMPOSER
-                else -> return ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
-            }
+            collectEditableNodes(initialRoot, origin.packageName, initialEditors)
+            val target = selectUniqueEditor(initialEditors)
+                ?: return if (initialEditors.isEmpty()) ComposerRequestOutcome.NO_EDITABLE_COMPOSER
+                else ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
 
             if (!target.isFocused) {
                 target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
@@ -74,65 +52,135 @@ internal class FocusedComposerTextInserter(
                 return ComposerRequestOutcome.INSERTION_FAILED
             }
 
-            // The Send button often appears or changes its accessibility node only
-            // after text is inserted. Never click a node captured before that redraw.
-            when (clickFreshSendControl(origin)) {
+            // Do not reuse target or any pre-insertion node after the UI redraw.
+            freshRoot = service.rootInActiveWindow
+                ?: return ComposerRequestOutcome.INSERTION_FAILED
+            if (freshRoot.packageName?.toString() != origin.packageName) {
+                return ComposerRequestOutcome.ORIGIN_WINDOW_MISMATCH
+            }
+            collectEditableNodes(freshRoot, origin.packageName, freshEditors)
+            val refreshedEditor = selectUniqueEditor(freshEditors)
+                ?: return ComposerRequestOutcome.INSERTION_FAILED
+            if (refreshedEditor.text?.toString() != text) {
+                return ComposerRequestOutcome.INSERTION_FAILED
+            }
+
+            // Search the same fresh tree. A labelled TextView may sit inside the
+            // actual clickable Button, so resolve the nearest clickable ancestor.
+            when (clickFreshSendControl(freshRoot, origin.packageName)) {
                 FreshSendResult.CLICK_DISPATCHED -> ComposerRequestOutcome.SEND_ACTION_DISPATCHED
                 FreshSendResult.AMBIGUOUS -> ComposerRequestOutcome.SEND_CONTROL_NOT_FOUND
-                FreshSendResult.NOT_FOUND -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                        target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-                    ) ComposerRequestOutcome.SEND_ACTION_DISPATCHED
-                    else ComposerRequestOutcome.SEND_CONTROL_NOT_FOUND
-                }
+                FreshSendResult.NOT_FOUND -> ComposerRequestOutcome.SEND_CONTROL_NOT_FOUND
                 FreshSendResult.CLICK_FAILED -> ComposerRequestOutcome.SEND_FAILED
             }
         } catch (_: RuntimeException) {
             ComposerRequestOutcome.FAILED
         } finally {
-            editableCandidates.forEach { runCatching { it.recycle() } }
-            root?.recycle()
+            initialEditors.forEach { runCatching { it.recycle() } }
+            freshEditors.forEach { runCatching { it.recycle() } }
+            initialRoot?.recycle()
+            freshRoot?.recycle()
         }
     }
 
-    private fun clickFreshSendControl(origin: CommandOrigin): FreshSendResult {
-        var freshRoot: AccessibilityNodeInfo? = null
-        val candidates = mutableListOf<AccessibilityNodeInfo>()
-        return try {
-            freshRoot = service.rootInActiveWindow ?: return FreshSendResult.NOT_FOUND
-            if (freshRoot.packageName?.toString() != origin.packageName) {
-                return FreshSendResult.NOT_FOUND
-            }
-            var visited = 0
-            fun walk(node: AccessibilityNodeInfo) {
-                if (++visited > MAX_NODES) return
-                try {
-                    if (node.packageName?.toString() == origin.packageName &&
-                        node.isVisibleToUser && node.isEnabled &&
-                        node.isClickable && isExplicitSendControl(node)
-                    ) candidates += AccessibilityNodeInfo.obtain(node)
-                    for (index in 0 until node.childCount) {
-                        if (visited >= MAX_NODES) break
-                        val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
-                        try { walk(child) } finally { child.recycle() }
-                    }
-                } catch (_: RuntimeException) {
-                    // Ignore stale nodes and keep searching the current tree.
+    private fun collectEditableNodes(
+        root: AccessibilityNodeInfo,
+        packageName: String,
+        output: MutableList<AccessibilityNodeInfo>
+    ) {
+        var visited = 0
+        fun walk(node: AccessibilityNodeInfo) {
+            if (++visited > MAX_NODES) return
+            try {
+                if (node.packageName?.toString() == packageName &&
+                    node.isVisibleToUser && node.isEnabled && node.isEditable
+                ) output += AccessibilityNodeInfo.obtain(node)
+                for (index in 0 until node.childCount) {
+                    if (visited >= MAX_NODES) break
+                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
+                    try { walk(child) } finally { child.recycle() }
                 }
+            } catch (_: RuntimeException) {
+                // Ignore stale nodes while the target app redraws.
             }
+        }
+        walk(root)
+    }
+
+    private fun selectUniqueEditor(
+        editors: List<AccessibilityNodeInfo>
+    ): AccessibilityNodeInfo? {
+        val focused = editors.filter { runCatching { it.isFocused }.getOrDefault(false) }
+        return when {
+            focused.size == 1 -> focused.single()
+            focused.size > 1 -> null
+            editors.size == 1 -> editors.single()
+            else -> null
+        }
+    }
+
+    private fun clickFreshSendControl(
+        freshRoot: AccessibilityNodeInfo,
+        packageName: String
+    ): FreshSendResult {
+        val candidates = linkedMapOf<String, AccessibilityNodeInfo>()
+        var visited = 0
+        fun walk(node: AccessibilityNodeInfo) {
+            if (++visited > MAX_NODES) return
+            try {
+                if (node.packageName?.toString() == packageName &&
+                    node.isVisibleToUser && node.isEnabled && isExplicitSendControl(node)
+                ) {
+                    var clickable: AccessibilityNodeInfo? = AccessibilityNodeInfo.obtain(node)
+                    var depth = 0
+                    while (clickable != null && depth <= MAX_ANCESTOR_DEPTH) {
+                        if (clickable.isVisibleToUser && clickable.isEnabled && clickable.isClickable) {
+                            val key = nodeIdentity(clickable)
+                            candidates.putIfAbsent(key, AccessibilityNodeInfo.obtain(clickable))
+                            clickable.recycle()
+                            break
+                        }
+                        val parent = try { clickable.parent } catch (_: RuntimeException) { null }
+                        clickable.recycle()
+                        clickable = parent
+                        depth++
+                    }
+                    clickable?.recycle()
+                }
+                for (index in 0 until node.childCount) {
+                    if (visited >= MAX_NODES) break
+                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
+                    try { walk(child) } finally { child.recycle() }
+                }
+            } catch (_: RuntimeException) {
+                // Ignore stale nodes and continue scanning the current snapshot.
+            }
+        }
+
+        return try {
             walk(freshRoot)
             when {
                 visited > MAX_NODES -> FreshSendResult.NOT_FOUND
                 candidates.isEmpty() -> FreshSendResult.NOT_FOUND
                 candidates.size != 1 -> FreshSendResult.AMBIGUOUS
-                candidates.single().performAction(AccessibilityNodeInfo.ACTION_CLICK) ->
+                candidates.values.single().performAction(AccessibilityNodeInfo.ACTION_CLICK) ->
                     FreshSendResult.CLICK_DISPATCHED
                 else -> FreshSendResult.CLICK_FAILED
             }
         } finally {
-            candidates.forEach { runCatching { it.recycle() } }
-            freshRoot?.recycle()
+            candidates.values.forEach { runCatching { it.recycle() } }
         }
+    }
+
+    private fun nodeIdentity(node: AccessibilityNodeInfo): String {
+        val bounds = Rect()
+        node.getBoundsInScreen(bounds)
+        return listOf(
+            node.packageName?.toString().orEmpty(),
+            node.className?.toString().orEmpty(),
+            node.viewIdResourceName.orEmpty(),
+            bounds.flattenToString()
+        ).joinToString("|")
     }
 
     private fun isExplicitSendControl(node: AccessibilityNodeInfo): Boolean {
@@ -152,6 +200,7 @@ internal class FocusedComposerTextInserter(
 
     companion object {
         private const val MAX_NODES = 3000
+        private const val MAX_ANCESTOR_DEPTH = 4
         private val SEND_LABELS = setOf("send", "send message", "send prompt", "submit")
     }
 }
