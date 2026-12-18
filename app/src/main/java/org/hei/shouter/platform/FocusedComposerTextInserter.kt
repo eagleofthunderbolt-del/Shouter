@@ -60,16 +60,17 @@ internal class FocusedComposerTextInserter(
             }
             collectEditableNodes(freshRoot, origin.packageName, freshEditors)
             val refreshedEditor = selectUniqueEditor(freshEditors)
-                ?: return ComposerRequestOutcome.INSERTION_FAILED
+                ?: return if (freshEditors.size > 1) ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
+                else ComposerRequestOutcome.COMPOSER_TEXT_NOT_CONFIRMED
             if (refreshedEditor.text?.toString() != text) {
-                return ComposerRequestOutcome.INSERTION_FAILED
+                return ComposerRequestOutcome.COMPOSER_TEXT_NOT_CONFIRMED
             }
 
             // Search the same fresh tree. A labelled TextView may sit inside the
             // actual clickable Button, so resolve the nearest clickable ancestor.
             when (clickFreshSendControl(freshRoot, origin.packageName)) {
                 FreshSendResult.CLICK_DISPATCHED -> ComposerRequestOutcome.SEND_ACTION_DISPATCHED
-                FreshSendResult.AMBIGUOUS -> ComposerRequestOutcome.SEND_CONTROL_NOT_FOUND
+                FreshSendResult.AMBIGUOUS -> ComposerRequestOutcome.SEND_CONTROL_AMBIGUOUS
                 FreshSendResult.NOT_FOUND -> ComposerRequestOutcome.SEND_CONTROL_NOT_FOUND
                 FreshSendResult.CLICK_FAILED -> ComposerRequestOutcome.SEND_FAILED
             }
