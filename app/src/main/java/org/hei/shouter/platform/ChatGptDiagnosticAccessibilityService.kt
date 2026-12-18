@@ -14,6 +14,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private val screenInspectionHandler = Handler(Looper.getMainLooper())
     private var screenInspectionRunnable: Runnable? = null
     private val lastCommandIdentityByWindow = mutableMapOf<String, String>()
+    private val pendingCommandIdentityByWindow = mutableMapOf<String, String>()
+    private val pendingCommandRunnables = mutableMapOf<String, Runnable>()
     private val contextWindowRecovery by lazy { ContextWindowFullRecovery(this) }
     private val conversationRecorder by lazy { ConversationHistoryRecorder(this) }
     private val parser by lazy { ShouterCommandParser(listOf(
@@ -112,6 +114,13 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private fun stopPeriodicScreenInspection() {
         screenInspectionRunnable?.let(screenInspectionHandler::removeCallbacks)
         screenInspectionRunnable = null
+        cancelPendingCommands()
+    }
+
+    private fun cancelPendingCommands() {
+        pendingCommandRunnables.values.forEach(screenInspectionHandler::removeCallbacks)
+        pendingCommandRunnables.clear()
+        pendingCommandIdentityByWindow.clear()
     }
 
     /**
@@ -156,6 +165,23 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         try {
             collect(root)
             if (text.isNotEmpty()) {
+                val snapshot = text.toString()
+                if (snapshot.contains(CONTEXT_WINDOW_FULL_LABEL, ignoreCase = true)) {
+                    cancelPendingCommands()
+                    val recoveryOutcome = contextWindowRecovery.inspectAndRecover(packageName, root.windowId)
+                    if (recoveryOutcome == ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED) {
+                        lastCommandIdentityByWindow.clear()
+                        conversationRecorder.startNewConversation(packageName, System.currentTimeMillis())
+                    }
+                    DiagnosticObserverStatus.recordObservation(
+                        packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0,
+                        System.currentTimeMillis(),
+                        "CONTEXT_WINDOW_FULL_RECOVERY: " + recoveryOutcome,
+                        observedText = snapshot,
+                        textSource = "PERIODIC_SCREEN_TREE"
+                    )
+                    return
+                }
                 val now = System.currentTimeMillis()
                 val result = processObservedEnvelope(
                     packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0, now, text,
@@ -250,17 +276,33 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         }
         val identity = result.commandToken + "\u0000" + (result.payload ?: "")
         val duplicate = lastCommandIdentityByWindow[key] == identity
+        val alreadyPending = pendingCommandIdentityByWindow[key] == identity
         val origin = CommandOrigin.fromPackageName(packageName)
-        val effect = if (duplicate) {
+        val effect = if (duplicate || alreadyPending) {
             "; EFFECT_SKIPPED: SAME_BOTTOMMOST_COMMAND_IN_WINDOW"
         } else if (origin != null) {
-            executeIfNeeded(CommandEnvelope(result, origin, observedAtMillis, eventType)).also { outcome ->
-                // Keep ImDeactivating pending while the composer contains a user draft.
-                // The next full-window scan can retry once the composer becomes empty.
-                if (outcome != "; COMPOSER_INSERTION_AND_SEND: COMPOSER_NOT_EMPTY") {
-                    lastCommandIdentityByWindow[key] = identity
+            val envelope = CommandEnvelope(result, origin, observedAtMillis, eventType)
+            pendingCommandIdentityByWindow[key] = identity
+            val task = Runnable {
+                if (pendingCommandIdentityByWindow[key] == identity) {
+                    pendingCommandIdentityByWindow.remove(key)
+                    pendingCommandRunnables.remove(key)
+                    if (preferences.masterEnabled()) {
+                        val outcome = executeIfNeeded(envelope)
+                        if (outcome != "; COMPOSER_INSERTION_AND_SEND: COMPOSER_NOT_EMPTY") {
+                            lastCommandIdentityByWindow[key] = identity
+                        }
+                        DiagnosticObserverStatus.recordObservation(
+                            packageName, eventType, contentChangeTypes, System.currentTimeMillis(),
+                            "DELAYED_COMMAND_EXECUTION: " + outcome,
+                            textSource = "DELAYED_COMMAND"
+                        )
+                    }
                 }
             }
+            pendingCommandRunnables[key] = task
+            screenInspectionHandler.postDelayed(task, COMMAND_EXECUTION_DELAY_MS)
+            "; COMMAND_SCHEDULED: DELAY_1000_MS"
         } else {
             lastCommandIdentityByWindow[key] = identity
             ""
@@ -312,7 +354,11 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private fun releaseSourceNode(node: AccessibilityNodeInfo) { node.recycle() }
     override fun onInterrupt() {}
 
-    companion object { private const val MAX_SCREEN_NODES = 3000 }
+    companion object {
+        private const val MAX_SCREEN_NODES = 3000
+        private const val COMMAND_EXECUTION_DELAY_MS = 1_000L
+        private const val CONTEXT_WINDOW_FULL_LABEL = "Context window full"
+    }
     override fun onUnbind(intent: Intent?): Boolean {
         DiagnosticObserverStatus.serviceConnected = false
         return super.onUnbind(intent)
