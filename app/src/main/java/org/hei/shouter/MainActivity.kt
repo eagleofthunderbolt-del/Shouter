@@ -338,7 +338,7 @@ class MainActivity : Activity() {
     }
 
     private fun showFailureArchive() {
-        val records = FailureDiagnosticArchive.snapshot(this)
+        val records = FailureDiagnosticArchive.snapshot(this@MainActivity)
         val report = buildString {
             appendLine("Shouter saved failure archive")
             appendLine("Retained: ${records.size} / ${preferences.failureArchiveCap()}")
@@ -445,7 +445,7 @@ class MainActivity : Activity() {
         appendLine("Diagnostic service connected: " + DiagnosticObserverStatus.serviceConnected)
         appendLine("Diagnostic cap: " + preferences.observationCap())
         appendLine("Failure archive cap: " + preferences.failureArchiveCap())
-        appendLine("Saved failure records: " + FailureDiagnosticArchive.snapshot(this).size)
+        appendLine("Saved failure records: " + FailureDiagnosticArchive.snapshot(this@MainActivity).size)
         appendLine("Diagnostic delay: " + preferences.diagnosticDelayMillis() + " ms")
         appendLine("Accessibility frequency: " + preferences.accessibilityEventsPerSecond() + " events/second")
         appendLine()
@@ -465,7 +465,7 @@ class MainActivity : Activity() {
         }
         appendLine()
         appendLine("SAVED FAILURE ARCHIVE (persistent across process restarts)")
-        val failures = FailureDiagnosticArchive.snapshot(this)
+        val failures = FailureDiagnosticArchive.snapshot(this@MainActivity)
         appendLine("Retained: ${failures.size} / ${preferences.failureArchiveCap()}")
         failures.forEachIndexed { index, failure ->
             appendLine()
