@@ -48,4 +48,10 @@ class FocusedComposerSendConfirmationTest {
         assertFalse(isExplicitSendResourceId("toolbar_send_action"))
     }
 
+    @Test fun chatGptImeSendRequiresOneExactDraftAndAdvertisedImeAction() {
+        assertTrue(shouldDispatchChatGptImeSend(1, true))
+        assertFalse(shouldDispatchChatGptImeSend(0, true))
+        assertFalse(shouldDispatchChatGptImeSend(2, true))
+        assertFalse(shouldDispatchChatGptImeSend(1, false))
+    }
 }
