@@ -245,9 +245,12 @@ internal class FocusedComposerTextInserter(
             val args = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, attempt)
             }
-            return runCatching {
+            val accepted = runCatching {
                 editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
             }.getOrDefault(false)
+            diagnostic("CHATGPT_SET_TEXT_NODE_STATE stage=immediate accepted=$accepted " +
+                describeChatGptEditor(editor, attempt))
+            return accepted
         }
 
         try {
@@ -316,6 +319,8 @@ internal class FocusedComposerTextInserter(
                 }
             }
 
+            diagnostic("CHATGPT_SET_TEXT_NODE_STATE stage=fresh_verify matches=$matches " +
+                describeChatGptEditor(editor, text))
             if (matches != 1) {
                 diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=VERIFY_MISMATCH matches=$matches editors=${editors.size}")
                 return false
@@ -644,6 +649,9 @@ internal class FocusedComposerTextInserter(
                 "class=$clazz,id=$id,label=$label,bounds=${bounds.flattenToString()}"
             }
             diagnostic("SEND_CONTROL_CANDIDATES package=$packageName count=${candidates.size} [$candidateSummary]")
+            if (packageName == CHATGPT_PACKAGE && candidates.isEmpty()) {
+                recordChatGptInteractiveNodes(freshRoot)
+            }
             when {
                 visited > MAX_NODES -> FreshSendResult.NOT_FOUND
                 candidates.isEmpty() -> FreshSendResult.NOT_FOUND
@@ -655,6 +663,70 @@ internal class FocusedComposerTextInserter(
         } finally {
             candidates.values.forEach { runCatching { it.recycle() } }
         }
+    }
+
+    /** Metadata-only snapshot of the native composer; never logs the draft itself. */
+    private fun describeChatGptEditor(editor: AccessibilityNodeInfo, expectedText: String): String {
+        val value = runCatching { editor.text?.toString().orEmpty() }.getOrDefault("")
+        val actions = runCatching {
+            editor.actionList.joinToString(",") { action ->
+                "${action.id}:${action.label?.toString()?.take(24).orEmpty()}"
+            }.take(240)
+        }.getOrDefault("unavailable")
+        val bounds = Rect()
+        runCatching { editor.getBoundsInScreen(bounds) }
+        return "class=${editor.className},id=${editor.viewIdResourceName.orEmpty()}," +
+            "textLength=${value.length},textEqualsExpected=${value == expectedText}," +
+            "textHash=${value.hashCode()},inputType=${editor.inputType}," +
+            "focused=${editor.isFocused},focusable=${editor.isFocusable}," +
+            "clickable=${editor.isClickable},selected=${editor.isSelected}," +
+            "actions=[$actions],bounds=${bounds.flattenToString()}"
+    }
+
+    /**
+     * Native ChatGPT can expose its Send affordance as an unlabeled Compose node.
+     * Record only interactive-node metadata so the next device report can identify
+     * a semantic action without resorting to blind coordinate taps.
+     */
+    private fun recordChatGptInteractiveNodes(root: AccessibilityNodeInfo) {
+        val nodes = mutableListOf<String>()
+        var visited = 0
+        fun walk(node: AccessibilityNodeInfo) {
+            if (++visited > MAX_NODES) return
+            try {
+                val clazz = node.className?.toString().orEmpty()
+                val actions = runCatching { node.actionList }.getOrDefault(emptyList())
+                val hasImeEnter = actions.any {
+                    it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
+                }
+                if (node.packageName?.toString() == CHATGPT_PACKAGE &&
+                    node.isVisibleToUser && (node.isClickable || clazz.contains("Button", true) || hasImeEnter)
+                ) {
+                    val bounds = Rect()
+                    runCatching { node.getBoundsInScreen(bounds) }
+                    val id = runCatching { node.viewIdResourceName.orEmpty() }.getOrDefault("")
+                    val textLength = runCatching { node.text?.length ?: 0 }.getOrDefault(-1)
+                    val descriptionLength = runCatching { node.contentDescription?.length ?: 0 }.getOrDefault(-1)
+                    val actionIds = actions.joinToString(",") { action ->
+                        "${action.id}:${action.label?.toString()?.take(20).orEmpty()}"
+                    }.take(120)
+                    nodes += "class=$clazz,id=$id,clickable=${node.isClickable},enabled=${node.isEnabled}," +
+                        "focusable=${node.isFocusable},textLength=$textLength,descLength=$descriptionLength," +
+                        "imeEnter=$hasImeEnter,actions=[$actionIds],bounds=${bounds.flattenToString()}"
+                }
+                for (index in 0 until node.childCount) {
+                    if (visited >= MAX_NODES) break
+                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
+                    try { walk(child) } finally { child.recycle() }
+                }
+            } catch (_: RuntimeException) {
+                // Ignore stale nodes while the native screen is changing.
+            }
+        }
+        walk(root)
+        diagnostic("CHATGPT_INTERACTIVE_NODES visited=$visited count=${nodes.size} " +
+            nodes.sortedByDescending { it.substringAfter("bounds=").substringAfterLast(",").length }
+                .take(MAX_DIAGNOSTIC_CANDIDATES).joinToString(";"))
     }
 
     private fun nodeIdentity(node: AccessibilityNodeInfo): String {
