@@ -9,9 +9,9 @@ import org.hei.shouter.core.ComposerRequestOutcome
 import org.hei.shouter.core.ShouterOriginAwareComposerPort
 
 /**
- * Finds an unambiguous, visible composer in the command's originating app.
- * Existing user text is never overwritten. Only an explicitly labelled Send
- * control or the focused editor's IME action may submit the inserted text.
+ * Inserts into one unambiguous composer in the command's originating app.
+ * Send controls are discovered again after insertion because ChatGPT redraws
+ * its composer and invalidates the pre-insertion accessibility nodes.
  */
 internal class FocusedComposerTextInserter(
     private val service: AccessibilityService
@@ -20,7 +20,6 @@ internal class FocusedComposerTextInserter(
     override fun requestTextInsertion(text: String, origin: CommandOrigin): ComposerRequestOutcome {
         var root: AccessibilityNodeInfo? = null
         val editableCandidates = mutableListOf<AccessibilityNodeInfo>()
-        val sendCandidates = mutableListOf<AccessibilityNodeInfo>()
         return try {
             root = service.rootInActiveWindow
                 ?: return ComposerRequestOutcome.ROOT_UNAVAILABLE
@@ -29,18 +28,13 @@ internal class FocusedComposerTextInserter(
             }
 
             var visited = 0
-
             fun walk(node: AccessibilityNodeInfo) {
                 if (++visited > MAX_NODES) return
                 try {
-                    val samePackage = node.packageName?.toString() == origin.packageName
-                    if (samePackage && node.isVisibleToUser && node.isEnabled) {
-                        if (node.isEditable) {
-                            editableCandidates += AccessibilityNodeInfo.obtain(node)
-                        }
-                        if (node.isClickable && isExplicitSendControl(node)) {
-                            sendCandidates += AccessibilityNodeInfo.obtain(node)
-                        }
+                    if (node.packageName?.toString() == origin.packageName &&
+                        node.isVisibleToUser && node.isEnabled && node.isEditable
+                    ) {
+                        editableCandidates += AccessibilityNodeInfo.obtain(node)
                     }
                     for (i in 0 until node.childCount) {
                         if (visited >= MAX_NODES) break
@@ -64,15 +58,14 @@ internal class FocusedComposerTextInserter(
                 else -> return ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
             }
 
-            // Focus the identified composer if needed, then verify actual input focus.
             if (!target.isFocused) {
                 target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
                 target.refresh()
             }
             if (!target.isFocused) return ComposerRequestOutcome.COMPOSER_FOCUS_FAILED
 
-            // Do not overwrite text already entered by the user.
-            if (target.text?.length != 0) return ComposerRequestOutcome.COMPOSER_NOT_EMPTY
+            // Never replace text the user has already entered.
+            if (!target.text.isNullOrEmpty()) return ComposerRequestOutcome.COMPOSER_NOT_EMPTY
 
             val args = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
@@ -81,26 +74,64 @@ internal class FocusedComposerTextInserter(
                 return ComposerRequestOutcome.INSERTION_FAILED
             }
 
-            // Prefer a unique, explicit Send button in this same app/window.
-            if (sendCandidates.size == 1) {
-                val sendControl = sendCandidates.single()
-                if (sendControl.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                    return ComposerRequestOutcome.SENT
+            // The Send button often appears or changes its accessibility node only
+            // after text is inserted. Never click a node captured before that redraw.
+            when (clickFreshSendControl(origin)) {
+                FreshSendResult.CLICK_DISPATCHED -> ComposerRequestOutcome.SEND_ACTION_DISPATCHED
+                FreshSendResult.AMBIGUOUS -> ComposerRequestOutcome.SEND_CONTROL_NOT_FOUND
+                FreshSendResult.NOT_FOUND -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                        target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                    ) ComposerRequestOutcome.SEND_ACTION_DISPATCHED
+                    else ComposerRequestOutcome.SEND_CONTROL_NOT_FOUND
                 }
-                return ComposerRequestOutcome.SEND_FAILED
+                FreshSendResult.CLICK_FAILED -> ComposerRequestOutcome.SEND_FAILED
             }
-            if (sendCandidates.size > 1) return ComposerRequestOutcome.SEND_CONTROL_NOT_FOUND
-
-            // Some editors expose their Send action as the IME Enter action.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-            ) ComposerRequestOutcome.SENT else ComposerRequestOutcome.SEND_CONTROL_NOT_FOUND
         } catch (_: RuntimeException) {
             ComposerRequestOutcome.FAILED
         } finally {
             editableCandidates.forEach { runCatching { it.recycle() } }
-            sendCandidates.forEach { runCatching { it.recycle() } }
             root?.recycle()
+        }
+    }
+
+    private fun clickFreshSendControl(origin: CommandOrigin): FreshSendResult {
+        var freshRoot: AccessibilityNodeInfo? = null
+        val candidates = mutableListOf<AccessibilityNodeInfo>()
+        return try {
+            freshRoot = service.rootInActiveWindow ?: return FreshSendResult.NOT_FOUND
+            if (freshRoot.packageName?.toString() != origin.packageName) {
+                return FreshSendResult.NOT_FOUND
+            }
+            var visited = 0
+            fun walk(node: AccessibilityNodeInfo) {
+                if (++visited > MAX_NODES) return
+                try {
+                    if (node.packageName?.toString() == origin.packageName &&
+                        node.isVisibleToUser && node.isEnabled &&
+                        node.isClickable && isExplicitSendControl(node)
+                    ) candidates += AccessibilityNodeInfo.obtain(node)
+                    for (index in 0 until node.childCount) {
+                        if (visited >= MAX_NODES) break
+                        val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
+                        try { walk(child) } finally { child.recycle() }
+                    }
+                } catch (_: RuntimeException) {
+                    // Ignore stale nodes and keep searching the current tree.
+                }
+            }
+            walk(freshRoot)
+            when {
+                visited > MAX_NODES -> FreshSendResult.NOT_FOUND
+                candidates.isEmpty() -> FreshSendResult.NOT_FOUND
+                candidates.size != 1 -> FreshSendResult.AMBIGUOUS
+                candidates.single().performAction(AccessibilityNodeInfo.ACTION_CLICK) ->
+                    FreshSendResult.CLICK_DISPATCHED
+                else -> FreshSendResult.CLICK_FAILED
+            }
+        } finally {
+            candidates.forEach { runCatching { it.recycle() } }
+            freshRoot?.recycle()
         }
     }
 
@@ -115,10 +146,12 @@ internal class FocusedComposerTextInserter(
     override fun requestTextInsertion(text: String): ComposerRequestOutcome =
         ComposerRequestOutcome.REJECTED
 
+    private enum class FreshSendResult {
+        CLICK_DISPATCHED, CLICK_FAILED, AMBIGUOUS, NOT_FOUND
+    }
+
     companion object {
         private const val MAX_NODES = 3000
-        private val SEND_LABELS = setOf(
-            "send", "send message", "send prompt", "submit"
-        )
+        private val SEND_LABELS = setOf("send", "send message", "send prompt", "submit")
     }
 }
