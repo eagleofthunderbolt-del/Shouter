@@ -32,12 +32,11 @@ internal class AndroidShouterNotificationPort(context: Context) : ShouterNotific
                 )
             }
 
-            val safePayload = payload.take(MAX_NOTIFICATION_CHARACTERS)
             val notification = Notification.Builder(appContext, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentTitle("Shouter")
-                .setContentText(safePayload)
-                .setStyle(Notification.BigTextStyle().bigText(safePayload))
+                .setContentText(payload)
+                .setStyle(Notification.BigTextStyle().bigText(payload))
                 .setAutoCancel(true)
                 .build()
             manager.notify(NOTIFICATION_ID, notification)
@@ -53,6 +52,5 @@ internal class AndroidShouterNotificationPort(context: Context) : ShouterNotific
         const val CHANNEL_ID = "shouter_commands"
         const val CHANNEL_NAME = "Shouter commands"
         const val NOTIFICATION_ID = 7301
-        const val MAX_NOTIFICATION_CHARACTERS = 2000
     }
 }
