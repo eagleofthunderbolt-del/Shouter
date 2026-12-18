@@ -173,7 +173,7 @@ class ShouterEffectCoordinatorTest {
             ConversationCaptureResult.Complete("//Shouter-ImDeactivating")
         }
         assertEquals(
-            ShouterEffectResult.ComposerInsertionRequested(ComposerRequestOutcome.ACCEPTED),
+            ShouterEffectResult.ComposerInsertionRequested(ComposerRequestOutcome.SENT),
             result
         )
         assertEquals(listOf("Wake up and read"), fixture.composer.requests)
