@@ -134,7 +134,7 @@ internal class FocusedComposerTextInserter(
 
             // Search the same fresh tree. A labelled TextView may sit inside the
             // actual clickable Button, so resolve the nearest clickable ancestor.
-            when (clickFreshSendControl(freshRoot, origin.packageName)) {
+            when (clickFreshSendControl(freshRoot!!, origin.packageName)) {
                 FreshSendResult.CLICK_DISPATCHED -> {
                     val alreadyVisible = containsVisibleTranscriptText(initialRoot, text)
                     // The click may be accepted before ChatGPT clears its editor.
