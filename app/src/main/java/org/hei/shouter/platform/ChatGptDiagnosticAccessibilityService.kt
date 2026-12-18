@@ -71,7 +71,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 "SKIPPED: 50 ms rate limit; source text was not read")
             return
         }
-        val recoveryOutcome = contextWindowRecovery.inspectAndRecover(packageName)
+        val recoveryOutcome = contextWindowRecovery.inspectAndRecover(packageName, event.windowId)
         if (recoveryOutcome == ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED) {
             DiagnosticObserverStatus.recordObservation(
                 packageName, eventType, contentChangeTypes, observedAt,
