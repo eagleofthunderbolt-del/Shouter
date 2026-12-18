@@ -87,9 +87,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             DiagnosticObserverStatus.recordIgnored()
             return
         }
-        // Window-state events are the wake-up signal for a command held while another
-        // app/window was in front. Defer briefly so rootInActiveWindow reflects the
-        // completed focus transition, then resume only the exact originating window.
+        // A window-state event can expose a previously hidden origin window. Retry all
+        // pending commands against their saved window IDs; focus is not required.
         if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             screenInspectionHandler.postDelayed(
                 { resumePendingCommandForActiveWindow() },
@@ -218,6 +217,20 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                     }
                     val isActivationCommand =
                         (envelope.command as? CommandParseResult.Recognized)?.action == ShouterAction.INSERT_ACTIVATION_TEXT
+                    if (isActivationCommand && outcome.contains("ROOT_UNAVAILABLE")) {
+                        // The app may be temporarily absent from Android's exposed
+                        // accessibility windows. Keep the command bound to its original
+                        // window and retry slowly; never fall back to the active app.
+                        pendingCommandIdentityByWindow[key] = pendingCommandIdentity(envelope)
+                        pendingCommandEnvelopes[key] = envelope
+                        DiagnosticObserverStatus.recordObservation(
+                            envelope.origin.packageName, envelope.eventType, 0, System.currentTimeMillis(),
+                            "ORIGIN_WINDOW_NOT_EXPOSED: RETRYING_SAME_WINDOW",
+                            textSource = "DELAYED_COMMAND"
+                        )
+                        schedulePendingCommand(key, ORIGIN_WINDOW_RETRY_DELAY_MS)
+                        return@Runnable
+                    }
                     val activationNeedsRetry = isActivationCommand &&
                         !outcome.contains("SEND_ACTION_DISPATCHED") && !outcome.contains("COMPOSER_INSERTION_AND_SEND: SENT")
                     if (!activationNeedsRetry) {
@@ -538,6 +551,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         private const val MAX_SCREEN_NODES = 3000
         private const val COMMAND_EXECUTION_DELAY_MS = 0L
         private const val WINDOW_FOCUS_SETTLE_DELAY_MS = 100L
+        private const val ORIGIN_WINDOW_RETRY_DELAY_MS = 1_000L
         private const val CONTEXT_RECOVERY_SETTLE_DELAY_MS = 1_000L
         private const val POST_INJECTION_CONTEXT_CHECK_DELAY_MS = 350L
         private const val CONTEXT_WINDOW_FULL_LABEL = "Context window full"
