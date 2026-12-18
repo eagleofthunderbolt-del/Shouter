@@ -42,7 +42,7 @@ Shouter uses Android's interactive-window access only to select the window that 
 
 ## Diagnostics
 
-The latest 100 event observations are retained in process memory. Each entry contains app package, event type, content-change flags, timestamp, and parser/effect outcome. Message text is never retained in diagnostic history, written to disk, or transmitted.
+The latest 1,000 event observations are retained in process memory. Each entry contains app package, event type, content-change flags, timestamp, and parser/effect outcome. Message text is never retained in diagnostic history, written to disk, or transmitted.
 
 Copy diagnostics exports metadata and outcomes only. Clear history erases observations and counters.
 
@@ -62,7 +62,7 @@ Instrumentation and JVM tests cover:
 - Effect-coordinator routing of the exact activation text and the SENT outcome.
 - NotifyOwner disabling Master after posted, denied, failed, or thrown notification attempts.
 - NotifyButContinue notification delivery without disabling Master.
-- Text-free bounded diagnostics and clear-history behavior.
+- Bounded 1,000-entry captured-text diagnostics and clear-history behavior.
 
 Synthetic tests do not prove how live ChatGPT or Chrome versions expose their focused composer, whether their IME action maps to Send, or whether a notification is visible on the physical device.
 
