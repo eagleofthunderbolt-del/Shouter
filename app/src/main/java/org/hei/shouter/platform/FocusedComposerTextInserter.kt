@@ -248,10 +248,33 @@ internal class FocusedComposerTextInserter(
             }
 
             if (current != text) {
-                val accepted = setText(editor, text)
+                // ACTION_FOCUS requests input focus without synthesizing a tap/click.
+                // Unlike ACTION_CLICK, it does not explicitly invoke the IME. ChatGPT's
+                // Compose editor can reject SET_TEXT while unfocused, so establish focus
+                // first, then discard the stale node and reacquire the current editor.
+                if (!editor.isFocused) {
+                    val focusAccepted = runCatching {
+                        editor.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                    }.getOrDefault(false)
+                    diagnostic(
+                        "CHATGPT_INPUT_FOCUS_REQUEST accepted=$focusAccepted " +
+                            "focusedBefore=false class=${editor.className} imeAction=NO_CLICK"
+                    )
+                    editor = reacquireEditor()
+                        ?: run {
+                            diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=EDITOR_LOST_AFTER_FOCUS")
+                            return false
+                        }
+                    current = composerText(editor, packageName)
+                    if (!current.isNullOrEmpty() && current != text) {
+                        diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=DRAFT_CHANGED_AFTER_FOCUS")
+                        return false
+                    }
+                }
+                val accepted = current == text || setText(editor, text)
                 diagnostic(
                     "CHATGPT_SET_TEXT_ATTEMPT accepted=$accepted focused=${editor.isFocused} " +
-                        "class=${editor.className} editors=${editors.size} imeAction=NONE"
+                        "class=${editor.className} editors=${editors.size} imeAction=NO_CLICK"
                 )
                 if (!accepted) {
                     diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=SET_TEXT_REJECTED")
