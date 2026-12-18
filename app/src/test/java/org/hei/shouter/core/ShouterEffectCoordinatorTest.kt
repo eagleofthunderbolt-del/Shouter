@@ -187,6 +187,36 @@ class ShouterEffectCoordinatorTest {
         assertEquals(ShouterEffectResult.DuplicateCommand, duplicate.result)
     }
 
+    @Test fun notifyButContinueDoesNotRepeatNotificationWhenComposerSendIsUnconfirmed() {
+        val fixture = Fixture()
+        fixture.composer.outcome = ComposerRequestOutcome.SEND_NOT_CONFIRMED
+        val envelope = CommandEnvelope(
+            CommandParseResult.Recognized(
+                ShouterAction.NOTIFY_BUT_CONTINUE,
+                "Shouter-NotifyButContinue",
+                "",
+                "owner notification"
+            ),
+            CommandOrigin.CHATGPT_ANDROID,
+            10_000L,
+            2048
+        )
+
+        val first = fixture.coordinator.process(envelope)
+        val repeated = fixture.coordinator.process(envelope.copy(observedAtMillis = 11_000L))
+
+        assertEquals(
+            ShouterEffectResult.NotificationAndComposerRequested(
+                NotificationOutcome.POSTED,
+                ComposerRequestOutcome.SEND_NOT_CONFIRMED
+            ),
+            first.result
+        )
+        assertEquals(ShouterEffectResult.DuplicateCommand, repeated.result)
+        assertEquals(listOf("owner notification"), fixture.notifications.payloads)
+        assertEquals(listOf("Wake up and read"), fixture.composer.requests)
+    }
+
     @Test fun masterOffDoesNotConsumeCommandDeduplicationIdentity() {
         val master = FakeMaster(enabled = false)
         val fixture = Fixture(master = master)
