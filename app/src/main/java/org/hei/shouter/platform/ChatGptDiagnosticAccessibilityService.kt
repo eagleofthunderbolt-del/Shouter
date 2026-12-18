@@ -96,10 +96,29 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         val source = try { event.source } catch (_: RuntimeException) {
             return recordEventTextFallback(event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_ACCESS_FAILED")
         }
-        if (source == null) return recordEventTextFallback(
-            event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_UNAVAILABLE"
-        )
+        if (source == null) {
+            if (!CommandSourcePolicy.shouldUseEventTextFallback(eventType, sourceAvailable = false)) {
+                DiagnosticObserverStatus.recordObservation(
+                    packageName, eventType, contentChangeTypes, observedAtMillis,
+                    "EDITABLE_SOURCE_UNAVAILABLE: EVENT_TEXT_FALLBACK_SKIPPED"
+                )
+                return null
+            }
+            return recordEventTextFallback(
+                event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_UNAVAILABLE"
+            )
+        }
         return try {
+            // Text-change events commonly originate from the live composer while
+            // the Owner is still typing the command. Never execute commands from
+            // editable inputs; only a non-editable posted-message source qualifies.
+            if (source.isEditable) {
+                DiagnosticObserverStatus.recordObservation(
+                    packageName, eventType, contentChangeTypes, observedAtMillis,
+                    "EDITABLE_SOURCE_IGNORED"
+                )
+                return null
+            }
             val text = source.text
             when {
                 text == null -> recordEventTextFallback(
@@ -122,6 +141,13 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         event: AccessibilityEvent, packageName: String?, eventType: Int,
         contentChangeTypes: Int, observedAtMillis: Long, sourceFailure: String
     ): CommandParseResult? {
+        if (!CommandSourcePolicy.shouldUseEventTextFallback(eventType, sourceAvailable = false)) {
+            DiagnosticObserverStatus.recordObservation(
+                packageName, eventType, contentChangeTypes, observedAtMillis,
+                sourceFailure + "; EDITABLE_SOURCE_UNAVAILABLE: EVENT_TEXT_FALLBACK_SKIPPED"
+            )
+            return null
+        }
         val items = DiagnosticEventTextReader.textPayloads(event)
         if (items.isEmpty()) {
             DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes,
