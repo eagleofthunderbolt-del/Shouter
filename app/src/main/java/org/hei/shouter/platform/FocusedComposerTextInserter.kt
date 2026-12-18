@@ -210,20 +210,21 @@ internal class FocusedComposerTextInserter(
             root = activeRoot
             if (activeRoot.packageName?.toString() != origin.packageName) return false
             collectEditableNodes(activeRoot, origin.packageName, editors)
-            // Chrome can expose a second editable surface above the actual composer.
-            // After Send, the composer may disappear, making that unrelated field the
-            // new bottommost editor. Verify that our exact draft is gone anywhere,
-            // rather than requiring the newly-bottommost editor to be empty.
-            val draftStillPresent = if (origin.packageName == CHROME_PACKAGE) {
-                editors.any { composerText(it, origin.packageName) == text }
-            } else {
-                val editor = selectEditorForOrigin(editors, activeRoot, origin.packageName)
-                    ?: return false
-                composerText(editor, origin.packageName) != null
+            // The Send click has already been dispatched. Both clients may clear
+            // the composer before exposing the new transcript row, and their
+            // accessibility trees often combine transcript text with action labels.
+            // Treat disappearance of this exact draft from every editable surface
+            // in the same originating window as send confirmation. Never click Send
+            // again while a pending draft remains, to avoid duplicate submissions.
+            val draftStillPresent = editors.any {
+                composerText(it, origin.packageName) == text
             }
-            !draftStillPresent &&
-                !transcriptContainedTextBeforeClick &&
-                containsVisibleTranscriptText(activeRoot, text)
+            val transcriptMatch = containsVisibleTranscriptText(activeRoot, text)
+            diagnostic(
+                "SEND_VERIFICATION package=${origin.packageName} draftStillPresent=$draftStillPresent " +
+                    "transcriptMatch=$transcriptMatch editors=${editors.size}"
+            )
+            !draftStillPresent
         } catch (_: RuntimeException) {
             false
         } finally {
