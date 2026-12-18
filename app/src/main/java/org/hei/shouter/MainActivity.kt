@@ -285,7 +285,7 @@ class MainActivity : Activity() {
         appendLine("Diagnostic delay: " + preferences.diagnosticDelayMillis() + " ms")
         appendLine("Accessibility frequency: " + preferences.accessibilityEventsPerSecond() + " events/second")
         appendLine()
-        appendLine("OBSERVATIONS (latest 250; recognition results only)")
+        appendLine("OBSERVATIONS (latest entries; includes bounded text read previews)")
         val observations = DiagnosticObserverStatus.observationsSnapshot()
         if (observations.isEmpty()) appendLine("No eligible accessibility observations recorded.")
         observations.forEachIndexed { index, observation ->
@@ -294,8 +294,10 @@ class MainActivity : Activity() {
             appendLine("App package: " + observation.packageName)
             appendLine("Event type: " + eventTypeLabel(observation.eventType))
             appendLine("Content-change flags: " + contentChangeLabels(observation.contentChangeTypes))
+            appendLine("Text source: " + (observation.textSource ?: "not available"))
             appendLine("Parser result: " + observation.outcome)
-            appendLine("Raw text: not retained")
+            appendLine("Text read (last 4,000 characters):")
+            appendLine(observation.textPreview ?: "<no text available>")
         }
         appendLine()
         appendLine("OBSERVATION SUMMARY")
@@ -307,9 +309,9 @@ class MainActivity : Activity() {
         appendLine("Recognized NotifyOwner: " + DiagnosticObserverStatus.notifyOwnerCommandsRecognized)
         appendLine("Recognized NotifyButContinue: " + DiagnosticObserverStatus.notifyButContinueCommandsRecognized)
         appendLine()
-        appendLine("Recognition-only diagnostics: raw source text and event text are processed immediately and never retained.")
-        appendLine("Copy diagnostics includes event metadata and recognition results, not page text.")
-        appendLine("Shouter does not write this observation log to disk or transmit it. Clear history clears it; process termination also clears it.")
+        appendLine("Diagnostics retain up to 4,000 trailing characters of text read per observation, bounded by the observation cap.")
+        appendLine("Text previews are kept in memory only, included when you copy diagnostics, and are not written to conversation history or transmitted by Shouter.")
+        appendLine("Clear diagnostic history erases the previews; process termination also clears them.")
     }
 
     private fun eventTypeLabel(value: Int): String =
