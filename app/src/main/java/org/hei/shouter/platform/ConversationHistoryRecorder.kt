@@ -49,7 +49,7 @@ internal class ConversationHistoryRecorder(context: Context) {
         if (current in seen) return
         val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
             .format(Date(observedAtMillis))
-        file.appendText("\n[$timestamp] $current\n")
+        file.appendText("\n[$timestamp] $current")
         lastTextByPackage[app] = current
         seen += current
     }
