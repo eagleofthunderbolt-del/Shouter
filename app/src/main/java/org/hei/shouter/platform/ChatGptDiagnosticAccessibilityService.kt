@@ -13,7 +13,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
     private val screenInspectionHandler = Handler(Looper.getMainLooper())
     private var screenInspectionRunnable: Runnable? = null
-    private var lastAssistantMessageIdentity: String? = null
+    private val lastCommandIdentityByWindow = mutableMapOf<String, String>()
     private val contextWindowRecovery by lazy { ContextWindowFullRecovery(this) }
     private val conversationRecorder by lazy { ConversationHistoryRecorder(this) }
     private val parser by lazy { ShouterCommandParser(listOf(
@@ -159,7 +159,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 val now = System.currentTimeMillis()
                 val result = processObservedEnvelope(
                     packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0, now, text,
-                    textSource = "PERIODIC_SCREEN_TREE"
+                    textSource = "PERIODIC_SCREEN_TREE",
+                    windowId = root.windowId
                 )
                 if (result is CommandParseResult.Recognized) {
                     DiagnosticObserverStatus.recordRecognizedCommand(result.action)
@@ -229,7 +230,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                         observedAtMillis, "SOURCE_TEXT_TOO_LARGE: exceeds 100,000-character parser limit")
                     null
                 }
-                else -> processObservedEnvelope(packageName, eventType, contentChangeTypes, observedAtMillis, text)
+                else -> processObservedEnvelope(packageName, eventType, contentChangeTypes, observedAtMillis, text, windowId = event.windowId)
             }
         } catch (_: RuntimeException) {
             recordEventTextFallback(event, packageName, eventType, contentChangeTypes, observedAtMillis, "SOURCE_TEXT_READ_FAILED")
@@ -281,54 +282,37 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private fun processObservedEnvelope(
         packageName: String?, eventType: Int, contentChangeTypes: Int,
         observedAtMillis: Long, text: CharSequence,
-        textSource: String = "ACCESSIBILITY_SOURCE_NODE"
+        textSource: String = "ACCESSIBILITY_SOURCE_NODE",
+        windowId: Int = -1
     ): CommandParseResult? {
         val snapshot = text.toString()
-        when (val selection = LatestAssistantMessageSelector.select(snapshot)) {
-            LatestAssistantMessageSelection.AwaitingAssistant -> {
-                DiagnosticObserverStatus.recordObservation(
-                    packageName, eventType, contentChangeTypes, observedAtMillis,
-                    "WAITING_FOR_LATEST_ASSISTANT_MESSAGE",
-                    observedText = snapshot,
-                    textSource = textSource
-                )
-                return null
-            }
-            is LatestAssistantMessageSelection.Ready -> {
-                val previousIdentity = lastAssistantMessageIdentity
-                lastAssistantMessageIdentity = selection.identity
-                val envelope = parseEnvelope(
-                    packageName, eventType, contentChangeTypes, observedAtMillis, selection.text
-                )
-                val result = envelope?.command
-                val duplicateVisibleMessage = previousIdentity == selection.identity
-                val effect = when {
-                    result !is CommandParseResult.Recognized -> ""
-                    duplicateVisibleMessage -> "; EFFECT_SKIPPED: SAME_VISIBLE_ASSISTANT_COMMAND"
-                    envelope != null -> executeIfNeeded(envelope)
-                    else -> ""
-                }
-                DiagnosticObserverStatus.recordObservation(
-                    packageName, eventType, contentChangeTypes, observedAtMillis,
-                    describe(result) + effect,
-                    observedText = selection.text,
-                    textSource = "LATEST_ASSISTANT_MESSAGE"
-                )
-                return result
-            }
-            LatestAssistantMessageSelection.NoTranscriptMarkers -> {
-                // Native-app/source-node snapshots may already contain only one message.
-                val envelope = parseEnvelope(packageName, eventType, contentChangeTypes, observedAtMillis, snapshot)
-                val result = envelope?.command
-                DiagnosticObserverStatus.recordObservation(
-                    packageName, eventType, contentChangeTypes, observedAtMillis,
-                    describe(result) + (envelope?.let { executeIfNeeded(it) } ?: ""),
-                    observedText = snapshot,
-                    textSource = textSource
-                )
-                return result
-            }
+        val key = "${packageName ?: "unknown"}:$windowId"
+        val commandLine = snapshot.lineSequence().lastOrNull { it.startsWith("//Shouter-") }
+        val result = parser.parseBottommost(snapshot)
+        if (result !is CommandParseResult.Recognized) {
+            lastCommandIdentityByWindow.remove(key)
+            DiagnosticObserverStatus.recordObservation(
+                packageName, eventType, contentChangeTypes, observedAtMillis,
+                describe(result), observedText = snapshot, textSource = textSource
+            )
+            return result
         }
+        val identity = commandLine ?: result.commandToken
+        val duplicate = lastCommandIdentityByWindow[key] == identity
+        lastCommandIdentityByWindow[key] = identity
+        val origin = CommandOrigin.fromPackageName(packageName)
+        val effect = if (duplicate) {
+            "; EFFECT_SKIPPED: SAME_BOTTOMMOST_COMMAND_IN_WINDOW"
+        } else if (origin != null) {
+            executeIfNeeded(CommandEnvelope(result, origin, observedAtMillis, eventType))
+        } else ""
+        DiagnosticObserverStatus.recordObservation(
+            packageName, eventType, contentChangeTypes, observedAtMillis,
+            describe(result) + effect,
+            observedText = snapshot,
+            textSource = textSource
+        )
+        return result
     }
 
     private fun parseEnvelope(
