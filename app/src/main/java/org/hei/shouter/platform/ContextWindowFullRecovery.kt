@@ -16,17 +16,19 @@ internal class ContextWindowFullRecovery(
     private val lastAttemptAt = mutableMapOf<Pair<String, Int>, Long>()
 
     fun inspectAndRecover(packageName: String?, eventWindowId: Int): Outcome {
-        if (packageName !in ALLOWED_PACKAGES) return Outcome.WRONG_PACKAGE
+        val sourcePackage = packageName?.takeIf { it in ALLOWED_PACKAGES }
+            ?: return Outcome.WRONG_PACKAGE
+        if (eventWindowId < 0) return Outcome.ROOT_UNAVAILABLE
         var root: AccessibilityNodeInfo? = null
         var noticeNodes: List<AccessibilityNodeInfo> = emptyList()
         var buttonNodes: List<AccessibilityNodeInfo> = emptyList()
         try {
             root = findEventWindowRoot(eventWindowId) ?: return Outcome.ROOT_UNAVAILABLE
-            if (root.packageName?.toString() != packageName) return Outcome.WRONG_WINDOW
+            if (root.packageName?.toString() != sourcePackage) return Outcome.WRONG_WINDOW
 
             noticeNodes = root.findAccessibilityNodeInfosByText(CONTEXT_FULL_LABEL).orEmpty()
             val noticeVisible = noticeNodes.any { normalized(it.text) == NORMALIZED_CONTEXT_FULL }
-            val noticeKey = packageName to eventWindowId
+            val noticeKey = sourcePackage to eventWindowId
             if (!noticeVisible) {
                 clickedNotices.remove(noticeKey)
                 lastAttemptAt.remove(noticeKey)
@@ -42,7 +44,7 @@ internal class ContextWindowFullRecovery(
                 it.getBoundsInScreen(bounds)
                 "${bounds.left}:${bounds.top}:${bounds.right}:${bounds.bottom}:${it.className}"
             }
-            if (!ContextWindowRecoveryPolicy.canAttempt(packageName, noticeVisible, candidates.size)) {
+            if (!ContextWindowRecoveryPolicy.canAttempt(sourcePackage, noticeVisible, candidates.size)) {
                 return Outcome.BUTTON_NOT_UNIQUE
             }
 
@@ -69,16 +71,12 @@ internal class ContextWindowFullRecovery(
 
     @Suppress("DEPRECATION")
     private fun findEventWindowRoot(eventWindowId: Int): AccessibilityNodeInfo? {
-        if (eventWindowId >= 0) {
-            val windows = service.windows
-            try {
-                val matchingWindow = windows.singleOrNull { it.id == eventWindowId }
-                if (matchingWindow != null) return matchingWindow.root
-            } finally {
-                windows.forEach { runCatching { it.recycle() } }
-            }
+        val windows = service.windows
+        try {
+            return windows.singleOrNull { it.id == eventWindowId }?.root
+        } finally {
+            windows.forEach { runCatching { it.recycle() } }
         }
-        return service.rootInActiveWindow
     }
 
     private fun normalized(value: CharSequence?): String =
