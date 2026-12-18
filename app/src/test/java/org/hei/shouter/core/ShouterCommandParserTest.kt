@@ -51,6 +51,14 @@ class ShouterCommandParserTest {
         assertTrue(first != second)
     }
 
+    @Test fun occurrenceDispositionDistinguishesPendingConsumedAndNewCommands() {
+        val identity = "same-occurrence"
+        assertEquals(CommandOccurrenceDisposition.ALREADY_PENDING, classifyCommandOccurrence(identity, null, identity))
+        assertEquals(CommandOccurrenceDisposition.ALREADY_CONSUMED, classifyCommandOccurrence(identity, identity, null))
+        assertEquals(CommandOccurrenceDisposition.NEW, classifyCommandOccurrence(identity, "older", null))
+        assertEquals(CommandOccurrenceDisposition.ALREADY_PENDING, classifyCommandOccurrence(identity, identity, identity))
+    }
+
     @Test fun recognizesRequiredStandaloneActivationLine() {
         assertEquals(
             CommandParseResult.Recognized(ShouterAction.INSERT_ACTIVATION_TEXT, reactivate, "Finished.", null),
