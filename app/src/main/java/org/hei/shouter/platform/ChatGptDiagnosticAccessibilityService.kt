@@ -202,8 +202,9 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 // AccessibilityService.windows; the inserter performs all edits against
                 // that window ID and never redirects to the foreground app.
                 val expectedWindowId = key.substringAfterLast(':').toIntOrNull() ?: -1
+                val commandIdentity = pendingCommandIdentityByWindow.remove(key)
+                    ?: pendingCommandIdentity(envelope)
                 pendingCommandEnvelopes.remove(key)
-                pendingCommandIdentityByWindow.remove(key)
                 if (preferences.masterEnabled()) {
                     composerInserter.targetWindowId = expectedWindowId
                     val outcome = try {
@@ -221,7 +222,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                         // The app may be temporarily absent from Android's exposed
                         // accessibility windows. Keep the command bound to its original
                         // window and retry slowly; never fall back to the active app.
-                        pendingCommandIdentityByWindow[key] = pendingCommandIdentity(envelope)
+                        pendingCommandIdentityByWindow[key] = commandIdentity
                         pendingCommandEnvelopes[key] = envelope
                         DiagnosticObserverStatus.recordObservation(
                             envelope.origin.packageName, envelope.eventType, 0, System.currentTimeMillis(),
@@ -236,7 +237,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                     if (!activationNeedsRetry) {
                         // NotifyButContinue must never repeat its owner notification
                         // merely because its composer send could not be confirmed.
-                        lastCommandIdentityByWindow[key] = pendingCommandIdentity(envelope)
+                        lastCommandIdentityByWindow[key] = commandIdentity
                     }
                     DiagnosticObserverStatus.recordObservation(
                         envelope.origin.packageName, envelope.eventType, 0, System.currentTimeMillis(),
@@ -506,14 +507,24 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         val key = "${packageName ?: "unknown"}:$windowId"
         val result = parser.parseBottommost(snapshot)
         if (result !is CommandParseResult.Recognized) {
-            lastCommandIdentityByWindow.remove(key)
+            // Do not clear the consumed identity when a periodic snapshot briefly
+            // loses the command. WebView/Compose tree refreshes can hide and then
+            // re-expose an old assistant echo, which must not execute again.
             DiagnosticObserverStatus.recordObservation(
                 packageName, eventType, contentChangeTypes, observedAtMillis,
                 describe(result), observedText = snapshot, textSource = textSource
             )
             return result
         }
-        val identity = result.commandToken + "\u0000" + (result.payload ?: "")
+        // Include nearby transcript context in the command identity. A later
+        // identical command is a new occurrence, while the same old assistant
+        // echo remains the same occurrence even if the tree briefly omits it.
+        val commandOffset = snapshot.lastIndexOf("//" + result.commandToken)
+        val commandContext = if (commandOffset >= 0) {
+            snapshot.substring((commandOffset - 160).coerceAtLeast(0), commandOffset).trim()
+        } else ""
+        val identity = result.commandToken + "\u0000" + (result.payload ?: "") +
+            "\u0000" + commandContext
         val duplicate = lastCommandIdentityByWindow[key] == identity
         val alreadyPending = pendingCommandIdentityByWindow[key] == identity
         val origin = CommandOrigin.fromPackageName(packageName)
