@@ -601,8 +601,9 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         // consecutive identical commands to be recognised when a new message appears.
         val identity = commandSnapshotDigest(snapshot)
         val alreadyPending = pendingCommandIdentityByWindow[key] == identity
+        val alreadyProcessed = lastCommandSnapshotDigestByWindow[key] == identity
         val origin = CommandOrigin.fromPackageName(packageName)
-        val effect = if (duplicate || alreadyPending) {
+        val effect = if (alreadyProcessed || alreadyPending) {
             if (alreadyPending && !pendingCommandRunnables.containsKey(key)) {
                 schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
             }
