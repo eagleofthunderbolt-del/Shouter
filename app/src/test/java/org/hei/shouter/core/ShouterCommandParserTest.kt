@@ -67,6 +67,34 @@ class ShouterCommandParserTest {
         )
     }
 
+    @Test fun parseBottommostSelectsOnlyTheLastCommandInWindowSnapshot() {
+        val screen = """
+            Again
+            //$notifyButContinue (older notification)
+            Copy
+            Again
+            //$notifyButContinue (Shouter recognition test)
+            Copy
+            Send I'm deactivating
+            //$reactivate
+            Copy
+        """.trimIndent()
+        val result = parser.parseBottommost(screen) as CommandParseResult.Recognized
+        assertEquals(ShouterAction.INSERT_ACTIVATION_TEXT, result.action)
+        assertEquals(reactivate, result.commandToken)
+    }
+
+    @Test fun parseBottommostRecognizesNotifyButContinueBelowOlderCommands() {
+        val screen = """
+            //$reactivate
+            Copy
+            //$notifyButContinue (bottom payload)
+        """.trimIndent()
+        val result = parser.parseBottommost(screen) as CommandParseResult.Recognized
+        assertEquals(ShouterAction.NOTIFY_BUT_CONTINUE, result.action)
+        assertEquals("bottom payload", result.payload)
+    }
+
     @Test fun recognizesRequiredStandaloneActivationLine() {
         assertEquals(
             CommandParseResult.Recognized(ShouterAction.INSERT_ACTIVATION_TEXT, reactivate, "Finished.", null),
