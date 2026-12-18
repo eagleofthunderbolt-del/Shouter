@@ -182,7 +182,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
 
         val recognized = parsedResults
             .filterIsInstance<CommandParseResult.Recognized>()
-            .distinct()
+            .distinctBy { Triple(it.commandToken, it.action, it.payload) }
 
         val outcome = when {
             recognized.size == 1 ->
