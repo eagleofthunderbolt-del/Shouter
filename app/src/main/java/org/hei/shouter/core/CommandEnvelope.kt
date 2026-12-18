@@ -3,7 +3,8 @@ package org.hei.shouter.core
 /** App identity supplied by Android for the accessibility event. */
 enum class CommandOrigin(val packageName: String) {
     CHATGPT_ANDROID("com.openai.chatgpt"),
-    CHROME_ANDROID("com.android.chrome");
+    CHROME_ANDROID("com.android.chrome"),
+    VIA_BROWSER_ANDROID("mark.via.gp");
 
     companion object {
         fun fromPackageName(packageName: String?): CommandOrigin? =
