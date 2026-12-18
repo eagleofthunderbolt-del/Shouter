@@ -7,7 +7,7 @@ Shouter recognizes explicit commands from ChatGPT Android (com.openai.chatgpt) a
 - It listens for TYPE_WINDOW_CONTENT_CHANGED with the text-change flag and TYPE_VIEW_TEXT_CHANGED.
 - For each eligible event, it reads the text of that event's source node. If source text is unavailable, it parses each text item supplied by that same event independently.
 - It does not inspect editable state during command recognition. It does not manually walk child/sibling nodes, join event text items, combine separate events, reconstruct conversations, or capture screenshots. For context-window recovery only, it performs two targeted text lookups in the active window for the exact labels "Context window full" and "New chat".
-- Event text is parser input only and is discarded after processing. Diagnostic history stores event metadata and parser/effect outcomes, never message text.
+- For this development stage, the source-node text and each individual event text item are also retained in process memory with their observation. Each item is capped at 100,000 characters and marked if truncated. This is temporary diagnostic capture, not persistent storage.
 - The parser requires a complete active command line at column zero in one source-node value or one event text item. Items are never joined. If one event contains multiple different recognized commands, that event is rejected as ambiguous.
 - A process-local 50 ms rate limiter bounds parser work. It may drop events during bursts; it does not guarantee delivery of every command. Android notificationTimeout is also 50 ms; Android may still batch or omit events.
 - Master and current Accessibility disclosure consent must both be enabled. Fresh-install defaults remain OFF. The Owner manually enables the Accessibility service in Android Settings.
@@ -28,7 +28,7 @@ Only a recognized Shouter-ImDeactivating command requests a composer action.
 
 ## Context window full recovery
 
-When an eligible ChatGPT Android or Chrome window exposes the exact visible text "Context window full", Shouter looks for the exact "New chat" label in that same event window. It clicks only when exactly one matching New chat node is itself clickable. It does not use screen coordinates, guess a button, or click when the target is missing or ambiguous. A successful click is attempted only once while that notice remains visible; the latch resets after the notice disappears. Diagnostics record the outcome without retaining page text.
+When an eligible ChatGPT Android or Chrome window exposes the exact visible text "Context window full", Shouter looks for the exact "New chat" label in that same event window. It clicks only when exactly one matching New chat node is itself clickable. It does not use screen coordinates, guess a button, or click when the target is missing or ambiguous. A successful click is attempted only once while that notice remains visible; the latch resets after the notice disappears. Diagnostics record every inspection outcome, including ROOT_UNAVAILABLE, WRONG_WINDOW, NOT_VISIBLE, BUTTON_NOT_UNIQUE, RETRY_DELAY, NEW_CHAT_CLICKED, CLICK_REJECTED, and FAILED.
 
 Shouter uses Android's interactive-window access only to select the window that emitted the triggering event, including the correct app in split-screen. This is a targeted accessibility lookup for two labels, not conversation capture or general page reading. The Owner must review and accept Accessibility disclosure version 10 before enabling Master again.
 
@@ -42,9 +42,7 @@ Shouter uses Android's interactive-window access only to select the window that 
 
 ## Diagnostics
 
-The latest 1,000 event observations are retained in process memory. Each entry contains app package, event type, content-change flags, timestamp, and parser/effect outcome. Message text is never retained in diagnostic history, written to disk, or transmitted.
-
-Copy diagnostics exports metadata and outcomes only. Clear history erases observations and counters.
+The latest 1,000 event observations are retained in process memory. Each entry contains app package, event type, content-change flags, timestamp, parser/effect outcome, and any source text or event text items that were read. Each text item is capped at 100,000 characters. This can include private messages, page contents, or personal information. Copy diagnostics includes captured text, so inspect it carefully before sharing. Shouter does not write this diagnostic history to disk or transmit it. Clear history erases observations and counters; closing the process also clears the in-memory history.
 
 ## Automated coverage
 
@@ -62,7 +60,7 @@ Instrumentation and JVM tests cover:
 - Effect-coordinator routing of the exact activation text and the SENT outcome.
 - NotifyOwner disabling Master after posted, denied, failed, or thrown notification attempts.
 - NotifyButContinue notification delivery without disabling Master.
-- Bounded 1,000-entry captured-text diagnostics and clear-history behavior.
+- Bounded 1,000-entry diagnostic history, temporary captured-text retention, and clear-history behavior.
 
 Synthetic tests do not prove how live ChatGPT or Chrome versions expose their focused composer, whether their IME action maps to Send, or whether a notification is visible on the physical device.
 
