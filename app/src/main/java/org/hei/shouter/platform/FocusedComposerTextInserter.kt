@@ -62,7 +62,7 @@ internal class FocusedComposerTextInserter(
             }
 
             collectEditableNodes(initialRoot, origin.packageName, initialEditors)
-            val target = selectEditorForOrigin(initialEditors, initialRoot, origin.packageName)
+            var target = selectEditorForOrigin(initialEditors, initialRoot, origin.packageName)
             recordEditorCandidates(origin.packageName, initialEditors, initialRoot, target)
             if (target == null) return if (initialEditors.isEmpty()) ComposerRequestOutcome.NO_EDITABLE_COMPOSER
                 else ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
@@ -76,12 +76,46 @@ internal class FocusedComposerTextInserter(
                 val clicked = runCatching {
                     target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 }.getOrDefault(false)
-                val focused = if (clicked) true else runCatching {
-                    target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                }.getOrDefault(false)
+
+                // Clicking can open the IME and cause Chrome/WebView or Compose to
+                // replace the editor node. Never ACTION_SET_TEXT against that stale node.
+                focusRoot = targetRoot(origin.packageName)
+                if (focusRoot == null || focusRoot?.packageName?.toString() != origin.packageName) {
+                    diagnostic("COMPOSER_FOCUS_REFRESH_FAILED package=${origin.packageName} clickDispatched=$clicked")
+                    return ComposerRequestOutcome.INSERTION_FAILED
+                }
+                collectEditableNodes(focusRoot!!, origin.packageName, focusEditors)
+                val refreshedTarget = selectEditorForOrigin(focusEditors, focusRoot!!, origin.packageName)
+                if (refreshedTarget == null) {
+                    diagnostic("COMPOSER_FOCUS_REFRESH_AMBIGUOUS package=${origin.packageName} editors=${focusEditors.size}")
+                    return ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
+                }
+                target = refreshedTarget
+                var focusVerified = runCatching { target.isFocused }.getOrDefault(false)
+                var focusAction = false
+                if (!focusVerified) {
+                    focusAction = runCatching {
+                        target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                    }.getOrDefault(false)
+                    // ACTION_FOCUS may also trigger a tree update. Reacquire once more
+                    // and verify the actual focus state instead of trusting its return.
+                    if (focusAction) {
+                        freshRoot = targetRoot(origin.packageName)
+                        if (freshRoot?.packageName?.toString() == origin.packageName) {
+                            val refreshedAgain = mutableListOf<AccessibilityNodeInfo>()
+                            collectEditableNodes(freshRoot!!, origin.packageName, refreshedAgain)
+                            focusEditors.addAll(refreshedAgain)
+                            val nextTarget = selectEditorForOrigin(refreshedAgain, freshRoot!!, origin.packageName)
+                            if (nextTarget != null) target = nextTarget
+                            focusVerified = runCatching { target.isFocused }.getOrDefault(false)
+                        }
+                        freshRoot?.recycle()
+                        freshRoot = null
+                    }
+                }
                 diagnostic(
-                    "COMPOSER_FOCUS_REQUEST package=${origin.packageName} " +
-                        "clickDispatched=$clicked focusDispatched=$focused"
+                    "COMPOSER_FOCUS_RESULT package=${origin.packageName} clickDispatched=$clicked " +
+                        "focusActionDispatched=$focusAction focusVerified=$focusVerified"
                 )
             }
 
