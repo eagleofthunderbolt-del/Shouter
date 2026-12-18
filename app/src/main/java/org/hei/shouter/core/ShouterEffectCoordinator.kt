@@ -166,13 +166,23 @@ class ShouterEffectCoordinator(
             recentCommandEffects[identity] = observedAtMillis
             return ShouterEffectResult.DuplicateCommand
         }
-        recentCommandEffects[identity] = observedAtMillis
-        val cutoff = observedAtMillis - COMMAND_DEDUPE_WINDOW_MILLIS
-        recentCommandEffects.entries.removeAll { it.value < cutoff }
-        while (recentCommandEffects.size > MAX_RECENT_COMMAND_IDENTITIES) {
-            recentCommandEffects.remove(recentCommandEffects.keys.first())
+        val result = execute(command, origin)
+        // A busy composer is temporary: keep this activation command eligible for
+        // another periodic scan after the user clears their draft. Do not consume
+        // the dedupe identity until insertion can actually proceed.
+        val retryWhenComposerBusy =
+            command.action == ShouterAction.INSERT_ACTIVATION_TEXT &&
+                result is ShouterEffectResult.ComposerInsertionRequested &&
+                result.outcome == ComposerRequestOutcome.COMPOSER_NOT_EMPTY
+        if (!retryWhenComposerBusy) {
+            recentCommandEffects[identity] = observedAtMillis
+            val cutoff = observedAtMillis - COMMAND_DEDUPE_WINDOW_MILLIS
+            recentCommandEffects.entries.removeAll { it.value < cutoff }
+            while (recentCommandEffects.size > MAX_RECENT_COMMAND_IDENTITIES) {
+                recentCommandEffects.remove(recentCommandEffects.keys.first())
+            }
         }
-        return execute(command, origin)
+        return result
     }
 
     private fun execute(command: CommandParseResult.Recognized, origin: CommandOrigin? = null): ShouterEffectResult =
