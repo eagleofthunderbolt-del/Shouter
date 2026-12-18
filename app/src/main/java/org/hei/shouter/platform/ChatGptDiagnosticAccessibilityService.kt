@@ -174,7 +174,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
 
     private fun pendingCommandIdentity(envelope: CommandEnvelope): String {
         val command = envelope.command as? CommandParseResult.Recognized
-        return command?.commandToken.orEmpty() + "\\u0000" + (command?.payload ?: "")
+        return command?.commandToken.orEmpty() + "\u0000" + (command?.payload ?: "")
     }
 
     /**
