@@ -6,16 +6,16 @@ import org.junit.Test
 
 class DiagnosticObservationLogTest {
     @Test
-    fun retainsOnlyLatestThreeHundredObservationsIncludingCapturedText() {
+    fun retainsOnlyLatestFiveHundredObservationsIncludingCapturedText() {
         DiagnosticObserverStatus.clearHistory()
-        repeat(400) { index ->
+        repeat(600) { index ->
             DiagnosticObserverStatus.recordObservation(
                 "com.openai.chatgpt", 2048, 2, index.toLong(), "NO_COMMAND", listOf("observed-$index")
             )
         }
 
         val observations = DiagnosticObserverStatus.observationsSnapshot()
-        assertEquals(300, observations.size)
+        assertEquals(500, observations.size)
         assertEquals("com.openai.chatgpt", observations.first().packageName)
         assertEquals(100L, observations.first().observedAtMillis)
         assertEquals(399L, observations.last().observedAtMillis)
