@@ -263,30 +263,16 @@ internal class FocusedComposerTextInserter(
             }
 
             if (current != text) {
-                // ACTION_FOCUS requests input focus without synthesizing a tap/click.
-                // Unlike ACTION_CLICK, it does not explicitly invoke the IME. ChatGPT's
-                // Compose editor can reject SET_TEXT while unfocused, so establish focus
-                // first, then discard the stale node and reacquire the current editor.
-                if (!editor.isFocused) {
-                    val focusAccepted = runCatching {
-                        editor.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                    }.getOrDefault(false)
-                    diagnostic(
-                        "CHATGPT_INPUT_FOCUS_REQUEST accepted=$focusAccepted " +
-                            "focusedBefore=false class=${editor.className} imeAction=NO_CLICK"
-                    )
-                    editor = reacquireEditor()
-                        ?: run {
-                            diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=EDITOR_LOST_AFTER_FOCUS")
-                            return false
-                        }
-                    current = composerText(editor, packageName)
-                    if (!current.isNullOrEmpty() && current != text) {
-                        diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=DRAFT_CHANGED_AFTER_FOCUS")
-                        return false
-                    }
-                }
-                val accepted = current == text || setText(editor, text)
+                // Never request ACTION_FOCUS for the native ChatGPT composer.
+                // On some Android 12/Compose builds this opens the Samsung IME even
+                // though Shouter did not click the editor. Keep the composer unfocused
+                // and attempt ACTION_SET_TEXT directly; if ChatGPT rejects it, fail
+                // safely rather than raising the keyboard or tapping the field.
+                diagnostic(
+                    "CHATGPT_INPUT_FOCUS_SKIPPED reason=KEEP_IME_CLOSED " +
+                        "focused=${editor.isFocused} class=${editor.className}"
+                )
+                val accepted = setText(editor, text)
                 diagnostic(
                     "CHATGPT_SET_TEXT_ATTEMPT accepted=$accepted focused=${editor.isFocused} " +
                         "class=${editor.className} editors=${editors.size} imeAction=NO_CLICK"
