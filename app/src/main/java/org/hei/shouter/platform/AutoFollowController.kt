@@ -257,7 +257,7 @@ internal class AutoFollowController(
         const val MIN_SCROLL_WIDTH_RATIO = 0.55
         const val MIN_SCROLL_BOTTOM_RATIO = 0.35
         const val DIAGNOSTIC_EVERY_TICKS = 8
-        val ALLOWED_PACKAGES = setOf("com.openai.chatgpt", "com.android.chrome")
+        val ALLOWED_PACKAGES = setOf("com.openai.chatgpt", "com.android.chrome", "mark.via.gp")
     }
 }
 
