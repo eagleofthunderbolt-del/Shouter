@@ -110,7 +110,8 @@ internal class FocusedComposerTextInserter(
             // rootInActiveWindow here: it may belong to a completely different app.
             // Accessibility can publish ACTION_SET_TEXT one or more UI frames later.
             // Poll the same originating window briefly before treating a stale tree as failure.
-            val insertDeadline = SystemClock.uptimeMillis() + INSERTION_CONFIRM_TIMEOUT_MS
+            val insertTimeout = if (origin.packageName == CHATGPT_PACKAGE) CHATGPT_INSERTION_CONFIRM_TIMEOUT_MS else INSERTION_CONFIRM_TIMEOUT_MS
+            val insertDeadline = SystemClock.uptimeMillis() + insertTimeout
             var matchingDrafts = emptyList<AccessibilityNodeInfo>()
             do {
                 freshRoot?.recycle()
@@ -166,7 +167,8 @@ internal class FocusedComposerTextInserter(
         origin: CommandOrigin,
         transcriptContainedTextBeforeClick: Boolean
     ): Boolean {
-        val deadline = SystemClock.uptimeMillis() + SEND_CONFIRM_TIMEOUT_MS
+        val sendTimeout = if (origin.packageName == CHATGPT_PACKAGE) CHATGPT_SEND_CONFIRM_TIMEOUT_MS else SEND_CONFIRM_TIMEOUT_MS
+        val deadline = SystemClock.uptimeMillis() + sendTimeout
         var confirmed = false
         do {
             var root: AccessibilityNodeInfo? = null
@@ -466,6 +468,10 @@ internal class FocusedComposerTextInserter(
         private const val POLL_INTERVAL_MS = 100L
         private const val INSERTION_CONFIRM_TIMEOUT_MS = 1_500L
         private const val SEND_CONFIRM_TIMEOUT_MS = 2_000L
+        // Native ChatGPT publishes composer text and transcript updates more slowly
+        // than the other supported surface. Keep the longer wait app-specific.
+        private const val CHATGPT_INSERTION_CONFIRM_TIMEOUT_MS = 3_500L
+        private const val CHATGPT_SEND_CONFIRM_TIMEOUT_MS = 5_000L
         private const val MAX_DIAGNOSTIC_CANDIDATES = 12
         private const val MAX_ANCESTOR_DEPTH = 4
         private const val CHATGPT_PACKAGE = "com.openai.chatgpt"
