@@ -28,9 +28,9 @@ Only a recognized Shouter-ImDeactivating command requests a composer action.
 
 ## Context window full recovery
 
-When an eligible ChatGPT Android or Chrome window exposes the exact visible text "Context window full", Shouter looks for the exact "New chat" label in that same active window. It clicks only when exactly one matching New chat node is itself clickable. It does not use screen coordinates, guess a button, or click when the target is missing or ambiguous. A successful click is attempted only once while that notice remains visible; the latch resets after the notice disappears. Diagnostics record the outcome without retaining page text.
+When an eligible ChatGPT Android or Chrome window exposes the exact visible text "Context window full", Shouter looks for the exact "New chat" label in that same event window. It clicks only when exactly one matching New chat node is itself clickable. It does not use screen coordinates, guess a button, or click when the target is missing or ambiguous. A successful click is attempted only once while that notice remains visible; the latch resets after the notice disappears. Diagnostics record the outcome without retaining page text.
 
-This is a targeted accessibility lookup for two labels, not conversation capture or general page reading. The Owner must review and accept Accessibility disclosure version 10 before enabling Master again.
+Shouter uses Android's interactive-window access only to select the window that emitted the triggering event, including the correct app in split-screen. This is a targeted accessibility lookup for two labels, not conversation capture or general page reading. The Owner must review and accept Accessibility disclosure version 10 before enabling Master again.
 
 ## Notifications
 
