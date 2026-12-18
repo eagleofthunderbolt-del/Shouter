@@ -16,6 +16,9 @@ import org.hei.shouter.core.ShouterOriginAwareComposerPort
  * tree. WebView/Compose UIs can replace both the editable node and its Send
  * button while the text is being inserted.
  */
+internal fun hasConfirmedNewTranscriptSend(transcriptMatchBeforeClick: Boolean, transcriptMatchAfterClick: Boolean, draftStillPresent: Boolean): Boolean =
+    !draftStillPresent && transcriptMatchAfterClick && !transcriptMatchBeforeClick
+
 internal class FocusedComposerTextInserter(
     private val service: AccessibilityService,
     private val diagnostic: (String) -> Unit = {}
@@ -192,7 +195,7 @@ internal class FocusedComposerTextInserter(
             // A disappearing draft alone is not delivery. Require the exact message
             // to appear in the transcript, and require it not to have existed there
             // before this send attempt.
-            !draftStillPresent && transcriptMatch && !transcriptContainedTextBeforeClick
+            hasConfirmedNewTranscriptSend(transcriptContainedTextBeforeClick, transcriptMatch, draftStillPresent) && transcriptMatch && !transcriptContainedTextBeforeClick
         } catch (_: RuntimeException) {
             false
         } finally {
