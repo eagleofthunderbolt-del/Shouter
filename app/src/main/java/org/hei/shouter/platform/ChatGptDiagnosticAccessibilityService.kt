@@ -18,6 +18,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private val pendingCommandRunnables = mutableMapOf<String, Runnable>()
     private val pendingCommandEnvelopes = mutableMapOf<String, CommandEnvelope>()
     private val commandsAwaitingContextRecovery = mutableSetOf<String>()
+    private val lastActivationEnvelopeByPackage = mutableMapOf<String, CommandEnvelope>()
+    private val contextRecoveryInProgress = mutableSetOf<String>()
     private val contextWindowRecovery by lazy { ContextWindowFullRecovery(this) }
     private val conversationRecorder by lazy { ConversationHistoryRecorder(this) }
     private val parser by lazy { ShouterCommandParser(listOf(
@@ -85,24 +87,9 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         DiagnosticObserverStatus.recordMatchingEvent(packageName)
         val observedAt = System.currentTimeMillis()
         recordAccessibilityText(event, packageName, observedAt)
-        if (ContextWindowRecoveryPolicy.shouldInspectEvent(eventType, contextWindowNoticeTexts(event))) {
-            val recoveryOutcome = contextWindowRecovery.inspectAndRecover(packageName, event.windowId)
-            pausePendingCommandsForContextRecovery(packageName)
-            if (recoveryOutcome == ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED) {
-                lastCommandIdentityByWindow.clear()
-                conversationRecorder.startNewConversation(packageName, System.currentTimeMillis())
-                resumePendingCommandsAfterContextRecovery(packageName)
-                DiagnosticObserverStatus.recordObservation(
-                    packageName, eventType, contentChangeTypes, observedAt,
-                    "CONTEXT_WINDOW_FULL: NEW_CHAT_CLICKED"
-                )
-                return
-            }
-            DiagnosticObserverStatus.recordObservation(
-                packageName, eventType, contentChangeTypes, observedAt,
-                "CONTEXT_WINDOW_FULL_RECOVERY: " + recoveryOutcome
-            )
-        }
+        // Context-full recovery is deliberately not attempted on partial accessibility
+        // events. A command must be injected first; the complete periodic snapshot then
+        // detects the resulting context warning and performs New chat + replay.
         val result = try {
             recognizeChangedNode(event, packageName, eventType, contentChangeTypes, observedAt)
         } catch (_: RuntimeException) { DiagnosticObserverStatus.recordIgnored(); return }
@@ -162,46 +149,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         val envelope = pendingCommandEnvelopes[key] ?: return
         val task = Runnable {
             if (pendingCommandEnvelopes[key] == envelope) {
-                // A Chrome command may have been spoken while ChatGPT Android is
-                // visible in another split-screen pane and blocked by its context limit.
-                // Recover that exact app first, then bring it forward before retargeting.
-                if (envelope.origin == CommandOrigin.CHROME_ANDROID) {
-                    val launchIntent = packageManager.getLaunchIntentForPackage(DiagnosticObservationGate.CHATGPT_PACKAGE)
-                    val visibleRecovery = if (launchIntent != null) {
-                        contextWindowRecovery.inspectVisibleAndRecover(DiagnosticObservationGate.CHATGPT_PACKAGE)
-                    } else null
-                    if (visibleRecovery != null) {
-                        // Retarget immediately after the verified New chat click. If
-                        // launching the app is delayed or rejected, never fall back to
-                        // sending this command into Chrome.
-                        pendingCommandRunnables.remove(key)
-                        pendingCommandEnvelopes.remove(key)
-                        pendingCommandIdentityByWindow.remove(key)
-                        val chatGptKey = "${DiagnosticObservationGate.CHATGPT_PACKAGE}:-1"
-                        val redirectedEnvelope = envelope.copy(origin = CommandOrigin.CHATGPT_ANDROID)
-                        pendingCommandIdentityByWindow[chatGptKey] = pendingCommandIdentity(redirectedEnvelope)
-                        pendingCommandEnvelopes[chatGptKey] = redirectedEnvelope
-                        try {
-                            launchIntent!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                            startActivity(launchIntent!!)
-                            DiagnosticObserverStatus.recordObservation(
-                                DiagnosticObservationGate.CHATGPT_PACKAGE, envelope.eventType, 0,
-                                System.currentTimeMillis(),
-                                "CROSS_APP_CONTEXT_RECOVERY: NEW_CHAT_CLICKED; COMMAND_RETARGETED_FROM_CHROME",
-                                textSource = "CROSS_APP_RECOVERY"
-                            )
-                        } catch (_: RuntimeException) {
-                            DiagnosticObserverStatus.recordObservation(
-                                DiagnosticObservationGate.CHATGPT_PACKAGE, envelope.eventType, 0,
-                                System.currentTimeMillis(),
-                                "CROSS_APP_CONTEXT_RECOVERY: APP_LAUNCH_FAILED; COMMAND_REMAINS_TARGETED_TO_CHATGPT",
-                                textSource = "CROSS_APP_RECOVERY"
-                            )
-                        }
-                        schedulePendingCommand(chatGptKey, CONTEXT_RECOVERY_SETTLE_DELAY_MS)
-                        return@Runnable
-                    }
-                }
+                // Keep commands bound to the app that exposed them. Context recovery
+                // happens in that same app after the first injection attempt.
 
                 // A delayed command belongs to the exact package/window that exposed it.
                 // Do not let an app switch (or a different Chrome/GPT window) redirect it.
@@ -228,6 +177,10 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 pendingCommandIdentityByWindow.remove(key)
                 if (preferences.masterEnabled()) {
                     val outcome = executeIfNeeded(envelope)
+                    if ((envelope.command as? CommandParseResult.Recognized)?.action == ShouterAction.INSERT_ACTIVATION_TEXT ||
+                        (envelope.command as? CommandParseResult.Recognized)?.action == ShouterAction.NOTIFY_BUT_CONTINUE) {
+                        lastActivationEnvelopeByPackage[envelope.origin.packageName] = envelope
+                    }
                     val isActivationCommand =
                         (envelope.command as? CommandParseResult.Recognized)?.action == ShouterAction.INSERT_ACTIVATION_TEXT
                     val activationNeedsRetry = isActivationCommand &&
@@ -247,6 +200,60 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         }
         pendingCommandRunnables[key] = task
         screenInspectionHandler.postDelayed(task, delayMillis)
+    }
+
+    /**
+     * Run recovery only after the first activation injection has had time to execute.
+     * On a successful New chat click, replay the same activation command in the new
+     * conversation. Recovery is scoped to the originating app and cannot redirect Chrome
+     * commands into the native app.
+     */
+    private fun scheduleContextRecoveryAfterInjection(
+        packageName: String?,
+        observedWindowId: Int,
+        snapshot: String
+    ) {
+        val targetPackage = packageName ?: return
+        if (!contextRecoveryInProgress.add(targetPackage)) return
+        screenInspectionHandler.postDelayed({
+            try {
+                val envelope = lastActivationEnvelopeByPackage[targetPackage] ?: return@postDelayed
+                val recoveryRoot = try { rootInActiveWindow } catch (_: RuntimeException) { null }
+                val activePackage = try { recoveryRoot?.packageName?.toString() } catch (_: RuntimeException) { null }
+                val windowId = try { recoveryRoot?.windowId } catch (_: RuntimeException) { null } ?: observedWindowId
+                recoveryRoot?.let(::releaseSourceNode)
+                if (activePackage != targetPackage) {
+                    DiagnosticObserverStatus.recordObservation(
+                        targetPackage, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0,
+                        System.currentTimeMillis(),
+                        "CONTEXT_RECOVERY_HELD: ORIGIN_APP_NOT_ACTIVE",
+                        observedText = snapshot,
+                        textSource = "POST_INJECTION_RECOVERY"
+                    )
+                    return@postDelayed
+                }
+                val outcome = contextWindowRecovery.inspectAndRecover(targetPackage, windowId)
+                if (outcome == ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED) {
+                    lastCommandIdentityByWindow.clear()
+                    conversationRecorder.startNewConversation(targetPackage, System.currentTimeMillis())
+                    val replayKey = "$targetPackage:-1"
+                    val replay = envelope.copy(observedAtMillis = System.currentTimeMillis())
+                    pendingCommandIdentityByWindow[replayKey] = pendingCommandIdentity(replay)
+                    pendingCommandEnvelopes[replayKey] = replay
+                    schedulePendingCommand(replayKey, CONTEXT_RECOVERY_SETTLE_DELAY_MS)
+                }
+                DiagnosticObserverStatus.recordObservation(
+                    targetPackage, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0,
+                    System.currentTimeMillis(),
+                    "POST_INJECTION_CONTEXT_RECOVERY: $outcome" +
+                        if (outcome == ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED) "; ACTIVATION_REPLAY_SCHEDULED" else "",
+                    observedText = snapshot,
+                    textSource = "POST_INJECTION_RECOVERY"
+                )
+            } finally {
+                contextRecoveryInProgress.remove(targetPackage)
+            }
+        }, POST_INJECTION_CONTEXT_CHECK_DELAY_MS)
     }
 
     private fun pendingCommandIdentity(envelope: CommandEnvelope): String {
@@ -298,23 +305,21 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             if (text.isNotEmpty()) {
                 val snapshot = text.toString()
                 if (snapshot.contains(CONTEXT_WINDOW_FULL_LABEL, ignoreCase = true)) {
-                    pausePendingCommandsForContextRecovery(packageName)
-                    val recoveryOutcome = contextWindowRecovery.inspectAndRecover(packageName, root.windowId)
-                    if (recoveryOutcome == ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED) {
-                        lastCommandIdentityByWindow.clear()
-                        conversationRecorder.startNewConversation(packageName, System.currentTimeMillis())
-                        resumePendingCommandsAfterContextRecovery(packageName)
+                    // The initial activation has already been injected. Now recover the
+                    // same app, open New chat, and replay that exact activation draft.
+                    if (lastActivationEnvelopeByPackage.containsKey(packageName)) {
+                        scheduleContextRecoveryAfterInjection(packageName, root.windowId, snapshot)
                     }
                     DiagnosticObserverStatus.recordObservation(
                         packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0,
                         System.currentTimeMillis(),
-                        "CONTEXT_WINDOW_FULL_RECOVERY: " + recoveryOutcome,
+                        "CONTEXT_WINDOW_FULL_DETECTED_AFTER_INJECTION",
                         observedText = snapshot,
                         textSource = "PERIODIC_SCREEN_TREE"
                     )
                     return
                 }
-                val now = System.currentTimeMillis()
+                val now = System.currentTimeMillis();
                 val result = processObservedEnvelope(
                     packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0, now, text,
                     textSource = "PERIODIC_SCREEN_TREE",
@@ -417,7 +422,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             pendingCommandIdentityByWindow[key] = identity
             pendingCommandEnvelopes[key] = envelope
             schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
-            "; COMMAND_SCHEDULED: DELAY_1000_MS"
+            "; COMMAND_SCHEDULED: IMMEDIATE"
         } else {
             lastCommandIdentityByWindow[key] = identity
             ""
@@ -471,8 +476,9 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val MAX_SCREEN_NODES = 3000
-        private const val COMMAND_EXECUTION_DELAY_MS = 1_000L
+        private const val COMMAND_EXECUTION_DELAY_MS = 0L
         private const val CONTEXT_RECOVERY_SETTLE_DELAY_MS = 1_000L
+        private const val POST_INJECTION_CONTEXT_CHECK_DELAY_MS = 350L
         private const val CONTEXT_WINDOW_FULL_LABEL = "Context window full"
     }
     override fun onUnbind(intent: Intent?): Boolean {
