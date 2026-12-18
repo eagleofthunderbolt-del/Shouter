@@ -762,7 +762,8 @@ internal object DiagnosticObservationGate {
         masterEnabled && eventPackageName in ALLOWED_PACKAGES
     const val CHATGPT_PACKAGE = "com.openai.chatgpt"
     const val CHROME_PACKAGE = "com.android.chrome"
-    val ALLOWED_PACKAGES = setOf(CHATGPT_PACKAGE, CHROME_PACKAGE)
+    const val VIA_BROWSER_PACKAGE = "mark.via.gp"
+    val ALLOWED_PACKAGES = setOf(CHATGPT_PACKAGE, CHROME_PACKAGE, VIA_BROWSER_PACKAGE)
 }
 
 
