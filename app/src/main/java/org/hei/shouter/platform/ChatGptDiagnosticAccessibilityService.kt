@@ -336,13 +336,52 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
      * Bounds prevent a large or pathological UI tree from monopolizing the service.
      */
     private fun inspectCurrentScreenForCommands() {
-        val root = try { rootInActiveWindow } catch (_: RuntimeException) { null } ?: return
-        val packageName = try { root.packageName?.toString() } catch (_: RuntimeException) { null }
-        resumePendingCommandForActiveWindow(packageName, root.windowId)
-        if (!DiagnosticObservationGate.accepts(true, packageName)) {
-            releaseSourceNode(root)
-            return
+        // rootInActiveWindow alone can omit an app whose content is exposed in a
+        // non-active accessibility window (for example during IME/window transitions).
+        // Inspect every eligible visible app window and de-duplicate by window ID.
+        val roots = linkedMapOf<Int, AccessibilityNodeInfo>()
+        try {
+            val active = try { rootInActiveWindow } catch (_: RuntimeException) { null }
+            if (active != null) {
+                val id = runCatching { active.windowId }.getOrDefault(-1)
+                if (id >= 0) roots[id] = active else releaseSourceNode(active)
+            }
+            try {
+                windows.forEach { window ->
+                    try {
+                        val root = window.root ?: return@forEach
+                        val id = runCatching { root.windowId }.getOrDefault(-1)
+                        if (id >= 0 && !roots.containsKey(id)) roots[id] = root
+                        else releaseSourceNode(root)
+                    } catch (_: RuntimeException) {
+                        // A window can disappear while Android is returning its root.
+                    } finally {
+                        runCatching { window.recycle() }
+                    }
+                }
+            } catch (_: RuntimeException) {
+                // Fall back to the active root already collected above.
+            }
+            if (roots.isEmpty()) return
+            DiagnosticObserverStatus.recordObservation(
+                null, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0,
+                System.currentTimeMillis(),
+                "WINDOW_SCAN: roots=${roots.size} packages=${roots.values.mapNotNull { runCatching { it.packageName?.toString() }.getOrNull() }.distinct().joinToString(",")}",
+                textSource = "WINDOW_SCAN"
+            )
+            roots.values.forEach { root ->
+                inspectWindowRootForCommands(root)
+            }
+        } finally {
+            roots.values.forEach { root -> runCatching { releaseSourceNode(root) } }
         }
+    }
+
+    private fun inspectWindowRootForCommands(root: AccessibilityNodeInfo) {
+        val packageName = try { root.packageName?.toString() } catch (_: RuntimeException) { null }
+        val windowId = try { root.windowId } catch (_: RuntimeException) { -1 }
+        resumePendingCommandForActiveWindow(packageName, windowId)
+        if (!DiagnosticObservationGate.accepts(true, packageName)) return
         val text = StringBuilder()
         var visited = 0
         fun collect(node: AccessibilityNodeInfo) {
@@ -350,13 +389,13 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             visited++
             try {
                 node.text?.toString()?.takeIf { it.isNotBlank() }?.let {
-                    if (text.isNotEmpty()) text.append('\n')
+                    if (text.isNotEmpty()) text.append('\\n')
                     val remaining = ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS - text.length
                     text.append(it.take(remaining.coerceAtLeast(0)))
                 }
                 if (text.length < ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
                     node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let {
-                        if (text.isNotEmpty()) text.append('\n')
+                        if (text.isNotEmpty()) text.append('\\n')
                         val remaining = ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS - text.length
                         text.append(it.take(remaining.coerceAtLeast(0)))
                     }
@@ -370,37 +409,30 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 // A node can become stale while the active UI changes.
             }
         }
-        try {
-            collect(root)
-            if (text.isNotEmpty()) {
-                val snapshot = text.toString()
-                if (snapshot.contains(CONTEXT_WINDOW_FULL_LABEL, ignoreCase = true)) {
-                    // The initial activation has already been injected. Now recover the
-                    // same app, open New chat, and replay that exact activation draft.
-                    if (lastActivationEnvelopeByPackage.containsKey(packageName)) {
-                        scheduleContextRecoveryAfterInjection(packageName, root.windowId, snapshot)
-                    }
-                    DiagnosticObserverStatus.recordObservation(
-                        packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0,
-                        System.currentTimeMillis(),
-                        "CONTEXT_WINDOW_FULL_DETECTED_AFTER_INJECTION",
-                        observedText = snapshot,
-                        textSource = "PERIODIC_SCREEN_TREE"
-                    )
-                    return
-                }
-                val now = System.currentTimeMillis();
-                val result = processObservedEnvelope(
-                    packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0, now, text,
-                    textSource = "PERIODIC_SCREEN_TREE",
-                    windowId = root.windowId
-                )
-                if (result is CommandParseResult.Recognized) {
-                    DiagnosticObserverStatus.recordRecognizedCommand(result.action)
-                }
+        collect(root)
+        if (text.isEmpty()) return
+        val snapshot = text.toString()
+        if (snapshot.contains(CONTEXT_WINDOW_FULL_LABEL, ignoreCase = true)) {
+            if (lastActivationEnvelopeByPackage.containsKey(packageName)) {
+                scheduleContextRecoveryAfterInjection(packageName, windowId, snapshot)
             }
-        } finally {
-            releaseSourceNode(root)
+            DiagnosticObserverStatus.recordObservation(
+                packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0,
+                System.currentTimeMillis(),
+                "CONTEXT_WINDOW_FULL_DETECTED_AFTER_INJECTION",
+                observedText = snapshot,
+                textSource = "PERIODIC_WINDOW_TREE"
+            )
+            return
+        }
+        val now = System.currentTimeMillis()
+        val result = processObservedEnvelope(
+            packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0, now, text,
+            textSource = "PERIODIC_WINDOW_TREE",
+            windowId = windowId
+        )
+        if (result is CommandParseResult.Recognized) {
+            DiagnosticObserverStatus.recordRecognizedCommand(result.action)
         }
     }
 
