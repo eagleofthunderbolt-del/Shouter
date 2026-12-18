@@ -143,7 +143,7 @@ internal class FocusedComposerTextInserter(
             // current bottommost candidate, which could now be a different field.
             val matchingDrafts = freshEditors.filter { composerText(it, origin.packageName) == text }
             if (matchingDrafts.size != 1 && origin.packageName == CHATGPT_PACKAGE &&
-                matchingDrafts.isEmpty() && tryChatGptFocusedInsertion(target, text, origin.packageName)
+                matchingDrafts.isEmpty() && tryChatGptFocusedInsertion(text, origin.packageName)
             ) {
                 freshEditors.forEach { runCatching { it.recycle() } }
                 freshEditors.clear()
