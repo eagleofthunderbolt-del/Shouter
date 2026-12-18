@@ -279,9 +279,9 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                         // Keep this occurrence pending until delivery is confirmed.
                         // The composer adapter guards against duplicate sends while
                         // the exact draft remains visible.
-                        val retries = (pendingCommandRetryCounts[key] ?: 0) + 1
+                        val retries = (pendingCommandRetryCounts[taskKey] ?: 0) + 1
                         if (retries <= MAX_ACTIVATION_DELIVERY_RETRIES) {
-                            pendingCommandRetryCounts[key] = retries
+                            pendingCommandRetryCounts[taskKey] = retries
                             pendingCommandIdentityByTask[taskKey] = commandIdentity
                             pendingCommandWindowKeyByTask[taskKey] = windowKey
                             pendingCommandEnvelopes[taskKey] = envelope
@@ -292,7 +292,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                             )
                             schedulePendingCommand(taskKey, ACTIVATION_DELIVERY_RETRY_DELAY_MS)
                         } else {
-                            pendingCommandRetryCounts.remove(key)
+                            pendingCommandRetryCounts.remove(taskKey)
                             rememberConsumedCommandIdentity(windowKey, commandIdentity)
                             DiagnosticObserverStatus.recordObservation(
                                 envelope.origin.packageName, envelope.eventType, 0, System.currentTimeMillis(),
@@ -301,7 +301,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                             )
                         }
                     } else {
-                        pendingCommandRetryCounts.remove(key)
+                        pendingCommandRetryCounts.remove(taskKey)
                         // NotifyButContinue must never repeat its owner notification
                         // merely because its composer send could not be confirmed.
                         rememberConsumedCommandIdentity(windowKey, commandIdentity)
