@@ -19,7 +19,6 @@ internal class FocusedComposerTextInserter(
 
     override fun requestTextInsertion(text: String, origin: CommandOrigin): ComposerRequestOutcome {
         var root: AccessibilityNodeInfo? = null
-        var target: AccessibilityNodeInfo? = null
         val editableCandidates = mutableListOf<AccessibilityNodeInfo>()
         val sendCandidates = mutableListOf<AccessibilityNodeInfo>()
         return try {
@@ -57,7 +56,7 @@ internal class FocusedComposerTextInserter(
             if (visited > MAX_NODES) return ComposerRequestOutcome.FAILED
 
             val focused = editableCandidates.filter { it.isFocused }
-            target = when {
+            val target = when {
                 focused.size == 1 -> focused.single()
                 focused.size > 1 -> return ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
                 editableCandidates.size == 1 -> editableCandidates.single()
