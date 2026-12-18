@@ -167,7 +167,13 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 pendingCommandIdentityByWindow.remove(key)
                 if (preferences.masterEnabled()) {
                     val outcome = executeIfNeeded(envelope)
-                    if (!outcome.contains("COMPOSER_NOT_EMPTY") && !outcome.contains("SEND_NOT_CONFIRMED")) {
+                    val isActivationCommand =
+                        (envelope.command as? CommandParseResult.Recognized)?.action == ShouterAction.INSERT_ACTIVATION_TEXT
+                    val activationNeedsRetry = isActivationCommand &&
+                        (outcome.contains("COMPOSER_NOT_EMPTY") || outcome.contains("SEND_NOT_CONFIRMED"))
+                    if (!activationNeedsRetry) {
+                        // NotifyButContinue must never repeat its owner notification
+                        // merely because its composer send could not be confirmed.
                         lastCommandIdentityByWindow[key] = pendingCommandIdentity(envelope)
                     }
                     DiagnosticObserverStatus.recordObservation(
