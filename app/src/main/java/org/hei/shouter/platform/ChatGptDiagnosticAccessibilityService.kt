@@ -467,16 +467,21 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             if (visited >= MAX_SCREEN_NODES || text.length >= ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) return
             visited++
             try {
-                node.text?.toString()?.takeIf { it.isNotBlank() }?.let {
-                    if (text.isNotEmpty()) text.append('\n')
-                    val remaining = ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS - text.length
-                    text.append(it.take(remaining.coerceAtLeast(0)))
-                }
-                if (text.length < ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
-                    node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let {
+                // Editable composer text is not part of the conversation occurrence.
+                // Excluding it keeps typing or draft clearing from changing the command
+                // fingerprint and accidentally re-running an older visible command.
+                if (!node.isEditable) {
+                    node.text?.toString()?.takeIf { it.isNotBlank() }?.let {
                         if (text.isNotEmpty()) text.append('\n')
                         val remaining = ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS - text.length
                         text.append(it.take(remaining.coerceAtLeast(0)))
+                    }
+                    if (text.length < ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
+                        node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let {
+                            if (text.isNotEmpty()) text.append('\n')
+                            val remaining = ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS - text.length
+                            text.append(it.take(remaining.coerceAtLeast(0)))
+                        }
                     }
                 }
                 for (index in 0 until node.childCount) {
