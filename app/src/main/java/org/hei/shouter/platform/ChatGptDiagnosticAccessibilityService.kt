@@ -312,9 +312,10 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                             responseText = "",
                             payload = null
                         ),
-                        observedAtMillis = System.currentTimeMillis()
+                        observedAtMillis = System.currentTimeMillis(),
+                        occurrenceId = "context-replay:${targetPackage}:${windowId}:${System.currentTimeMillis()}"
                     )
-                    pendingCommandIdentityByWindow[replayKey] = pendingCommandIdentity(replay)
+                    pendingCommandIdentityByWindow[replayKey] = requireNotNull(replay.occurrenceId)
                     pendingCommandEnvelopes[replayKey] = replay
                     schedulePendingCommand(replayKey, CONTEXT_RECOVERY_SETTLE_DELAY_MS)
                 }
@@ -540,7 +541,9 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             }
             "; EFFECT_SKIPPED: SAME_BOTTOMMOST_COMMAND_IN_WINDOW"
         } else if (origin != null) {
-            val envelope = CommandEnvelope(result, origin, observedAtMillis, eventType)
+            val envelope = CommandEnvelope(
+                result, origin, observedAtMillis, eventType, occurrenceId = identity
+            )
             pendingCommandIdentityByWindow[key] = identity
             pendingCommandEnvelopes[key] = envelope
             schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)

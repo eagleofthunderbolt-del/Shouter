@@ -90,6 +90,42 @@ class ShouterEffectCoordinatorTest {
         assertEquals(listOf("Wake up and read"), fixture.composer.requests)
     }
 
+
+    @Test fun distinctMessageOccurrencesExecuteEvenWhenCommandTextIsIdentical() {
+        val fixture = Fixture()
+        fun envelope(at: Long, occurrenceId: String) = CommandEnvelope(
+            CommandParseResult.Recognized(
+                ShouterAction.NOTIFY_BUT_CONTINUE,
+                "Shouter-NotifyButContinue",
+                "",
+                "same command text"
+            ),
+            CommandOrigin.CHATGPT_ANDROID,
+            at,
+            2048,
+            occurrenceId = occurrenceId
+        )
+
+        val first = fixture.coordinator.process(envelope(10_000L, "message-1"))
+        val second = fixture.coordinator.process(envelope(10_100L, "message-2"))
+        val repeatedScan = fixture.coordinator.process(envelope(10_200L, "message-2"))
+
+        val expected = ShouterEffectResult.NotificationAndComposerRequested(
+            NotificationOutcome.POSTED, ComposerRequestOutcome.SENT
+        )
+        assertEquals(expected, first.result)
+        assertEquals(expected, second.result)
+        assertEquals(ShouterEffectResult.DuplicateCommand, repeatedScan.result)
+        assertEquals(
+            listOf("same command text", "same command text"),
+            fixture.notifications.payloads
+        )
+        assertEquals(
+            listOf("Wake up and read", "Wake up and read"),
+            fixture.composer.requests
+        )
+    }
+
     @Test fun repeatedVisibleCommandExecutesNotificationAndContinuationOnlyOnceWithinDedupeWindow() {
         val fixture = Fixture()
         fun envelope(at: Long) = CommandEnvelope(

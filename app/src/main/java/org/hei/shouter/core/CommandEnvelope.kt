@@ -16,5 +16,7 @@ data class CommandEnvelope(
     val command: CommandParseResult,
     val origin: CommandOrigin,
     val observedAtMillis: Long,
-    val eventType: Int
+    val eventType: Int,
+    /** Stable identity of this specific message occurrence, independent of command text. */
+    val occurrenceId: String? = null
 )

@@ -142,7 +142,9 @@ class ShouterEffectCoordinator(
         val result = when {
             sessionDisabled -> ShouterEffectResult.SessionDisabled
             !masterEnabledSafely() -> ShouterEffectResult.MasterOff
-            envelope.command is CommandParseResult.Recognized -> executeOnce(envelope.command, envelope.origin, envelope.observedAtMillis)
+            envelope.command is CommandParseResult.Recognized -> executeOnce(
+                envelope.command, envelope.origin, envelope.observedAtMillis, envelope.occurrenceId
+            )
             envelope.command is CommandParseResult.Rejected -> ShouterEffectResult.Rejected(envelope.command.reason)
             else -> ShouterEffectResult.NoCommand
         }
@@ -156,15 +158,21 @@ class ShouterEffectCoordinator(
 
     /**
      * Accessibility events and periodic tree scans can report the same still-visible
-     * command many times. Execute each origin/token/payload identity once per 30 seconds.
+     * command many times. When ingress supplies an occurrence ID, deduplicate that
+     * message occurrence only. Legacy callers without one retain the content-based fallback.
      * Gate failures are checked before this method, so an OFF state never consumes a command.
      */
     private fun executeOnce(
         command: CommandParseResult.Recognized,
         origin: CommandOrigin,
-        observedAtMillis: Long
+        observedAtMillis: Long,
+        occurrenceId: String?
     ): ShouterEffectResult {
-        val identity = listOf(origin.name, command.commandToken, command.payload.orEmpty()).joinToString("|")
+        val identity = if (!occurrenceId.isNullOrBlank()) {
+            listOf(origin.name, "occurrence", occurrenceId).joinToString("|")
+        } else {
+            listOf(origin.name, "legacy-content", command.commandToken, command.payload.orEmpty()).joinToString("|")
+        }
         val previous = recentCommandEffects[identity]
         if (previous != null && observedAtMillis - previous in 0 until COMMAND_DEDUPE_WINDOW_MILLIS) {
             // Refresh the window while the same command remains visible.
