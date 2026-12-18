@@ -45,9 +45,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         if (!::preferences.isInitialized || event == null) {
             DiagnosticObserverStatus.recordIgnored(); return
         }
-        if (!DiagnosticObservationGate.preferencesAllowObservation(
-                { preferences.masterEnabled() }, { preferences.accessibilityDisclosureAccepted() }
-            )) {
+        if (!DiagnosticObservationGate.preferencesAllowObservation { preferences.masterEnabled() }) {
             eventRateLimiter.reset(); DiagnosticObserverStatus.recordIgnored(); return
         }
         val packageName: String?
@@ -277,10 +275,10 @@ data class DiagnosticObservation(
 )
 
 internal object DiagnosticObservationGate {
-    fun preferencesAllowObservation(readMasterEnabled: () -> Boolean, readDisclosureAccepted: () -> Boolean): Boolean =
-        try { readMasterEnabled() && readDisclosureAccepted() } catch (_: RuntimeException) { false }
-    fun accepts(masterEnabled: Boolean, disclosureAccepted: Boolean, eventPackageName: String?): Boolean =
-        masterEnabled && disclosureAccepted && eventPackageName in ALLOWED_PACKAGES
+    fun preferencesAllowObservation(readMasterEnabled: () -> Boolean): Boolean =
+        try { readMasterEnabled() } catch (_: RuntimeException) { false }
+    fun accepts(masterEnabled: Boolean, eventPackageName: String?): Boolean =
+        masterEnabled && eventPackageName in ALLOWED_PACKAGES
     const val CHATGPT_PACKAGE = "com.openai.chatgpt"
     const val CHROME_PACKAGE = "com.android.chrome"
     val ALLOWED_PACKAGES = setOf(CHATGPT_PACKAGE, CHROME_PACKAGE)
