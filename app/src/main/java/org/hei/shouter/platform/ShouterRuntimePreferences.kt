@@ -172,7 +172,7 @@ class ShouterRuntimePreferences(context: Context) {
         private const val KEY_ACTIVATION_TEXT = "activation_injection_text"
         const val DEFAULT_ACTIVATION_TEXT = "Wake up and read"
         private const val MAX_ACTIVATION_TEXT_LENGTH = 1000
-        const val DEFAULT_OBSERVATION_CAP = 250
+        const val DEFAULT_OBSERVATION_CAP = 100
         const val DEFAULT_FAILURE_ARCHIVE_CAP = 50
         const val DEFAULT_DIAGNOSTIC_DELAY = 1000
         const val DEFAULT_ACCESSIBILITY_FREQUENCY = 1
