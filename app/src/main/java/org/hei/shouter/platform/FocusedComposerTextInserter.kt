@@ -253,33 +253,25 @@ internal class FocusedComposerTextInserter(
     }
 
     /**
-     * Chrome contains multiple editable surfaces, most notably its omnibox.
-     * Only consider editable nodes in the lower webpage region and reject any
-     * node nested under known browser-chrome containers. Among those, prefer
-     * explicit composer hints, otherwise choose a uniquely lowest page editor.
+     * Chrome exposes several editable surfaces. Exclude known browser-owned
+     * controls, then always choose the page editor with the lowest screen
+     * position. Focus and hint metadata must not override vertical position:
+     * the ChatGPT composer can be unfocused while another surface is focused.
      */
     private fun selectChromeWebComposer(
         editors: List<AccessibilityNodeInfo>,
         root: AccessibilityNodeInfo
     ): AccessibilityNodeInfo? {
-        val pageEditors = editors.filter { isChromePageNode(it, root) }
-        val focused = pageEditors.filter { runCatching { it.isFocused }.getOrDefault(false) }
-        if (focused.size == 1) return focused.single()
-        if (focused.size > 1) return null
-
-        val hinted = pageEditors.filter(::hasComposerHint)
-        if (hinted.size == 1) return hinted.single()
-        if (hinted.size > 1) return null
-
-        val positioned = pageEditors.mapNotNull { editor ->
-            val bounds = Rect()
-            if (runCatching { editor.getBoundsInScreen(bounds) }.isSuccess && !bounds.isEmpty) {
-                editor to bounds.centerY()
-            } else null
-        }
-        if (positioned.isEmpty()) return null
-        val lowestY = positioned.maxOf { it.second }
-        return positioned.filter { lowestY - it.second <= 24 }.singleOrNull()?.first
+        return editors.asSequence()
+            .filter { isChromePageNode(it, root) }
+            .mapNotNull { editor ->
+                val bounds = Rect()
+                if (runCatching { editor.getBoundsInScreen(bounds) }.isSuccess && !bounds.isEmpty) {
+                    Triple(editor, bounds.bottom, bounds.centerY())
+                } else null
+            }
+            .maxWithOrNull(compareBy<Triple<AccessibilityNodeInfo, Int, Int>> { it.second }.thenBy { it.third })
+            ?.first
     }
 
     private fun hasComposerHint(editor: AccessibilityNodeInfo): Boolean {
@@ -294,13 +286,8 @@ internal class FocusedComposerTextInserter(
 
     /** Reject Chrome's address bar, toolbar, and other browser-owned controls. */
     private fun isChromePageNode(node: AccessibilityNodeInfo, root: AccessibilityNodeInfo): Boolean {
-        val rootBounds = Rect()
         val nodeBounds = Rect()
-        if (runCatching { root.getBoundsInScreen(rootBounds) }.isFailure ||
-            runCatching { node.getBoundsInScreen(nodeBounds) }.isFailure ||
-            rootBounds.height() <= 0 || nodeBounds.isEmpty
-        ) return false
-        if (nodeBounds.centerY() < rootBounds.top + rootBounds.height() * CHROME_PAGE_REGION_START) {
+        if (runCatching { node.getBoundsInScreen(nodeBounds) }.isFailure || nodeBounds.isEmpty) {
             return false
         }
 
@@ -409,7 +396,6 @@ internal class FocusedComposerTextInserter(
         private const val MAX_NODES = 3000
         private const val MAX_DIAGNOSTIC_CANDIDATES = 12
         private const val MAX_ANCESTOR_DEPTH = 4
-        private const val CHROME_PAGE_REGION_START = 0.35f
         private const val CHATGPT_PACKAGE = "com.openai.chatgpt"
         private const val CHROME_PACKAGE = "com.android.chrome"
         private val CHROME_BROWSER_CHROME_IDS = setOf(
