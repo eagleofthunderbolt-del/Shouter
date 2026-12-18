@@ -68,12 +68,14 @@ internal class AutoFollowController(
 
         // Try the largest scrollable surface first. This avoids moving small nested
         // panes (for example the conversation sidebar) instead of the transcript.
-        scan.scrollTargets.sortedByDescending { visibleArea(it) }.forEach { target ->
+        val orderedTargets = scan.scrollTargets.sortedByDescending { visibleArea(it) }
+        var scrolled = false
+        orderedTargets.forEach { target ->
             try {
-                if (target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
+                if (!scrolled && target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
                     // One page-sized accessibility scroll per 100 ms tick. Repeated
                     // ticks keep catching up as the streaming response grows.
-                    return@forEach
+                    scrolled = true
                 }
             } catch (_: RuntimeException) {
                 // A virtual WebView node can disappear between inspection and action.
