@@ -88,10 +88,15 @@ internal class FocusedComposerTextInserter(
 
     private fun dismissKeyboardIfVisible() {
         val inputMethodVisible = runCatching {
-            service.windows.any { window ->
-                try { window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-                finally { window.recycle() }
+            var visible = false
+            service.windows.forEach { window ->
+                try {
+                    if (window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) visible = true
+                } finally {
+                    window.recycle()
+                }
             }
+            visible
         }.getOrDefault(false)
         if (inputMethodVisible) {
             runCatching { service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) }
