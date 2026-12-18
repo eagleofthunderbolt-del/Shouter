@@ -20,5 +20,7 @@ data class CommandEnvelope(
     /** Stable identity of this specific message occurrence, independent of command text. */
     val occurrenceId: String? = null,
     /** Unique diagnostic identity for this recognition and its delayed execution lifecycle. */
-    val executionId: String = ""
+    val executionId: String = "",
+    /** Originating accessibility window, kept with the execution rather than inferred later. */
+    val windowId: Int = -1
 )
