@@ -40,4 +40,25 @@ class DiagnosticObservationLogTest {
 
         assertTrue(DiagnosticObserverStatus.observationsSnapshot().isEmpty())
     }
+
+    @Test
+    fun retainsBoundedTextPreviewAndItsSourceForDiagnosis() {
+        DiagnosticObserverStatus.clearHistory()
+        DiagnosticObserverStatus.configureObservationSettings(cap = 250, delayMillis = 0)
+        try {
+            val text = "x".repeat(5000) + "\n//Shouter-NotifyOwner"
+            DiagnosticObserverStatus.recordObservation(
+                "com.openai.chatgpt", 2048, 0, 10L, "NO_COMMAND",
+                observedText = text, textSource = "PERIODIC_SCREEN_TREE"
+            )
+            val observation = DiagnosticObserverStatus.observationsSnapshot().single()
+            assertEquals("PERIODIC_SCREEN_TREE", observation.textSource)
+            assertTrue(observation.textPreview!!.contains("//Shouter-NotifyOwner"))
+            assertTrue(observation.textPreview!!.startsWith("[...earlier text omitted...]"))
+            assertTrue(observation.textPreview!!.length < 4100)
+        } finally {
+            DiagnosticObserverStatus.clearHistory()
+            DiagnosticObserverStatus.configureObservationSettings(cap = 250, delayMillis = ShouterRuntimePreferences.DEFAULT_DIAGNOSTIC_DELAY)
+        }
+    }
 }
