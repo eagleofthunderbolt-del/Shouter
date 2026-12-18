@@ -220,4 +220,26 @@ class ShouterCommandParserTest {
         val thrown = runCatching { ShouterCommandParser(emptyList()) }.exceptionOrNull()
         assertTrue(thrown is IllegalArgumentException)
     }
+    @Test fun ignoresCommandEchoInAssistantTranscriptSection() {
+        val screen = """
+            You said:
+            Send command
+            ChatGPT said:
+            //$notifyButContinue (old assistant echo)
+        """.trimIndent()
+        assertEquals(CommandParseResult.NoCommand, parser.parseBottommost(screen))
+    }
+
+    @Test fun selectsLatestUserCommandAndIgnoresLaterAssistantEcho() {
+        val screen = """
+            You said:
+            //$notifyOwner (fresh user command)
+            ChatGPT said:
+            //$notifyButContinue (assistant echo must not replace it)
+        """.trimIndent()
+        val result = parser.parseBottommost(screen) as CommandParseResult.Recognized
+        assertEquals(ShouterAction.NOTIFY_OWNER, result.action)
+        assertEquals("fresh user command", result.payload)
+    }
+
 }
