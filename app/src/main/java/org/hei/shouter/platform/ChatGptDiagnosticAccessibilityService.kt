@@ -45,7 +45,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 0,
                 System.currentTimeMillis(),
                 detail,
-                textSource = "COMPOSER_TARGET_METADATA"
+                textSource = "COMPOSER_TARGET_METADATA",
+                bypassDelay = true
             )
         }),
         activationText = { preferences.activationText() }
@@ -454,10 +455,11 @@ object DiagnosticObserverStatus {
         packageName: String?, eventType: Int, contentChangeTypes: Int,
         observedAtMillis: Long, outcome: String,
         observedText: String? = null,
-        textSource: String? = null
+        textSource: String? = null,
+        bypassDelay: Boolean = false
     ) {
         val previous = lastObservationAtMillis
-        if (previous != null && observedAtMillis - previous < minimumObservationDelayMillis) return
+        if (!bypassDelay && previous != null && observedAtMillis - previous < minimumObservationDelayMillis) return
         lastObservationAtMillis = observedAtMillis
         observations += DiagnosticObservation(packageName ?: "unknown", eventType, contentChangeTypes,
             observedAtMillis, outcome, observedText?.let(::boundedTextPreview), textSource)
