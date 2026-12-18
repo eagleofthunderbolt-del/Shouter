@@ -105,21 +105,30 @@ internal class FocusedComposerTextInserter(
                 }
             }
 
-            // Reacquire the same originating window after the UI redraw. Do not use
-            // rootInActiveWindow here: it may belong to a completely different app.
-            freshRoot = targetRoot(origin.packageName)
-                ?: return ComposerRequestOutcome.INSERTION_FAILED
-            if (freshRoot.packageName?.toString() != origin.packageName) {
-                return ComposerRequestOutcome.ORIGIN_WINDOW_MISMATCH
+            // ACTION_SET_TEXT can be accepted before ChatGPT publishes the updated
+            // accessibility tree. Re-read the same originating window briefly rather
+            // than treating the first stale snapshot as a failed insertion.
+            var matchingDraftCount = 0
+            var draftSnapshotAttempts = 0
+            for (attempt in 0..5) {
+                if (attempt > 0) android.os.SystemClock.sleep(100)
+                freshEditors.forEach { runCatching { it.recycle() } }
+                freshEditors.clear()
+                freshRoot?.recycle()
+                freshRoot = targetRoot(origin.packageName)
+                    ?: continue
+                if (freshRoot?.packageName?.toString() != origin.packageName) {
+                    return ComposerRequestOutcome.ORIGIN_WINDOW_MISMATCH
+                }
+                collectEditableNodes(freshRoot!!, origin.packageName, freshEditors)
+                // Re-identify the exact draft by value, never by editor position.
+                matchingDraftCount = freshEditors.count { composerText(it, origin.packageName) == text }
+                draftSnapshotAttempts = attempt + 1
+                if (matchingDraftCount > 0) break
             }
-            collectEditableNodes(freshRoot, origin.packageName, freshEditors)
-            // After ACTION_SET_TEXT, WebView may reorder or replace its editor nodes.
-            // Re-identify our exact draft by value instead of blindly selecting the
-            // current bottommost candidate, which could now be a different field.
-            val matchingDrafts = freshEditors.filter { composerText(it, origin.packageName) == text }
-            if (matchingDrafts.size != 1) {
-                diagnostic("POST_INSERT_DRAFT_MATCHES package=${origin.packageName} count=${matchingDrafts.size} editors=${freshEditors.size}")
-                return if (matchingDrafts.size > 1) ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
+            if (matchingDraftCount != 1) {
+                diagnostic("POST_INSERT_DRAFT_MATCHES package=${origin.packageName} count=$matchingDraftCount editors=${freshEditors.size} attempts=$draftSnapshotAttempts")
+                return if (matchingDraftCount > 1) ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
                     else ComposerRequestOutcome.COMPOSER_TEXT_NOT_CONFIRMED
             }
 
@@ -128,7 +137,18 @@ internal class FocusedComposerTextInserter(
             when (clickFreshSendControl(freshRoot, origin.packageName)) {
                 FreshSendResult.CLICK_DISPATCHED -> {
                     val alreadyVisible = containsVisibleTranscriptText(initialRoot, text)
-                    if (isSendConfirmedAfterClick(text, origin, alreadyVisible)) {
+                    // The click may be accepted before ChatGPT clears its editor.
+                    // Poll the same app/window for a short bounded interval. Never
+                    // issue a second click while this exact draft remains present.
+                    var confirmed = false
+                    for (attempt in 0..5) {
+                        if (attempt > 0) android.os.SystemClock.sleep(150)
+                        if (isSendConfirmedAfterClick(text, origin, alreadyVisible)) {
+                            confirmed = true
+                            break
+                        }
+                    }
+                    if (confirmed) {
                         pendingSendByPackage.remove(origin.packageName)
                         ComposerRequestOutcome.SEND_ACTION_DISPATCHED
                     } else {
