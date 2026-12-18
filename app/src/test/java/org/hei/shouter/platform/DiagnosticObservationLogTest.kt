@@ -73,9 +73,14 @@ class DiagnosticObservationLogTest {
         DiagnosticObserverStatus.recordObservation(
             "com.android.chrome", 2048, 2, 1L, "NO_COMMAND"
         )
+        DiagnosticObserverStatus.recordCommandExecution(
+            "clear-me", "com.openai.chatgpt", "Shouter-ImDeactivating",
+            2048, 2L, "RECOGNIZED"
+        )
         DiagnosticObserverStatus.clearHistory()
 
         assertTrue(DiagnosticObserverStatus.observationsSnapshot().isEmpty())
+        assertTrue(DiagnosticObserverStatus.commandExecutionsSnapshot().isEmpty())
     }
 
     @Test
