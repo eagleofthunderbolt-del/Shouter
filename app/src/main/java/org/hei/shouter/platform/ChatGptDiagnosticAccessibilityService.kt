@@ -726,11 +726,16 @@ internal object DiagnosticObservationGate {
  */
 object FailureDiagnosticArchive {
     private const val FILE_NAME = "shouter-failure-diagnostics.json"
-    private const val MAX_TEXT_PREVIEW = 4000
+    @Volatile private var appContext: android.content.Context? = null
+
+    fun configure(context: android.content.Context) {
+        appContext = context.applicationContext
+    }
 
     @Synchronized
-    fun recordIfFailure(context: android.content.Context, observation: DiagnosticObservation, defaultCap: Int) {
-        if (!isFailure(observation.outcome)) return
+    fun recordIfFailure(observation: DiagnosticObservation, defaultCap: Int) {
+        if (!isFailureDiagnosticOutcome(observation.outcome)) return
+        val context = appContext ?: return
         val file = archiveFile(context)
         val records = readRecords(file).toMutableList()
         records += observation
@@ -754,11 +759,10 @@ object FailureDiagnosticArchive {
 
     private fun currentCap(context: android.content.Context, fallback: Int): Int =
         context.applicationContext.getSharedPreferences("shouter_runtime", android.content.Context.MODE_PRIVATE)
-            .getInt("failure_archive_cap", fallback).coerceIn(10, 500)
+            .getInt("failure_archive_cap", fallback).coerceIn(50, 1000)
 
     private fun archiveFile(context: android.content.Context): java.io.File =
         java.io.File(context.applicationContext.filesDir, FILE_NAME)
-
 
     private fun readRecords(file: java.io.File): List<DiagnosticObservation> {
         if (!file.isFile) return emptyList()
