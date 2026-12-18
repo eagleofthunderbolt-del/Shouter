@@ -126,13 +126,14 @@ internal class FocusedComposerTextInserter(
         var root: AccessibilityNodeInfo? = null
         val editors = mutableListOf<AccessibilityNodeInfo>()
         return try {
-            root = service.rootInActiveWindow ?: return false
-            if (root.packageName?.toString() != origin.packageName) return false
-            collectEditableNodes(root, origin.packageName, editors)
-            val editor = selectEditorForOrigin(editors, root, origin.packageName) ?: return false
+            val activeRoot = service.rootInActiveWindow ?: return false
+            root = activeRoot
+            if (activeRoot.packageName?.toString() != origin.packageName) return false
+            collectEditableNodes(activeRoot, origin.packageName, editors)
+            val editor = selectEditorForOrigin(editors, activeRoot, origin.packageName) ?: return false
             editor.text.isNullOrEmpty() &&
                 !transcriptContainedTextBeforeClick &&
-                containsVisibleTranscriptText(root, text)
+                containsVisibleTranscriptText(activeRoot, text)
         } catch (_: RuntimeException) {
             false
         } finally {
