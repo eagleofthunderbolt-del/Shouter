@@ -68,6 +68,8 @@ internal class FocusedComposerTextInserter(
             if (initialRoot.packageName?.toString() != origin.packageName) {
                 return ComposerRequestOutcome.ORIGIN_WINDOW_MISMATCH
             }
+            // Capture the transcript baseline before changing the composer or clicking Send.
+            val transcriptBaselineBeforeSend = countVisibleTranscriptMatches(initialRoot, text)
 
             collectEditableNodes(initialRoot, origin.packageName, initialEditors)
             val pendingSend = pendingSendByPackage[origin.packageName]
@@ -142,12 +144,11 @@ internal class FocusedComposerTextInserter(
             // actual clickable Button, so resolve the nearest clickable ancestor.
             when (clickFreshSendControl(freshRoot, origin.packageName)) {
                 FreshSendResult.CLICK_DISPATCHED -> {
-                    val transcriptBaseline = countVisibleTranscriptMatches(initialRoot, text)
-                    if (isSendConfirmedAfterClick(text, origin, transcriptBaseline)) {
+                    if (isSendConfirmedAfterClick(text, origin, transcriptBaselineBeforeSend)) {
                         pendingSendByPackage.remove(origin.packageName)
                         ComposerRequestOutcome.SEND_ACTION_DISPATCHED
                     } else {
-                        pendingSendByPackage[origin.packageName] = PendingSend(text, transcriptBaseline, System.currentTimeMillis(), sendAttempt)
+                        pendingSendByPackage[origin.packageName] = PendingSend(text, transcriptBaselineBeforeSend, System.currentTimeMillis(), sendAttempt)
                         ComposerRequestOutcome.SEND_NOT_CONFIRMED
                     }
                 }
