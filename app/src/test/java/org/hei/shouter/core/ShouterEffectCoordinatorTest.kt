@@ -118,6 +118,38 @@ class ShouterEffectCoordinatorTest {
         assertEquals(listOf("Wake up and read", "Wake up and read"), fixture.composer.requests)
     }
 
+    @Test fun activationCommandRetriesAfterBusyComposerWithoutConsumingDedupeIdentity() {
+        val fixture = Fixture()
+        fixture.composer.outcome = ComposerRequestOutcome.COMPOSER_NOT_EMPTY
+        fun envelope(at: Long) = CommandEnvelope(
+            CommandParseResult.Recognized(
+                ShouterAction.INSERT_ACTIVATION_TEXT,
+                "Shouter-ImDeactivating",
+                "//Shouter-ImDeactivating",
+                null
+            ),
+            CommandOrigin.CHATGPT_ANDROID,
+            at,
+            2048
+        )
+
+        val blocked = fixture.coordinator.process(envelope(10_000L))
+        fixture.composer.outcome = ComposerRequestOutcome.SEND_ACTION_DISPATCHED
+        val retried = fixture.coordinator.process(envelope(11_000L))
+        val duplicate = fixture.coordinator.process(envelope(12_000L))
+
+        assertEquals(
+            ShouterEffectResult.ComposerInsertionRequested(ComposerRequestOutcome.COMPOSER_NOT_EMPTY),
+            blocked.result
+        )
+        assertEquals(
+            ShouterEffectResult.ComposerInsertionRequested(ComposerRequestOutcome.SEND_ACTION_DISPATCHED),
+            retried.result
+        )
+        assertEquals(ShouterEffectResult.DuplicateCommand, duplicate.result)
+        assertEquals(listOf("Wake up and read", "Wake up and read"), fixture.composer.requests)
+    }
+
     @Test fun masterOffDoesNotConsumeCommandDeduplicationIdentity() {
         val master = FakeMaster(enabled = false)
         val fixture = Fixture(master = master)
