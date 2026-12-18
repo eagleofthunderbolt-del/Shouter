@@ -18,7 +18,23 @@ data class ShouterCommandExecution(
 )
 
 enum class NotificationOutcome { POSTED, DENIED, FAILED }
-enum class ComposerRequestOutcome { SENT, SEND_ACTION_DISPATCHED, ROOT_UNAVAILABLE, ORIGIN_WINDOW_MISMATCH, NO_EDITABLE_COMPOSER, AMBIGUOUS_EDITABLE_COMPOSERS, COMPOSER_NOT_EMPTY, COMPOSER_FOCUS_FAILED, INSERTION_FAILED, SEND_CONTROL_NOT_FOUND, SEND_FAILED, REJECTED, FAILED }
+enum class ComposerRequestOutcome {
+    /** Legacy outcome retained for source compatibility; the accessibility adapter does not emit it. */
+    SENT,
+    /** Android accepted the click/IME action. This is not proof that the chat server accepted the message. */
+    SEND_ACTION_DISPATCHED,
+    ROOT_UNAVAILABLE,
+    ORIGIN_WINDOW_MISMATCH,
+    NO_EDITABLE_COMPOSER,
+    AMBIGUOUS_EDITABLE_COMPOSERS,
+    COMPOSER_NOT_EMPTY,
+    COMPOSER_FOCUS_FAILED,
+    INSERTION_FAILED,
+    SEND_CONTROL_NOT_FOUND,
+    SEND_FAILED,
+    REJECTED,
+    FAILED
+}
 
 interface ShouterMasterPort {
     fun isEnabled(): Boolean
