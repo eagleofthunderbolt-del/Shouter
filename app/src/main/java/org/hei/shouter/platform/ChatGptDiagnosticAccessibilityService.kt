@@ -666,6 +666,12 @@ object DiagnosticObserverStatus {
         }
         observations += DiagnosticObservation(packageName ?: "unknown", eventType, contentChangeTypes,
             observedAtMillis, outcome, observedText?.let(::boundedTextPreview), textSource)
+        FailureDiagnosticArchive.recordIfFailure(
+            applicationContext,
+            DiagnosticObservation(packageName ?: "unknown", eventType, contentChangeTypes,
+                observedAtMillis, outcome, observedText?.let(::boundedTextPreview), textSource),
+            ShouterRuntimePreferences.DEFAULT_FAILURE_ARCHIVE_CAP
+        )
         while (observations.size > maxObservations) observations.removeAt(0)
     }
     private fun boundedTextPreview(value: String): String {
@@ -710,4 +716,98 @@ internal object DiagnosticObservationGate {
     const val CHATGPT_PACKAGE = "com.openai.chatgpt"
     const val CHROME_PACKAGE = "com.android.chrome"
     val ALLOWED_PACKAGES = setOf(CHATGPT_PACKAGE, CHROME_PACKAGE)
+}
+
+
+/**
+ * Durable ring buffer for diagnostic failures. Unlike the rolling live observation
+ * list, this archive survives process death and is capped independently.
+ */
+object FailureDiagnosticArchive {
+    private const val FILE_NAME = "shouter-failure-diagnostics.json"
+    private const val MAX_TEXT_PREVIEW = 4000
+
+    @Synchronized
+    fun recordIfFailure(context: android.content.Context, observation: DiagnosticObservation, defaultCap: Int) {
+        if (!isFailure(observation.outcome)) return
+        val file = archiveFile(context)
+        val records = readRecords(file).toMutableList()
+        records += observation
+        writeRecords(file, records.takeLast(currentCap(context, defaultCap)))
+    }
+
+    @Synchronized
+    fun snapshot(context: android.content.Context): List<DiagnosticObservation> =
+        readRecords(archiveFile(context))
+
+    @Synchronized
+    fun trimToCap(context: android.content.Context, cap: Int) {
+        val file = archiveFile(context)
+        writeRecords(file, readRecords(file).takeLast(cap.coerceIn(10, 500)))
+    }
+
+    @Synchronized
+    fun clear(context: android.content.Context) {
+        archiveFile(context).delete()
+    }
+
+    private fun currentCap(context: android.content.Context, fallback: Int): Int =
+        context.applicationContext.getSharedPreferences("shouter_runtime", android.content.Context.MODE_PRIVATE)
+            .getInt("failure_archive_cap", fallback).coerceIn(10, 500)
+
+    private fun archiveFile(context: android.content.Context): java.io.File =
+        java.io.File(context.applicationContext.filesDir, FILE_NAME)
+
+    private fun isFailure(outcome: String): Boolean {
+        val value = outcome.uppercase(java.util.Locale.ROOT)
+        return listOf(
+            "FAILED", "FAILURE", "ERROR", "NOT_CONFIRMED", "NOT_COMPLETED",
+            "NO_EDITABLE_COMPOSER", "ROOT_UNAVAILABLE", "DRAFTSTILLPRESENT=TRUE",
+            "CANCELLED:", "EXCEPTION:"
+        ).any(value::contains)
+    }
+
+    private fun readRecords(file: java.io.File): List<DiagnosticObservation> {
+        if (!file.isFile) return emptyList()
+        return runCatching {
+            val array = org.json.JSONArray(file.readText())
+            buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.getJSONObject(index)
+                    add(DiagnosticObservation(
+                        packageName = item.optString("packageName", "unknown"),
+                        eventType = item.optInt("eventType"),
+                        contentChangeTypes = item.optInt("contentChangeTypes"),
+                        observedAtMillis = item.optLong("observedAtMillis"),
+                        outcome = item.optString("outcome"),
+                        textPreview = item.optString("textPreview").takeIf { it.isNotEmpty() },
+                        textSource = item.optString("textSource").takeIf { it.isNotEmpty() }
+                    ))
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun writeRecords(file: java.io.File, records: List<DiagnosticObservation>) {
+        runCatching {
+            val array = org.json.JSONArray()
+            records.forEach { record ->
+                array.put(org.json.JSONObject().apply {
+                    put("packageName", record.packageName)
+                    put("eventType", record.eventType)
+                    put("contentChangeTypes", record.contentChangeTypes)
+                    put("observedAtMillis", record.observedAtMillis)
+                    put("outcome", record.outcome)
+                    put("textPreview", record.textPreview ?: "")
+                    put("textSource", record.textSource ?: "")
+                })
+            }
+            val temporary = java.io.File(file.parentFile, "$FILE_NAME.tmp")
+            temporary.writeText(array.toString())
+            if (!temporary.renameTo(file)) {
+                file.writeText(array.toString())
+                temporary.delete()
+            }
+        }
+    }
 }
