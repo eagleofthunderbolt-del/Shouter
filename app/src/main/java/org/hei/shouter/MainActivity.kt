@@ -133,11 +133,11 @@ class MainActivity : Activity() {
         content.addView(integrationStatus)
         content.addView(Button(this).apply {
             id = R.id.clear_history_button
-            text = "Clear history"
+            text = "Clear diagnostic history"
             setOnClickListener {
                 DiagnosticObserverStatus.clearHistory()
                 renderControls()
-                Toast.makeText(this@MainActivity, "Diagnostic history cleared", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "Diagnostic history cleared; conversation files were kept", Toast.LENGTH_SHORT).show()
             }
         })
         content.addView(Button(this).apply {
