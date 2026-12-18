@@ -195,7 +195,7 @@ internal class FocusedComposerTextInserter(
             // A disappearing draft alone is not delivery. Require the exact message
             // to appear in the transcript, and require it not to have existed there
             // before this send attempt.
-            hasConfirmedNewTranscriptSend(transcriptContainedTextBeforeClick, transcriptMatch, draftStillPresent) && transcriptMatch && !transcriptContainedTextBeforeClick
+            hasConfirmedNewTranscriptSend(transcriptContainedTextBeforeClick, transcriptMatch, draftStillPresent)
         } catch (_: RuntimeException) {
             false
         } finally {
