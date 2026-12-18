@@ -30,7 +30,7 @@ Only a recognized Shouter-ImDeactivating command requests a composer action.
 
 When an eligible ChatGPT Android or Chrome window exposes the exact visible text "Context window full", Shouter looks for the exact "New chat" label in that same event window. It clicks only when exactly one matching New chat node is itself clickable. It does not use screen coordinates, guess a button, or click when the target is missing or ambiguous. A successful click is attempted only once while that notice remains visible; the latch resets after the notice disappears. Diagnostics record every inspection outcome, including ROOT_UNAVAILABLE, WRONG_WINDOW, NOT_VISIBLE, BUTTON_NOT_UNIQUE, RETRY_DELAY, NEW_CHAT_CLICKED, CLICK_REJECTED, and FAILED.
 
-Shouter uses Android's interactive-window access only to select the window that emitted the triggering event, including the correct app in split-screen. This is a targeted accessibility lookup for two labels, not conversation capture or general page reading. The Owner must review and accept Accessibility disclosure version 10 before enabling Master again.
+Shouter uses Android's interactive-window access only to select the window that emitted the triggering event, including the correct app in split-screen. This is a targeted accessibility lookup for two labels, not conversation capture or general page reading. The Owner must review and accept Accessibility disclosure version 11 before enabling Master again.
 
 ## Notifications
 
@@ -66,10 +66,10 @@ Synthetic tests do not prove how live ChatGPT or Chrome versions expose their fo
 
 ## Manual service check
 
-Only on the dedicated test tablet, after the Owner reviews and accepts Accessibility disclosure version 10:
+Only on the dedicated test tablet, after the Owner reviews and accepts Accessibility disclosure version 11:
 
 1. Install the new Shouter Pilot APK (package org.hei.shouter.pilot).
-2. Review disclosure version 10. It now includes automatic send, Android notifications, and the guarded New chat recovery click. Accept it only if comfortable with these actions.
+2. Review disclosure version 11. It now includes automatic send, Android notifications, and the guarded New chat recovery click. Accept it only if comfortable with these actions.
 3. Turn Master ON and manually ensure the Accessibility service is enabled in Android Settings.
 4. Use Enable notifications in Shouter and grant Android notification permission if prompted.
 5. In ChatGPT Android, focus its empty composer and send the exact command line: //Shouter-ImDeactivating
