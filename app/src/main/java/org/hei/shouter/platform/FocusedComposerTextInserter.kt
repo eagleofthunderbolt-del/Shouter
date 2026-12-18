@@ -24,6 +24,36 @@ internal class FocusedComposerTextInserter(
     private data class PendingSend(val text: String, val transcriptContainedTextBeforeClick: Boolean)
     private val pendingSendByPackage = mutableMapOf<String, PendingSend>()
 
+    /**
+     * Cross-app handoff is allowed only when Chrome's own address-bar node exposes
+     * an exact supported ChatGPT host. Page text alone is not sufficient proof.
+     */
+    fun isChatGptChromeWindow(root: AccessibilityNodeInfo): Boolean {
+        if (root.packageName?.toString() != CHROME_PACKAGE) return false
+        var visited = 0
+        fun walk(node: AccessibilityNodeInfo): Boolean {
+            if (++visited > MAX_NODES) return false
+            return try {
+                val id = node.viewIdResourceName.orEmpty().lowercase()
+                if (id.contains("url_bar") || id.contains("location_bar")) {
+                    val address = listOfNotNull(
+                        node.text?.toString(),
+                        node.contentDescription?.toString()
+                    ).joinToString(" ").lowercase()
+                    if (address.contains("chatgpt.com") || address.contains("chat.openai.com")) return true
+                }
+                for (index in 0 until node.childCount) {
+                    if (visited >= MAX_NODES) break
+                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
+                    val found = try { walk(child) } finally { child.recycle() }
+                    if (found) return true
+                }
+                false
+            } catch (_: RuntimeException) { false }
+        }
+        return walk(root)
+    }
+
     override fun requestTextInsertion(text: String, origin: CommandOrigin): ComposerRequestOutcome {
         var initialRoot: AccessibilityNodeInfo? = null
         val initialEditors = mutableListOf<AccessibilityNodeInfo>()
