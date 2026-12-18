@@ -13,6 +13,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
     private val screenInspectionHandler = Handler(Looper.getMainLooper())
     private var screenInspectionRunnable: Runnable? = null
+    private var lastAssistantMessageIdentity: String? = null
     private val contextWindowRecovery by lazy { ContextWindowFullRecovery(this) }
     private val conversationRecorder by lazy { ConversationHistoryRecorder(this) }
     private val parser by lazy { ShouterCommandParser(listOf(
@@ -282,15 +283,52 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         observedAtMillis: Long, text: CharSequence,
         textSource: String = "ACCESSIBILITY_SOURCE_NODE"
     ): CommandParseResult? {
-        val envelope = parseEnvelope(packageName, eventType, contentChangeTypes, observedAtMillis, text)
-        val result = envelope?.command
-        DiagnosticObserverStatus.recordObservation(
-            packageName, eventType, contentChangeTypes, observedAtMillis,
-            describe(result) + (envelope?.let { executeIfNeeded(it) } ?: ""),
-            observedText = text.toString(),
-            textSource = textSource
-        )
-        return result
+        val snapshot = text.toString()
+        when (val selection = LatestAssistantMessageSelector.select(snapshot)) {
+            LatestAssistantMessageSelection.AwaitingAssistant -> {
+                DiagnosticObserverStatus.recordObservation(
+                    packageName, eventType, contentChangeTypes, observedAtMillis,
+                    "WAITING_FOR_LATEST_ASSISTANT_MESSAGE",
+                    observedText = snapshot,
+                    textSource = textSource
+                )
+                return null
+            }
+            is LatestAssistantMessageSelection.Ready -> {
+                val previousIdentity = lastAssistantMessageIdentity
+                lastAssistantMessageIdentity = selection.identity
+                val envelope = parseEnvelope(
+                    packageName, eventType, contentChangeTypes, observedAtMillis, selection.text
+                )
+                val result = envelope?.command
+                val duplicateVisibleMessage = previousIdentity == selection.identity
+                val effect = when {
+                    result !is CommandParseResult.Recognized -> ""
+                    duplicateVisibleMessage -> "; EFFECT_SKIPPED: SAME_VISIBLE_ASSISTANT_COMMAND"
+                    envelope != null -> executeIfNeeded(envelope)
+                    else -> ""
+                }
+                DiagnosticObserverStatus.recordObservation(
+                    packageName, eventType, contentChangeTypes, observedAtMillis,
+                    describe(result) + effect,
+                    observedText = selection.text,
+                    textSource = "LATEST_ASSISTANT_MESSAGE"
+                )
+                return result
+            }
+            LatestAssistantMessageSelection.NoTranscriptMarkers -> {
+                // Native-app/source-node snapshots may already contain only one message.
+                val envelope = parseEnvelope(packageName, eventType, contentChangeTypes, observedAtMillis, snapshot)
+                val result = envelope?.command
+                DiagnosticObserverStatus.recordObservation(
+                    packageName, eventType, contentChangeTypes, observedAtMillis,
+                    describe(result) + (envelope?.let { executeIfNeeded(it) } ?: ""),
+                    observedText = snapshot,
+                    textSource = textSource
+                )
+                return result
+            }
+        }
     }
 
     private fun parseEnvelope(
