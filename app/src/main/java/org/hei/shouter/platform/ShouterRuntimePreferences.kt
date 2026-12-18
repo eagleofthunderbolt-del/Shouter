@@ -37,6 +37,32 @@ class ShouterRuntimePreferences(context: Context) {
         writeAndVerify(KEY_AUTO_FOLLOW, enabled)
     }
 
+    fun observationCap(): Int = prefs.getInt(KEY_OBSERVATION_CAP, DEFAULT_OBSERVATION_CAP).coerceIn(50, 1000)
+    fun diagnosticDelayMillis(): Int = prefs.getInt(KEY_DIAGNOSTIC_DELAY, DEFAULT_DIAGNOSTIC_DELAY).coerceIn(0, 5000)
+    fun accessibilityEventsPerSecond(): Int = prefs.getInt(KEY_ACCESSIBILITY_FREQUENCY, DEFAULT_ACCESSIBILITY_FREQUENCY).coerceIn(1, 30)
+
+    @Synchronized fun setObservationCap(value: Int) {
+        require(value in 50..1000)
+        writeAndVerifyInt(KEY_OBSERVATION_CAP, value)
+        DiagnosticObserverStatus.configureObservationSettings(value, diagnosticDelayMillis())
+    }
+
+    @Synchronized fun setDiagnosticDelayMillis(value: Int) {
+        require(value in 0..5000)
+        writeAndVerifyInt(KEY_DIAGNOSTIC_DELAY, value)
+        DiagnosticObserverStatus.configureObservationSettings(observationCap(), value)
+    }
+
+    @Synchronized fun setAccessibilityEventsPerSecond(value: Int) {
+        require(value in 1..30)
+        writeAndVerifyInt(KEY_ACCESSIBILITY_FREQUENCY, value)
+    }
+
+    private fun writeAndVerifyInt(key: String, value: Int) {
+        check(prefs.edit().putInt(key, value).commit()) { "Could not persist $key" }
+        check(prefs.getInt(key, Int.MIN_VALUE) == value) { "Persistence verification failed for $key" }
+    }
+
     /**
      * Migrates the old pause preference exactly once. A failed or unverifiable
      * write leaves master effectively OFF and does not mark migration complete.
@@ -124,6 +150,12 @@ class ShouterRuntimePreferences(context: Context) {
         private const val PREFS = "shouter_runtime"
         private const val KEY_MASTER = "master_enabled"
         private const val KEY_AUTO_FOLLOW = "auto_follow_enabled"
+        private const val KEY_OBSERVATION_CAP = "observation_cap"
+        private const val KEY_DIAGNOSTIC_DELAY = "diagnostic_delay_ms"
+        private const val KEY_ACCESSIBILITY_FREQUENCY = "accessibility_events_per_second"
+        const val DEFAULT_OBSERVATION_CAP = 250
+        const val DEFAULT_DIAGNOSTIC_DELAY = 1000
+        const val DEFAULT_ACCESSIBILITY_FREQUENCY = 30
         private const val KEY_MIGRATION_DONE = "legacy_migration_done"
         private const val KEY_CONSENT_GATE_REMOVAL_MIGRATED = "consent_gate_removal_migrated"
         private const val LEGACY_PREFS = "shouter_owner_control"
