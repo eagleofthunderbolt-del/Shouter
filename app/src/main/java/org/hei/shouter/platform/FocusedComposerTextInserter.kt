@@ -3,6 +3,7 @@ package org.hei.shouter.platform
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import org.hei.shouter.core.CommandOrigin
 import org.hei.shouter.core.canReuseComposerDraft
@@ -107,16 +108,25 @@ internal class FocusedComposerTextInserter(
 
             // Reacquire the same originating window after the UI redraw. Do not use
             // rootInActiveWindow here: it may belong to a completely different app.
-            freshRoot = targetRoot(origin.packageName)
-                ?: return ComposerRequestOutcome.INSERTION_FAILED
-            if (freshRoot.packageName?.toString() != origin.packageName) {
-                return ComposerRequestOutcome.ORIGIN_WINDOW_MISMATCH
-            }
-            collectEditableNodes(freshRoot, origin.packageName, freshEditors)
-            // After ACTION_SET_TEXT, WebView may reorder or replace its editor nodes.
-            // Re-identify our exact draft by value instead of blindly selecting the
-            // current bottommost candidate, which could now be a different field.
-            val matchingDrafts = freshEditors.filter { composerText(it, origin.packageName) == text }
+            // Accessibility can publish ACTION_SET_TEXT one or more UI frames later.
+            // Poll the same originating window briefly before treating a stale tree as failure.
+            val insertDeadline = SystemClock.uptimeMillis() + INSERTION_CONFIRM_TIMEOUT_MS
+            var matchingDrafts = emptyList<AccessibilityNodeInfo>()
+            do {
+                freshRoot?.recycle()
+                freshRoot = targetRoot(origin.packageName)
+                    ?: return ComposerRequestOutcome.INSERTION_FAILED
+                if (freshRoot.packageName?.toString() != origin.packageName) {
+                    return ComposerRequestOutcome.ORIGIN_WINDOW_MISMATCH
+                }
+                freshEditors.forEach { runCatching { it.recycle() } }
+                freshEditors.clear()
+                collectEditableNodes(freshRoot, origin.packageName, freshEditors)
+                // Match the exact inserted value, not whichever editor is currently bottommost.
+                matchingDrafts = freshEditors.filter { composerText(it, origin.packageName) == text }
+                if (matchingDrafts.size == 1 || matchingDrafts.size > 1) break
+                if (SystemClock.uptimeMillis() < insertDeadline) SystemClock.sleep(POLL_INTERVAL_MS)
+            } while (SystemClock.uptimeMillis() < insertDeadline)
             if (matchingDrafts.size != 1) {
                 diagnostic("POST_INSERT_DRAFT_MATCHES package=${origin.packageName} count=${matchingDrafts.size} editors=${freshEditors.size}")
                 return if (matchingDrafts.size > 1) ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
@@ -155,34 +165,42 @@ internal class FocusedComposerTextInserter(
         origin: CommandOrigin,
         transcriptContainedTextBeforeClick: Boolean
     ): Boolean {
-        var root: AccessibilityNodeInfo? = null
-        val editors = mutableListOf<AccessibilityNodeInfo>()
-        return try {
-            val activeRoot = targetRoot(origin.packageName) ?: return false
-            root = activeRoot
-            if (activeRoot.packageName?.toString() != origin.packageName) return false
-            collectEditableNodes(activeRoot, origin.packageName, editors)
-            // The Send click has already been dispatched. Both clients may clear
-            // the composer before exposing the new transcript row, and their
-            // accessibility trees often combine transcript text with action labels.
-            // Treat disappearance of this exact draft from every editable surface
-            // in the same originating window as send confirmation. Never click Send
-            // again while a pending draft remains, to avoid duplicate submissions.
-            val draftStillPresent = editors.any {
-                composerText(it, origin.packageName) == text
+        val deadline = SystemClock.uptimeMillis() + SEND_CONFIRM_TIMEOUT_MS
+        var confirmed = false
+        do {
+            var root: AccessibilityNodeInfo? = null
+            val editors = mutableListOf<AccessibilityNodeInfo>()
+            try {
+                val activeRoot = targetRoot(origin.packageName)
+                root = activeRoot
+                if (activeRoot != null && activeRoot.packageName?.toString() == origin.packageName) {
+                    collectEditableNodes(activeRoot, origin.packageName, editors)
+                    val draftStillPresent = editors.any {
+                        composerText(it, origin.packageName) == text
+                    }
+                    val transcriptMatch = containsVisibleTranscriptText(activeRoot, text)
+                    diagnostic(
+                        "SEND_VERIFICATION package=${origin.packageName} draftStillPresent=$draftStillPresent " +
+                            "transcriptMatch=$transcriptMatch editors=${editors.size}"
+                    )
+                    // Require both signals. A cleared editor alone can mean the UI is
+                    // still processing the send; the transcript may appear on a later frame.
+                    if (!draftStillPresent && (transcriptMatch || transcriptContainedTextBeforeClick)) {
+                        confirmed = true
+                        break
+                    }
+                    // If the exact draft remains, keep waiting. The caller records a pending
+                    // send and will not dispatch another click while that draft is present.
+                }
+            } catch (_: RuntimeException) {
+                // Retry against a fresh accessibility snapshot until the bounded deadline.
+            } finally {
+                editors.forEach { runCatching { it.recycle() } }
+                root?.recycle()
             }
-            val transcriptMatch = containsVisibleTranscriptText(activeRoot, text)
-            diagnostic(
-                "SEND_VERIFICATION package=${origin.packageName} draftStillPresent=$draftStillPresent " +
-                    "transcriptMatch=$transcriptMatch editors=${editors.size}"
-            )
-            !draftStillPresent
-        } catch (_: RuntimeException) {
-            false
-        } finally {
-            editors.forEach { runCatching { it.recycle() } }
-            root?.recycle()
-        }
+            if (SystemClock.uptimeMillis() < deadline) SystemClock.sleep(POLL_INTERVAL_MS)
+        } while (SystemClock.uptimeMillis() < deadline)
+        return confirmed
     }
 
     /** Exact visible transcript match outside editable fields; never logs message text. */
@@ -444,6 +462,9 @@ internal class FocusedComposerTextInserter(
 
     companion object {
         private const val MAX_NODES = 3000
+        private const val POLL_INTERVAL_MS = 100L
+        private const val INSERTION_CONFIRM_TIMEOUT_MS = 1_500L
+        private const val SEND_CONFIRM_TIMEOUT_MS = 2_000L
         private const val MAX_DIAGNOSTIC_CANDIDATES = 12
         private const val MAX_ANCESTOR_DEPTH = 4
         private const val CHATGPT_PACKAGE = "com.openai.chatgpt"
