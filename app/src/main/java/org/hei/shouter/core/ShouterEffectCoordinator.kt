@@ -23,6 +23,8 @@ enum class ComposerRequestOutcome {
     SENT,
     /** Android accepted the click/IME action. This is not proof that the chat server accepted the message. */
     SEND_ACTION_DISPATCHED,
+    /** Send was clicked, but the originating composer still contains the draft. */
+    SEND_NOT_CONFIRMED,
     ROOT_UNAVAILABLE,
     ORIGIN_WINDOW_MISMATCH,
     NO_EDITABLE_COMPOSER,
@@ -38,6 +40,9 @@ enum class ComposerRequestOutcome {
     REJECTED,
     FAILED
 }
+
+internal fun canReuseComposerDraft(existingText: CharSequence?, requestedText: String): Boolean =
+    existingText?.toString() == requestedText
 
 interface ShouterMasterPort {
     fun isEnabled(): Boolean
@@ -173,7 +178,7 @@ class ShouterEffectCoordinator(
         val retryWhenComposerBusy =
             command.action == ShouterAction.INSERT_ACTIVATION_TEXT &&
                 result is ShouterEffectResult.ComposerInsertionRequested &&
-                result.outcome == ComposerRequestOutcome.COMPOSER_NOT_EMPTY
+                result.outcome in setOf(ComposerRequestOutcome.COMPOSER_NOT_EMPTY, ComposerRequestOutcome.SEND_NOT_CONFIRMED)
         if (!retryWhenComposerBusy) {
             recentCommandEffects[identity] = observedAtMillis
             val cutoff = observedAtMillis - COMMAND_DEDUPE_WINDOW_MILLIS
