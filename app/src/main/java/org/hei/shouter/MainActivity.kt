@@ -47,6 +47,7 @@ class MainActivity : Activity() {
     private lateinit var frequencyValue: TextView
     private lateinit var failureArchiveCapValue: TextView
     private lateinit var activationTextEditor: EditText
+    private lateinit var backgroundReadinessStatus: TextView
     private var rendering = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -178,13 +179,23 @@ class MainActivity : Activity() {
             }
         })
         content.addView(TextView(this).apply {
-            text = "Background reliability"
+            text = "Background readiness"
             textSize = 20f
             setPadding(0, 24, 0, 6)
         })
         content.addView(TextView(this).apply {
-            text = "Android does not allow apps to override a user Force stop. These settings reduce Samsung/Android background restrictions so the accessibility service is less likely to be stopped during normal background use."
+            text = "Checks the Android settings Shouter can verify. Samsung's Unrestricted battery mode and Never sleeping apps list are not exposed through a reliable public Android API, so those need a manual check."
             textSize = 14f
+        })
+        backgroundReadinessStatus = TextView(this).apply {
+            textSize = 14f
+            setPadding(0, 12, 0, 12)
+            setTextIsSelectable(true)
+        }
+        content.addView(backgroundReadinessStatus)
+        content.addView(Button(this).apply {
+            text = "Refresh background readiness"
+            setOnClickListener { refreshBackgroundReadiness() }
         })
         content.addView(Button(this).apply {
             text = "Open Shouter battery settings"
@@ -195,9 +206,30 @@ class MainActivity : Activity() {
                 )
                 Toast.makeText(
                     this@MainActivity,
-                    "In App info, open Battery and choose Unrestricted (wording may vary).",
+                    "In App info, open Battery and choose Unrestricted.",
                     Toast.LENGTH_LONG
                 ).show()
+            }
+        })
+        content.addView(Button(this).apply {
+            text = "How to add Shouter to Never sleeping apps"
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Samsung background settings")
+                    .setMessage(
+                        "On Samsung Android 12:\\n\\n" +
+                        "1. Open Settings > Battery and device care > Battery.\\n" +
+                        "2. Open Background usage limits.\\n" +
+                        "3. Open Never sleeping apps.\\n" +
+                        "4. Add Shouter.\\n\\n" +
+                        "Also open Settings > Apps > Shouter > Battery and select Unrestricted. " +
+                        "Menu names can vary by One UI version."
+                    )
+                    .setPositiveButton("Open Settings") { _, _ ->
+                        startActivity(Intent(Settings.ACTION_SETTINGS))
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
             }
         })
         content.addView(Button(this).apply {
@@ -294,6 +326,55 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (::preferences.isInitialized) renderControls()
+        refreshBackgroundReadiness()
+    }
+
+    private fun refreshBackgroundReadiness() {
+        if (!::backgroundReadinessStatus.isInitialized) return
+        val accessibilityEnabled = accessibilityServiceEnabled()
+        val batteryExempt = runCatching {
+            (getSystemService(POWER_SERVICE) as PowerManager)
+                .isIgnoringBatteryOptimizations(packageName)
+        }.getOrDefault(false)
+        val serviceConnected = DiagnosticObserverStatus.serviceConnected
+        val coreReady = accessibilityEnabled && batteryExempt
+        val manufacturer = Build.MANUFACTURER.ifBlank { "This device" }
+        backgroundReadinessStatus.text = buildString {
+            append(if (coreReady) "BACKGROUND CHECKS: READY" else "BACKGROUND CHECKS: ACTION NEEDED")
+            append("\\n\\n")
+            append(if (accessibilityEnabled) "✓" else "✗")
+            append(" Accessibility service enabled: ")
+            append(if (accessibilityEnabled) "yes" else "no")
+            append("\\n")
+            append(if (serviceConnected) "✓" else "!")
+            append(" Accessibility process: ")
+            append(if (serviceConnected) "connected now" else "not currently connected")
+            append("\\n")
+            append(if (batteryExempt) "✓" else "✗")
+            append(" Android battery-optimization exemption: ")
+            append(if (batteryExempt) "enabled" else "not enabled")
+            append("\\n! ")
+            append(manufacturer)
+            append(" Unrestricted battery mode: verify manually in App info > Battery")
+            append("\\n! ")
+            append(manufacturer)
+            append(" Never sleeping apps list: verify manually in Battery > Background usage limits")
+            append("\\n")
+            append(if (preferences.masterEnabled()) "✓" else "!")
+            append(" Shouter master switch: ")
+            append(if (preferences.masterEnabled()) "ON" else "OFF")
+            append("\\n\\n")
+            append(
+                if (coreReady) {
+                    "The settings Android exposes are configured. Keep the two manufacturer-specific settings above enabled for stronger background reliability."
+                } else {
+                    "Enable the missing accessibility or battery-optimization setting using the buttons below, then return here and refresh."
+                }
+            )
+            append("\\n\\n")
+            append("The live process check is only a snapshot. Android may reconnect the accessibility service after a process restart.")
+            append("\\nForce stop is different: Android blocks automatic restart until you launch Shouter again.")
+        }
     }
 
     private fun renderControls() {
@@ -483,6 +564,11 @@ class MainActivity : Activity() {
         appendLine("Accessibility service enabled in Android settings: " + accessibilityServiceEnabled())
         appendLine("Diagnostic service process connected: " + DiagnosticObserverStatus.serviceConnected)
         appendLine("Battery optimization ignored: " + (getSystemService(POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName))
+        appendLine("Background readiness:")
+        appendLine(if (accessibilityServiceEnabled()) "Accessibility enabled: yes" else "Accessibility enabled: no")
+        appendLine(if (DiagnosticObserverStatus.serviceConnected) "Accessibility process: connected" else "Accessibility process: not connected at report time")
+        appendLine("Manufacturer-specific Unrestricted battery mode: manual verification required")
+        appendLine("Manufacturer-specific Never sleeping apps list: manual verification required")
         appendLine("Force-stop limitation: Android prevents automatic restart until the user launches the app again.")
         appendLine("Diagnostic cap: " + preferences.observationCap())
         appendLine("Failure archive cap: " + preferences.failureArchiveCap())
