@@ -232,8 +232,9 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     }
 }
 
-/** Process-local counters and a observation log bounded to 500 entries with raw text capture. */
+/** Process-local counters and a observation log bounded to 250 recognition-result entries. */
 object DiagnosticObserverStatus {
+    const val MAX_OBSERVATIONS = 250
     @Volatile var serviceConnected = false
         internal set
     @Volatile var matchingEvents = 0L
@@ -259,7 +260,7 @@ object DiagnosticObserverStatus {
     ) {
         observations += DiagnosticObservation(packageName ?: "unknown", eventType, contentChangeTypes,
             observedAtMillis, outcome)
-        while (observations.size > 500) observations.removeAt(0)
+        while (observations.size > MAX_OBSERVATIONS) observations.removeAt(0)
     }
     @Synchronized fun clearHistory() {
         observations.clear(); matchingEvents = 0; matchingChromeEvents = 0
