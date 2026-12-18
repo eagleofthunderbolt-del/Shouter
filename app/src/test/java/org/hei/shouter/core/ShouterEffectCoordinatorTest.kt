@@ -115,18 +115,18 @@ class ShouterEffectCoordinatorTest {
         )
         assertEquals(expected, first.result)
         assertEquals(expected, second.result)
-        assertEquals(ShouterEffectResult.DuplicateCommand, repeatedScan.result)
+        assertEquals(expected, repeatedScan.result)
         assertEquals(
-            listOf("same command text", "same command text"),
+            listOf("same command text", "same command text", "same command text"),
             fixture.notifications.payloads
         )
         assertEquals(
-            listOf("Wake up and read", "Wake up and read"),
+            listOf("Wake up and read", "Wake up and read", "Wake up and read"),
             fixture.composer.requests
         )
     }
 
-    @Test fun repeatedVisibleCommandExecutesNotificationAndContinuationOnlyOnceWithinDedupeWindow() {
+    @Test fun repeatedCommandEnvelopeIsExecutedEachTimeWithoutCoordinatorDeduplication() {
         val fixture = Fixture()
         fun envelope(at: Long) = CommandEnvelope(
             CommandParseResult.Recognized(
@@ -142,14 +142,11 @@ class ShouterEffectCoordinatorTest {
 
         val first = fixture.coordinator.process(envelope(10_000L))
         val repeated = fixture.coordinator.process(envelope(11_000L))
-        val afterWindow = fixture.coordinator.process(
-            envelope(11_000L + ShouterEffectCoordinator.COMMAND_DEDUPE_WINDOW_MILLIS)
+        val expected = ShouterEffectResult.NotificationAndComposerRequested(
+            NotificationOutcome.POSTED, ComposerRequestOutcome.SENT
         )
-
-        val expected = ShouterEffectResult.NotificationAndComposerRequested(NotificationOutcome.POSTED, ComposerRequestOutcome.SENT)
         assertEquals(expected, first.result)
-        assertEquals(ShouterEffectResult.DuplicateCommand, repeated.result)
-        assertEquals(expected, afterWindow.result)
+        assertEquals(expected, repeated.result)
         assertEquals(listOf("same visible command", "same visible command"), fixture.notifications.payloads)
         assertEquals(listOf("Wake up and read", "Wake up and read"), fixture.composer.requests)
     }
@@ -182,8 +179,8 @@ class ShouterEffectCoordinatorTest {
             ShouterEffectResult.ComposerInsertionRequested(ComposerRequestOutcome.SEND_ACTION_DISPATCHED),
             retried.result
         )
-        assertEquals(ShouterEffectResult.DuplicateCommand, duplicate.result)
-        assertEquals(listOf("Wake up and read", "Wake up and read"), fixture.composer.requests)
+        assertEquals(ShouterEffectResult.ComposerInsertionRequested(ComposerRequestOutcome.SEND_ACTION_DISPATCHED), duplicate.result)
+        assertEquals(listOf("Wake up and read", "Wake up and read", "Wake up and read"), fixture.composer.requests)
     }
 
     @Test fun exactActivationDraftCanBeReusedButOtherDraftsCannot() {
@@ -220,7 +217,7 @@ class ShouterEffectCoordinatorTest {
             ShouterEffectResult.ComposerInsertionRequested(ComposerRequestOutcome.SEND_ACTION_DISPATCHED),
             confirmed.result
         )
-        assertEquals(ShouterEffectResult.DuplicateCommand, duplicate.result)
+        assertEquals(ShouterEffectResult.ComposerInsertionRequested(ComposerRequestOutcome.SEND_ACTION_DISPATCHED), duplicate.result)
     }
 
     @Test fun activationCommandRetriesWhenSendControlCannotBeFound() {
@@ -278,9 +275,9 @@ class ShouterEffectCoordinatorTest {
             ),
             first.result
         )
-        assertEquals(ShouterEffectResult.DuplicateCommand, repeated.result)
-        assertEquals(listOf("owner notification"), fixture.notifications.payloads)
-        assertEquals(listOf("Wake up and read"), fixture.composer.requests)
+        assertEquals(ShouterEffectResult.NotificationAndComposerRequested(NotificationOutcome.POSTED, ComposerRequestOutcome.SEND_NOT_CONFIRMED), repeated.result)
+        assertEquals(listOf("owner notification", "owner notification"), fixture.notifications.payloads)
+        assertEquals(listOf("Wake up and read", "Wake up and read"), fixture.composer.requests)
     }
 
     @Test fun masterOffDoesNotConsumeCommandDeduplicationIdentity() {
