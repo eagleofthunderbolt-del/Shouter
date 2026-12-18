@@ -7,12 +7,18 @@ package org.hei.shouter.platform
  * source-node access or command parsing. It retains only one elapsed-realtime value.
  */
 internal class DiagnosticEventRateLimiter(
-    private val minimumIntervalMillis: Long
+    private var minimumIntervalMillis: Long
 ) {
     private var lastAcceptedAtMillis: Long? = null
 
     init {
         require(minimumIntervalMillis > 0)
+    }
+
+    @Synchronized
+    fun setEventsPerSecond(eventsPerSecond: Int) {
+        require(eventsPerSecond in 1..30)
+        minimumIntervalMillis = 1000L / eventsPerSecond
     }
 
     @Synchronized
