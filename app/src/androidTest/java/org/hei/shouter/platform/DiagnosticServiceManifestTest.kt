@@ -153,7 +153,7 @@ class DiagnosticServiceManifestTest {
     }
 
     @Test
-    fun legacyDisclosureFlagsDoNotGateMaster() {
+    fun legacyDisclosureFlagsDoNotGateMasterAndOldStateIsNotReactivated() {
         resetOwnerPreferences()
         context.getSharedPreferences("shouter_runtime", Context.MODE_PRIVATE)
             .edit()
@@ -162,7 +162,10 @@ class DiagnosticServiceManifestTest {
             .putBoolean("master_enabled", true)
             .commit()
 
-        assertTrue(ShouterRuntimePreferences(context).masterEnabled())
+        val preferences = ShouterRuntimePreferences(context)
+        assertFalse(preferences.masterEnabled())
+        preferences.setMasterEnabled(true)
+        assertTrue(preferences.masterEnabled())
     }
 
     @Test
