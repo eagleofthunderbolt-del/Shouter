@@ -67,6 +67,28 @@ internal class FocusedComposerTextInserter(
             }
 
             collectEditableNodes(initialRoot, origin.packageName, initialEditors)
+            val pendingSend = pendingSendByPackage[origin.packageName]
+            var sendAttempt = 1
+            if (pendingSend?.text == text) {
+                sendAttempt = pendingSend.attempts + 1
+                if (isSendConfirmedAfterClick(text, origin, pendingSend.transcriptContainedTextBeforeClick)) {
+                    pendingSendByPackage.remove(origin.packageName)
+                    return ComposerRequestOutcome.SEND_ACTION_DISPATCHED
+                }
+                val draftStillPresent = initialEditors.any {
+                    composerText(it, origin.packageName) == text
+                }
+                if (!draftStillPresent) {
+                    // The composer cleared but no new transcript evidence exists.
+                    // Keep polling without reinserting or clicking Send again.
+                    return ComposerRequestOutcome.SEND_NOT_CONFIRMED
+                }
+                val elapsed = System.currentTimeMillis() - pendingSend.lastClickAtMillis
+                if (elapsed < SEND_RETRY_DELAY_MS || pendingSend.attempts >= MAX_SEND_CLICK_ATTEMPTS) {
+                    return ComposerRequestOutcome.SEND_NOT_CONFIRMED
+                }
+                diagnostic("SEND_RETRY package=" + origin.packageName + " attempt=" + sendAttempt)
+            }
             var target = selectEditorForOrigin(initialEditors, initialRoot, origin.packageName)
             recordEditorCandidates(origin.packageName, initialEditors, initialRoot, target)
             if (target == null) return if (initialEditors.isEmpty()) ComposerRequestOutcome.NO_EDITABLE_COMPOSER
@@ -81,28 +103,6 @@ internal class FocusedComposerTextInserter(
             diagnostic("COMPOSER_FOCUS_SKIPPED package=${origin.packageName} reason=KEEP_IME_CLOSED")
 
             val existingText = composerText(target, origin.packageName)
-            val pendingSend = pendingSendByPackage[origin.packageName]
-            var sendAttempt = 1
-            if (pendingSend?.text == text) {
-                sendAttempt = pendingSend.attempts + 1
-                if (existingText.isNullOrEmpty()) {
-                    if (isSendConfirmedAfterClick(text, origin, pendingSend.transcriptContainedTextBeforeClick)) {
-                        pendingSendByPackage.remove(origin.packageName)
-                        return ComposerRequestOutcome.SEND_ACTION_DISPATCHED
-                    }
-                    // Composer is empty but confirmation is delayed. Poll only.
-                    return ComposerRequestOutcome.SEND_NOT_CONFIRMED
-                }
-                if (canReuseComposerDraft(existingText, text)) {
-                    val elapsed = System.currentTimeMillis() - pendingSend.lastClickAtMillis
-                    if (elapsed < SEND_RETRY_DELAY_MS || pendingSend.attempts >= MAX_SEND_CLICK_ATTEMPTS) {
-                        return ComposerRequestOutcome.SEND_NOT_CONFIRMED
-                    }
-                    // Exact draft remains after the grace period. Retry Send without
-                    // reinserting text or altering the user's composer contents.
-                    diagnostic("SEND_RETRY package=" + origin.packageName + " attempt=" + sendAttempt)
-                }
-            }
             if (!existingText.isNullOrEmpty() && !canReuseComposerDraft(existingText, text)) {
                 return ComposerRequestOutcome.COMPOSER_NOT_EMPTY
             }
@@ -186,9 +186,13 @@ internal class FocusedComposerTextInserter(
             val transcriptMatch = containsVisibleTranscriptText(activeRoot, text)
             diagnostic(
                 "SEND_VERIFICATION package=${origin.packageName} draftStillPresent=$draftStillPresent " +
-                    "transcriptMatch=$transcriptMatch editors=${editors.size}"
+                    "transcriptMatch=$transcriptMatch baselineTranscriptMatch=$transcriptContainedTextBeforeClick " +
+                    "editors=${editors.size}"
             )
-            !draftStillPresent
+            // A disappearing draft alone is not delivery. Require the exact message
+            // to appear in the transcript, and require it not to have existed there
+            // before this send attempt.
+            !draftStillPresent && transcriptMatch && !transcriptContainedTextBeforeClick
         } catch (_: RuntimeException) {
             false
         } finally {
