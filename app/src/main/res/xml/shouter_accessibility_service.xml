@@ -3,7 +3,7 @@
     android:accessibilityEventTypes="typeWindowContentChanged|typeViewTextChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagRetrieveInteractiveWindows"
-    android:notificationTimeout="500"
+    android:notificationTimeout="0"
     android:packageNames="com.openai.chatgpt,com.android.chrome"
     android:canRetrieveWindowContent="true"
     android:canRequestFilterKeyEvents="false"
