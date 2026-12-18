@@ -79,6 +79,14 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
         commands = definitions.toList()
     }
 
+    /** Parses only the visually last active command line in the supplied window snapshot. */
+    fun parseBottommost(response: String): CommandParseResult {
+        val lines = response.split('\n')
+        val active = collectActiveCommandLines(lines).lastOrNull()
+            ?: return CommandParseResult.NoCommand
+        return parseSelectedLine(lines, active)
+    }
+
     fun parse(response: String): CommandParseResult {
         val lines = response.split('\n')
         val activeLines = collectActiveCommandLines(lines)
@@ -86,8 +94,10 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
         if (activeLines.size > 1) {
             return CommandParseResult.Rejected("Message contains multiple active command lines")
         }
+        return parseSelectedLine(lines, activeLines.single())
+    }
 
-        val active = activeLines.single()
+    private fun parseSelectedLine(lines: List<String>, active: ActiveCommandLine): CommandParseResult {
         val commandText = active.text.removePrefix("//").trimEnd()
         val matches = commands.filter { candidate ->
             commandText == candidate.token ||
