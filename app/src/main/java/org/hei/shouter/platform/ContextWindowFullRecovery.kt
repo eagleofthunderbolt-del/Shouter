@@ -55,8 +55,9 @@ internal class ContextWindowFullRecovery(
             root = findEventWindowRoot(eventWindowId) ?: return Outcome.ROOT_UNAVAILABLE
             if (root.packageName?.toString() != sourcePackage) return Outcome.WRONG_WINDOW
 
-            noticeNodes = root.findAccessibilityNodeInfosByText(CONTEXT_FULL_LABEL).orEmpty()
-            val noticeVisible = noticeNodes.any { normalized(it.text) == NORMALIZED_CONTEXT_FULL }
+            // The label is often a non-clickable TextView inside a clickable Button.
+            noticeNodes = findExactVisibleNodes(root, NORMALIZED_CONTEXT_FULL)
+            val noticeVisible = noticeNodes.isNotEmpty()
             val noticeKey = sourcePackage to eventWindowId
             if (!noticeVisible) {
                 clickedNotices.remove(noticeKey)
@@ -65,30 +66,33 @@ internal class ContextWindowFullRecovery(
             }
             if (noticeKey in clickedNotices) return Outcome.ALREADY_CLICKED
 
-            buttonNodes = root.findAccessibilityNodeInfosByText(NEW_CHAT_LABEL).orEmpty()
-            val candidates = buttonNodes.filter {
-                normalized(it.text) == NORMALIZED_NEW_CHAT && it.isClickable
-            }.distinctBy {
+            buttonNodes = findExactVisibleNodes(root, NORMALIZED_NEW_CHAT)
+            val candidates = linkedMapOf<String, AccessibilityNodeInfo>()
+            buttonNodes.forEach { labelNode ->
+                val clickable = findClickableAncestor(labelNode) ?: return@forEach
                 val bounds = Rect()
-                it.getBoundsInScreen(bounds)
-                "${bounds.left}:${bounds.top}:${bounds.right}:${bounds.bottom}:${it.className}"
+                clickable.getBoundsInScreen(bounds)
+                val identity = "${bounds.left}:${bounds.top}:${bounds.right}:${bounds.bottom}:${clickable.className}"
+                if (!candidates.containsKey(identity)) candidates[identity] = clickable else clickable.recycle()
             }
             if (!ContextWindowRecoveryPolicy.canAttempt(sourcePackage, noticeVisible, candidates.size)) {
+                candidates.values.forEach { it.recycle() }
                 return Outcome.BUTTON_NOT_UNIQUE
             }
-
             val now = SystemClock.elapsedRealtime()
             val previousAttempt = lastAttemptAt[noticeKey] ?: 0L
             if (previousAttempt != 0L && now - previousAttempt < RETRY_DELAY_MS) {
+                candidates.values.forEach { it.recycle() }
                 return Outcome.RETRY_DELAY
             }
             lastAttemptAt[noticeKey] = now
-            return if (candidates.single().performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                clickedNotices += noticeKey
-                Outcome.NEW_CHAT_CLICKED
-            } else {
-                Outcome.CLICK_REJECTED
-            }
+            val target = candidates.values.single()
+            return try {
+                if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    clickedNotices += noticeKey
+                    Outcome.NEW_CHAT_CLICKED
+                } else Outcome.CLICK_REJECTED
+            } finally { candidates.values.forEach { it.recycle() } }
         } catch (_: RuntimeException) {
             return Outcome.FAILED
         } finally {
@@ -98,6 +102,41 @@ internal class ContextWindowFullRecovery(
         }
     }
 
+    /** Finds exact visible text/content-description nodes, including Compose descendants. */
+    private fun findExactVisibleNodes(root: AccessibilityNodeInfo, expected: String): List<AccessibilityNodeInfo> {
+        val matches = mutableListOf<AccessibilityNodeInfo>()
+        var visited = 0
+        fun walk(node: AccessibilityNodeInfo) {
+            if (++visited > MAX_NODES) return
+            try {
+                if (node.isVisibleToUser && (normalized(node.text) == expected || normalized(node.contentDescription) == expected)) {
+                    matches += AccessibilityNodeInfo.obtain(node)
+                }
+                for (index in 0 until node.childCount) {
+                    if (visited >= MAX_NODES) break
+                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
+                    try { walk(child) } finally { child.recycle() }
+                }
+            } catch (_: RuntimeException) { }
+        }
+        walk(root)
+        return matches
+    }
+
+    /** Returns the nearest clickable ancestor; caller owns and must recycle it. */
+    private fun findClickableAncestor(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var current: AccessibilityNodeInfo? = AccessibilityNodeInfo.obtain(node)
+        var depth = 0
+        while (current != null && depth <= MAX_ANCESTOR_DEPTH) {
+            if (current.isVisibleToUser && current.isEnabled && current.isClickable) return current
+            val parent = try { current.parent } catch (_: RuntimeException) { null }
+            current.recycle()
+            current = parent
+            depth++
+        }
+        current?.recycle()
+        return null
+    }
     @Suppress("DEPRECATION")
     private fun findEventWindowRoot(eventWindowId: Int): AccessibilityNodeInfo? {
         val windows = service.windows
@@ -137,6 +176,8 @@ internal class ContextWindowFullRecovery(
         const val NORMALIZED_CONTEXT_FULL = "context window full"
         const val NORMALIZED_NEW_CHAT = "new chat"
         const val RETRY_DELAY_MS = 1_500L
+        const val MAX_NODES = 3000
+        const val MAX_ANCESTOR_DEPTH = 8
         val ALLOWED_PACKAGES = setOf("com.openai.chatgpt", "com.android.chrome")
     }
 }
