@@ -8,7 +8,10 @@ import android.os.Build
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.ComponentName
+import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.Button
@@ -174,6 +177,37 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             }
         })
+        content.addView(TextView(this).apply {
+            text = "Background reliability"
+            textSize = 20f
+            setPadding(0, 24, 0, 6)
+        })
+        content.addView(TextView(this).apply {
+            text = "Android does not allow apps to override a user Force stop. These settings reduce Samsung/Android background restrictions so the accessibility service is less likely to be stopped during normal background use."
+            textSize = 14f
+        })
+        content.addView(Button(this).apply {
+            text = "Open Shouter battery settings"
+            setOnClickListener {
+                startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                        .setData(Uri.parse("package:$packageName"))
+                )
+                Toast.makeText(
+                    this@MainActivity,
+                    "In App info, open Battery and choose Unrestricted (wording may vary).",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        })
+        content.addView(Button(this).apply {
+            text = "Open Android battery optimization settings"
+            setOnClickListener {
+                runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                    .onFailure { showError(it.message) }
+            }
+        })
+
         content.addView(Button(this).apply {
             text = "Enable notifications"
             setOnClickListener {
@@ -442,7 +476,10 @@ class MainActivity : Activity() {
         appendLine("Master: " + if (preferences.masterEnabled()) "ON" else "OFF")
         val autoFollowState = if (!preferences.autoFollowConfigured()) "not chosen" else if (preferences.autoFollowEnabled()) "ON" else "OFF"
         appendLine("Auto Follow: " + autoFollowState)
-        appendLine("Diagnostic service connected: " + DiagnosticObserverStatus.serviceConnected)
+        appendLine("Accessibility service enabled in Android settings: " + accessibilityServiceEnabled())
+        appendLine("Diagnostic service process connected: " + DiagnosticObserverStatus.serviceConnected)
+        appendLine("Battery optimization ignored: " + (getSystemService(POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName))
+        appendLine("Force-stop limitation: Android prevents automatic restart until the user launches the app again.")
         appendLine("Diagnostic cap: " + preferences.observationCap())
         appendLine("Failure archive cap: " + preferences.failureArchiveCap())
         appendLine("Saved failure records: " + FailureDiagnosticArchive.snapshot(this@MainActivity).size)
@@ -488,6 +525,20 @@ class MainActivity : Activity() {
         appendLine("Diagnostics retain up to 4,000 trailing characters of text read per observation, bounded by the observation cap.")
         appendLine("Text previews are kept in memory only, included when you copy diagnostics, and are not written to conversation history or transmitted by Shouter.")
         appendLine("Clear diagnostic history erases only the live in-memory log. Saved failure records are stored locally on disk until cleared or trimmed by their own cap.")
+    }
+
+    private fun accessibilityServiceEnabled(): Boolean {
+        val component = ComponentName(
+            this,
+            org.hei.shouter.platform.ChatGptDiagnosticAccessibilityService::class.java
+        )
+        val enabled = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        return enabled.split(':').any { entry ->
+            ComponentName.unflattenFromString(entry.trim()) == component
+        }
     }
 
     private fun eventTypeLabel(value: Int): String =
