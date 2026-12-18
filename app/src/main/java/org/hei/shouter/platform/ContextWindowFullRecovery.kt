@@ -73,7 +73,14 @@ internal class ContextWindowFullRecovery(
     private fun findEventWindowRoot(eventWindowId: Int): AccessibilityNodeInfo? {
         val windows = service.windows
         try {
-            return windows.singleOrNull { it.id == eventWindowId }?.root
+            val matchingWindowRoot = windows.firstOrNull { it.id == eventWindowId }?.root
+            if (matchingWindowRoot != null) return matchingWindowRoot
+            // Some Android builds omit the event window from the interactive-window list.
+            // Fall back only when the active root is demonstrably the same window.
+            val activeRoot = service.rootInActiveWindow
+            if (activeRoot?.windowId == eventWindowId) return activeRoot
+            activeRoot?.recycle()
+            return null
         } finally {
             windows.forEach { runCatching { it.recycle() } }
         }
