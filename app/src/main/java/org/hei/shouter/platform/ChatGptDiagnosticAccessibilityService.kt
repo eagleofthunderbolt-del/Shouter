@@ -19,6 +19,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private val pendingCommandEnvelopes = mutableMapOf<String, CommandEnvelope>()
     private val lastActivationEnvelopeByPackage = mutableMapOf<String, CommandEnvelope>()
     private val contextRecoveryInProgress = mutableSetOf<String>()
+    private var pendingCommandGeneration = 0L
     private val contextWindowRecovery by lazy { ContextWindowFullRecovery(this) }
     private val conversationRecorder by lazy { ConversationHistoryRecorder(this) }
     private val parser by lazy { ShouterCommandParser(listOf(
@@ -137,6 +138,12 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     }
 
     private fun cancelPendingCommands(reason: String? = null) {
+        if (reason == "MASTER_OFF") {
+            // Invalidate callbacks already posted for context recovery as well as
+            // pending command sends. Turning Master back on must not revive stale work.
+            pendingCommandGeneration++
+            lastActivationEnvelopeByPackage.clear()
+        }
         if (reason != null) {
             pendingCommandEnvelopes.values.forEach { envelope ->
                 DiagnosticObserverStatus.recordObservation(
@@ -268,13 +275,14 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     ) {
         val targetPackage = packageName ?: return
         if (!contextRecoveryInProgress.add(targetPackage)) return
+        val scheduledGeneration = pendingCommandGeneration
         screenInspectionHandler.postDelayed({
             try {
-                if (!preferences.masterEnabled()) {
+                if (!preferences.masterEnabled() || scheduledGeneration != pendingCommandGeneration) {
                     DiagnosticObserverStatus.recordObservation(
                         targetPackage, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0,
                         System.currentTimeMillis(),
-                        "CONTEXT_RECOVERY_CANCELLED: MASTER_OFF",
+                        "CONTEXT_RECOVERY_CANCELLED: MASTER_OFF_OR_STALE_SESSION",
                         textSource = "POST_INJECTION_RECOVERY"
                     )
                     return@postDelayed
