@@ -67,6 +67,24 @@ internal class FocusedComposerTextInserter(
             if (target == null) return if (initialEditors.isEmpty()) ComposerRequestOutcome.NO_EDITABLE_COMPOSER
                 else ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
 
+            // ACTION_SET_TEXT is unreliable on an editable WebView/Compose node
+            // until it has input focus. A user tap was previously doing this step
+            // implicitly, which explains why recognition succeeded but injection
+            // only worked after manually tapping the composer. Focus the selected
+            // app-specific editor through its own accessibility action first.
+            if (!runCatching { target.isFocused }.getOrDefault(false)) {
+                val clicked = runCatching {
+                    target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                }.getOrDefault(false)
+                val focused = if (clicked) true else runCatching {
+                    target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                }.getOrDefault(false)
+                diagnostic(
+                    "COMPOSER_FOCUS_REQUEST package=${origin.packageName} " +
+                        "clickDispatched=$clicked focusDispatched=$focused"
+                )
+            }
+
             val existingText = composerText(target, origin.packageName)
             val pendingSend = pendingSendByPackage[origin.packageName]
             if (pendingSend?.text == text) {
