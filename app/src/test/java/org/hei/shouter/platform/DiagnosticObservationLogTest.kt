@@ -66,6 +66,7 @@ class DiagnosticObservationLogTest {
         assertTrue(isFailureDiagnosticOutcome("COMPOSER_TEXT_NOT_CONFIRMED"))
         assertTrue(isFailureDiagnosticOutcome("SEND_VERIFICATION: draftStillPresent=true"))
         assertTrue(isFailureDiagnosticOutcome("NO_EDITABLE_COMPOSER"))
+        assertTrue(isFailureDiagnosticOutcome("DELAYED_COMMAND_EXECUTION: SEND FAILED"))
         assertTrue(!isFailureDiagnosticOutcome("NO_COMMAND"))
         assertTrue(!isFailureDiagnosticOutcome("REJECTED: malformed command"))
     }
