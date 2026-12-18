@@ -9,49 +9,6 @@ enum class ShouterAction { INSERT_ACTIVATION_TEXT, NOTIFY_OWNER, NOTIFY_BUT_CONT
 
 data class CommandDefinition(val token: String, val action: ShouterAction)
 
-/**
- * Selects the newest assistant turn from the transcript labels exposed by
- * ChatGPT's accessibility tree. A page-wide tree is not one message: it
- * contains the entire visible conversation, including stale command lines.
- */
-sealed class LatestAssistantMessageSelection {
-    data class Ready(val text: String, val identity: String) : LatestAssistantMessageSelection()
-    data object AwaitingAssistant : LatestAssistantMessageSelection()
-    data object NoTranscriptMarkers : LatestAssistantMessageSelection()
-}
-
-object LatestAssistantMessageSelector {
-    private const val USER_MARKER = "You said:"
-    private const val ASSISTANT_MARKER = "ChatGPT said:"
-
-    fun select(pageText: String): LatestAssistantMessageSelection {
-        val userIndex = pageText.lastIndexOf(USER_MARKER)
-        val assistantIndex = pageText.lastIndexOf(ASSISTANT_MARKER)
-        if (userIndex < 0 && assistantIndex < 0) {
-            return LatestAssistantMessageSelection.NoTranscriptMarkers
-        }
-        if (assistantIndex < 0 || userIndex > assistantIndex) {
-            return LatestAssistantMessageSelection.AwaitingAssistant
-        }
-
-        val messageStart = assistantIndex + ASSISTANT_MARKER.length
-        val nextUserIndex = pageText.indexOf(USER_MARKER, messageStart)
-        val messageEnd = if (nextUserIndex >= 0) nextUserIndex else pageText.length
-        val message = pageText.substring(messageStart, messageEnd).trim()
-        val userPrompt = if (userIndex >= 0) {
-            pageText.substring(userIndex + USER_MARKER.length, assistantIndex).trim()
-        } else {
-            ""
-        }
-        val assistantTurn = ASSISTANT_MARKER_COUNT.findAll(pageText).count()
-        // Include the turn number so an identical command in a later turn is new,
-        // while repeated one-second reads of the same visible message stay identical.
-        val identity = "$assistantTurn\u0000$userPrompt\u0000$message"
-        return LatestAssistantMessageSelection.Ready(message, identity)
-    }
-
-    private val ASSISTANT_MARKER_COUNT = Regex(Regex.escape(ASSISTANT_MARKER))
-}
 
 sealed class CommandParseResult {
     data class Recognized(
