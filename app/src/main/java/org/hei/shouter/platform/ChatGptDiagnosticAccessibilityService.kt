@@ -9,7 +9,6 @@ import org.hei.shouter.core.*
 /** Text-only command ingress with origin-scoped composer send and Android notification effects. */
 class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
-    private val eventRateLimiter = DiagnosticEventRateLimiter(500L)
     private val contextWindowRecovery by lazy { ContextWindowFullRecovery(this) }
     private val parser by lazy { ShouterCommandParser(listOf(
         CommandDefinition("Shouter-ImDeactivating", ShouterAction.INSERT_ACTIVATION_TEXT),
@@ -36,7 +35,6 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         try {
             preferences = ShouterRuntimePreferences(this)
-            eventRateLimiter.reset()
             DiagnosticObserverStatus.serviceConnected = true
         } catch (_: RuntimeException) { DiagnosticObserverStatus.serviceConnected = false }
     }
@@ -46,7 +44,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             DiagnosticObserverStatus.recordIgnored(); return
         }
         if (!DiagnosticObservationGate.preferencesAllowObservation { preferences.masterEnabled() }) {
-            eventRateLimiter.reset(); DiagnosticObserverStatus.recordIgnored(); return
+            DiagnosticObserverStatus.recordIgnored(); return
         }
         val packageName: String?
         val eventType: Int
@@ -63,12 +61,6 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         }
         DiagnosticObserverStatus.recordMatchingEvent(packageName)
         val observedAt = System.currentTimeMillis()
-        if (!eventRateLimiter.tryAcquire(android.os.SystemClock.elapsedRealtime())) {
-            DiagnosticObserverStatus.recordThrottled()
-            DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes, observedAt,
-                "SKIPPED: 500 ms rate limit; source text was not read")
-            return
-        }
         if (ContextWindowRecoveryPolicy.shouldInspectEvent(eventType)) {
             val recoveryOutcome = contextWindowRecovery.inspectAndRecover(packageName, event.windowId)
             if (recoveryOutcome == ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED) {
@@ -240,13 +232,12 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         return super.onUnbind(intent)
     }
     override fun onDestroy() {
-        eventRateLimiter.reset()
         DiagnosticObserverStatus.serviceConnected = false
         super.onDestroy()
     }
 }
 
-/** Process-local counters and a observation log bounded to 300 entries with temporary raw text capture. */
+/** Process-local counters and a observation log bounded to 300 entries with raw text capture. */
 object DiagnosticObserverStatus {
     @Volatile var serviceConnected = false
         internal set
@@ -273,7 +264,7 @@ object DiagnosticObserverStatus {
     ) {
         observations += DiagnosticObservation(packageName ?: "unknown", eventType, contentChangeTypes,
             observedAtMillis, outcome, observedTexts.toList())
-        while (observations.size > 300) observations.removeAt(0)
+        while (observations.size > 500) observations.removeAt(0)
     }
     @Synchronized fun clearHistory() {
         observations.clear(); matchingEvents = 0; matchingChromeEvents = 0
