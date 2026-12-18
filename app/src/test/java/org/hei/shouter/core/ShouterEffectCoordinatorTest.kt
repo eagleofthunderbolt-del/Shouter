@@ -187,6 +187,36 @@ class ShouterEffectCoordinatorTest {
         assertEquals(ShouterEffectResult.DuplicateCommand, duplicate.result)
     }
 
+    @Test fun activationCommandRetriesWhenSendControlCannotBeFound() {
+        val fixture = Fixture()
+        fixture.composer.outcome = ComposerRequestOutcome.SEND_CONTROL_NOT_FOUND
+        fun envelope(at: Long) = CommandEnvelope(
+            CommandParseResult.Recognized(
+                ShouterAction.INSERT_ACTIVATION_TEXT,
+                "Shouter-ImDeactivating",
+                "//Shouter-ImDeactivating",
+                null
+            ),
+            CommandOrigin.CHATGPT_ANDROID,
+            at,
+            2048
+        )
+
+        val failed = fixture.coordinator.process(envelope(10_000L))
+        fixture.composer.outcome = ComposerRequestOutcome.SEND_ACTION_DISPATCHED
+        val retried = fixture.coordinator.process(envelope(11_000L))
+
+        assertEquals(
+            ShouterEffectResult.ComposerInsertionRequested(ComposerRequestOutcome.SEND_CONTROL_NOT_FOUND),
+            failed.result
+        )
+        assertEquals(
+            ShouterEffectResult.ComposerInsertionRequested(ComposerRequestOutcome.SEND_ACTION_DISPATCHED),
+            retried.result
+        )
+        assertEquals(listOf("Wake up and read", "Wake up and read"), fixture.composer.requests)
+    }
+
     @Test fun notifyButContinueDoesNotRepeatNotificationWhenComposerSendIsUnconfirmed() {
         val fixture = Fixture()
         fixture.composer.outcome = ComposerRequestOutcome.SEND_NOT_CONFIRMED
