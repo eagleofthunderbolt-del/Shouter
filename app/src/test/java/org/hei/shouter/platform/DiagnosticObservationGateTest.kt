@@ -26,5 +26,6 @@ class DiagnosticObservationGateTest {
     @Test fun acceptsSupportedPackageWhenMasterIsOnWithoutInAppConsent() {
         assertTrue(DiagnosticObservationGate.accepts(true, DiagnosticObservationGate.CHATGPT_PACKAGE))
         assertTrue(DiagnosticObservationGate.accepts(true, DiagnosticObservationGate.CHROME_PACKAGE))
+        assertTrue(DiagnosticObservationGate.accepts(true, DiagnosticObservationGate.VIA_BROWSER_PACKAGE))
     }
 }
