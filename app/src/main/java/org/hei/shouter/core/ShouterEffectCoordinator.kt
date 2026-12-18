@@ -30,7 +30,10 @@ enum class ComposerRequestOutcome {
     COMPOSER_NOT_EMPTY,
     COMPOSER_FOCUS_FAILED,
     INSERTION_FAILED,
+    /** Text was inserted, but a fresh accessibility snapshot did not verify it. */
+    COMPOSER_TEXT_NOT_CONFIRMED,
     SEND_CONTROL_NOT_FOUND,
+    SEND_CONTROL_AMBIGUOUS,
     SEND_FAILED,
     REJECTED,
     FAILED
