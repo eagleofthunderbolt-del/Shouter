@@ -130,10 +130,16 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
                 continue
             }
 
-            if (line.startsWith("//Shouter-")) {
-                // Commands are active regardless of whether the transcript labels
-                // the surrounding message as "You said" or "ChatGPT said".
-                active += ActiveCommandLine(index, line)
+            val commandLine = when {
+                line.startsWith("//Shouter-") -> line
+                line.length >= 2 && line.first() == 96.toChar() && line.last() == 96.toChar() ->
+                    line.substring(1, line.lastIndex).takeIf { it.startsWith("//Shouter-") }
+                else -> null
+            }
+            if (commandLine != null) {
+                // Commands are active regardless of transcript speaker. Some clients
+                // expose a whole command line with Markdown inline-code delimiters.
+                active += ActiveCommandLine(index, commandLine)
                 continue
             }
 
