@@ -268,6 +268,10 @@ class MainActivity : Activity() {
             setOnClickListener { showConversationHistoryPicker() }
         })
         content.addView(Button(this).apply {
+            text = "View recognized command history"
+            setOnClickListener { showCommandHistory() }
+        })
+        content.addView(Button(this).apply {
             text = "View saved failure records"
             setOnClickListener { showFailureArchive() }
         })
@@ -456,6 +460,50 @@ class MainActivity : Activity() {
         return slider to value
     }
 
+    private fun showCommandHistory() {
+        val records = DiagnosticObserverStatus.commandExecutionsSnapshot()
+        val report = buildString {
+            appendLine("Shouter recognized command history")
+            appendLine("Retained: ${records.size} / ${preferences.observationCap()}")
+            records.forEachIndexed { index, record ->
+                appendLine()
+                appendLine("#${index + 1} ID: ${record.executionId}")
+                appendLine("Recognized: " + DateFormat.getDateTimeInstance().format(Date(record.recognizedAtMillis)))
+                if (record.updatedAtMillis != record.recognizedAtMillis) {
+                    appendLine("Last update: " + DateFormat.getDateTimeInstance().format(Date(record.updatedAtMillis)))
+                }
+                appendLine("Command: //${record.commandToken}")
+                appendLine("App package: ${record.packageName}")
+                appendLine("Event type: ${eventTypeLabel(record.eventType)}")
+                appendLine("Status: ${record.status}")
+            }
+        }
+        val textView = TextView(this).apply {
+            text = if (records.isEmpty()) "No commands have been recognized in this service session." else report
+            textSize = 13f
+            setTextIsSelectable(true)
+            setPadding(20, 16, 20, 16)
+            typeface = android.graphics.Typeface.MONOSPACE
+        }
+        val scrollView = ScrollView(this).apply {
+            addView(textView)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (resources.displayMetrics.density * 520).toInt()
+            )
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Recognized command history")
+            .setView(scrollView)
+            .setPositiveButton("Close", null)
+            .setNeutralButton("Copy") { _, _ ->
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Shouter command history", report))
+                Toast.makeText(this, "Command history copied", Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
     private fun showFailureArchive() {
         val records = FailureDiagnosticArchive.snapshot(this@MainActivity)
         val report = buildString {
@@ -589,6 +637,18 @@ class MainActivity : Activity() {
             appendLine("Parser result: " + observation.outcome)
             appendLine("Text read (last 4,000 characters):")
             appendLine(observation.textPreview ?: "<no text available>")
+        }
+        appendLine()
+        appendLine("RECOGNIZED COMMAND EXECUTION HISTORY (metadata only; current service session)")
+        val commandRecords = DiagnosticObserverStatus.commandExecutionsSnapshot()
+        appendLine("Retained: ${commandRecords.size} / ${preferences.observationCap()}")
+        commandRecords.forEachIndexed { index, record ->
+            appendLine()
+            appendLine("#${index + 1} ID: ${record.executionId}")
+            appendLine("Recognized: " + DateFormat.getDateTimeInstance().format(Date(record.recognizedAtMillis)))
+            appendLine("Command: //${record.commandToken}")
+            appendLine("App package: ${record.packageName}")
+            appendLine("Status: ${record.status}")
         }
         appendLine()
         appendLine("SAVED FAILURE ARCHIVE (persistent across process restarts)")
