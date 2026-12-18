@@ -11,7 +11,6 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.Toast
 import android.widget.LinearLayout
 import android.widget.RadioButton
@@ -29,7 +28,6 @@ class MainActivity : Activity() {
     private lateinit var preferences: ShouterRuntimePreferences
     private lateinit var master: Switch
     private lateinit var autoFollow: RadioGroup
-    private lateinit var consent: CheckBox
     private lateinit var status: TextView
     private lateinit var integrationStatus: TextView
     private var rendering = false
@@ -103,29 +101,6 @@ class MainActivity : Activity() {
         }
         content.addView(autoFollow)
 
-        content.addView(TextView(this).apply {
-            text = "Accessibility disclosure"
-            textSize = 18f
-            setPadding(0, 22, 0, 6)
-        })
-        content.addView(TextView(this).apply {
-            text = "Shouter observes text exposed by ChatGPT and Chrome Android accessibility events while Master is ON and this consent remains accepted. It reads text from one changed source node, or parses the text items supplied by the same supported event independently when source text is unavailable. Items are never joined and separate events are never combined. It does not manually walk child nodes or siblings or reconstruct conversations. The only targeted accessibility lookup is for the exact Context window full and New chat labels described below. Observed source text and each event text item are temporarily retained in the latest 1,000 in-memory observations, up to 100,000 characters per item. Copy diagnostics includes this text. It may contain private messages, page contents, or personal information. It is not written to disk or transmitted by Shouter; clear history or close the process to clear the in-memory log.\n\nFor the exact Shouter-ImDeactivating command only, Shouter locates the focused input in the same app that emitted the command. It reads the focused input's text length only and proceeds only when the input is editable, focused, and empty. It inserts exactly Wake up and read, then automatically invokes that input's IME editor action to attempt sending. Existing composer text is never read, retained, or overwritten. If insertion is rejected, sending is not attempted. The IME action may be unavailable or behave differently across apps; diagnostics report the action result, not proof of delivery.\n\nNotifyOwner and NotifyButContinue post Android notifications using the command payload. NotifyOwner turns Master OFF after the notification attempt, even if Android denies or the attempt fails. NotifyButContinue leaves Master ON. Android notification permission may be requested by the Owner using the Enable notifications button; Shouter does not silently request it. Auto Follow is not connected.\n\nWhen the active ChatGPT or Chrome window exposes the exact Context window full notice and exactly one clickable New chat control, Shouter clicks that control once for that notice. It uses the event's own app window (including a specific window in split-screen) and targeted accessibility text lookup for those two labels only; it does not use screen coordinates or click an ambiguous target.\n\nDiagnostics retain at most 1,000 observations in memory, including the observed text (up to 100,000 characters per item). Copy diagnostics places that text on the clipboard, so review it before sharing. The log is not written to disk or transmitted by Shouter. Clear history erases the log and counters. Events dropped by the 50 ms rate limit are recorded as skipped without reading their text. A command is recognized only when its complete command line appears in one changed source node or one item from a single event. Multiple distinct recognized commands in one event are rejected as ambiguous."
-        })
-        consent = CheckBox(this).apply {
-            id = R.id.accessibility_consent
-            text = "I have read and consent to this Accessibility use."
-            setOnCheckedChangeListener { _, accepted ->
-                if (!rendering) {
-                    val result = runCatching { preferences.setAccessibilityDisclosureAccepted(accepted) }
-                    if (result.isSuccess) renderControls()
-                    else {
-                        renderControls()
-                        showError(result.exceptionOrNull()?.message)
-                    }
-                }
-            }
-        }
-        content.addView(consent)
         content.addView(Button(this).apply {
             text = "Open Android Accessibility Settings"
             setOnClickListener {
@@ -208,7 +183,6 @@ class MainActivity : Activity() {
         if (!::master.isInitialized) return
         rendering = true
         master.isChecked = preferences.masterEnabled()
-        consent.isChecked = preferences.accessibilityDisclosureAccepted()
         autoFollow.check(
             when {
                 !preferences.autoFollowConfigured() -> -1
@@ -227,8 +201,6 @@ class MainActivity : Activity() {
                     else -> "OFF"
                 }
             )
-            append("\nAccessibility consent: ")
-            append(if (preferences.accessibilityDisclosureAccepted()) "accepted" else "not accepted")
         }
         integrationStatus.text = buildString {
             append("Diagnostic service: ")
@@ -246,7 +218,6 @@ class MainActivity : Activity() {
         appendLine("Android: " + android.os.Build.VERSION.RELEASE + " (API " + android.os.Build.VERSION.SDK_INT + ")")
         appendLine("Device: " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
         appendLine("Master: " + if (preferences.masterEnabled()) "ON" else "OFF")
-        appendLine("Accessibility consent: " + if (preferences.accessibilityDisclosureAccepted()) "accepted" else "not accepted")
         val autoFollowState = if (!preferences.autoFollowConfigured()) "not chosen" else if (preferences.autoFollowEnabled()) "ON" else "OFF"
         appendLine("Auto Follow: " + autoFollowState)
         appendLine("Diagnostic service connected: " + DiagnosticObserverStatus.serviceConnected)
