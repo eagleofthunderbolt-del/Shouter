@@ -106,7 +106,7 @@ class ShouterEffectCoordinatorTest {
         val first = fixture.coordinator.process(envelope(10_000L))
         val repeated = fixture.coordinator.process(envelope(11_000L))
         val afterWindow = fixture.coordinator.process(
-            envelope(10_000L + ShouterEffectCoordinator.COMMAND_DEDUPE_WINDOW_MILLIS)
+            envelope(11_000L + ShouterEffectCoordinator.COMMAND_DEDUPE_WINDOW_MILLIS)
         )
 
         assertEquals(ShouterEffectResult.NotificationAttempted(NotificationOutcome.POSTED), first.result)
