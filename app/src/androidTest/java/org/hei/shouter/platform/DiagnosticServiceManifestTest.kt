@@ -199,11 +199,13 @@ class DiagnosticServiceManifestTest {
     fun viewTextChangedUsesExactlyOneEventTextItemAndRejectsFragments() {
         val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)
         try {
+            event.text.add("ordinary event item")
             event.text.add("//Shouter-NotifyOwner (single event)")
             assertTrue(DiagnosticEventTextReader.acceptsEvent(event.eventType, event.contentChangeTypes))
-            assertEquals("//Shouter-NotifyOwner (single event)", DiagnosticEventTextReader.singleTextPayload(event).toString())
-            event.text.add("second fragment")
-            assertEquals(null, DiagnosticEventTextReader.singleTextPayload(event))
+            val payloads = DiagnosticEventTextReader.textPayloads(event)
+            assertEquals(2, payloads.size)
+            assertEquals("ordinary event item", payloads[0].toString())
+            assertEquals("//Shouter-NotifyOwner (single event)", payloads[1].toString())
         } finally {
             event.recycle()
         }

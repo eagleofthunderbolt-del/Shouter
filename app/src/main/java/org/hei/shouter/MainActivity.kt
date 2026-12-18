@@ -106,7 +106,7 @@ class MainActivity : Activity() {
             setPadding(0, 22, 0, 6)
         })
         content.addView(TextView(this).apply {
-            text = "Shouter observes text exposed by ChatGPT and Chrome Android accessibility events while Master is ON and this consent remains accepted. It reads text from one changed source node, or exactly one text item from the same supported event when source text is unavailable. It does not inspect editable state, read or modify the composer, traverse child nodes or siblings, reconstruct the conversation, or combine text across events. The observed text is passed directly to the command parser. Shouter does not send messages or perform command effects in this recognition-only build. Text processing is limited to 100,000 characters.\n\nDiagnostics retain the latest 100 eligible observations in memory, but do not write them to disk or transmit them. Copy diagnostics includes observed event/source text and may contain private page or conversation content. Anyone you share the copied report with can read it. Clear history erases the observation log and counters. Events dropped by the 50 ms rate limit are recorded as skipped, and their text is not read. A command is recognized only if its complete command line appears in one changed source node or one unambiguous text item from a single event. Notifications, composer interaction, and Auto Follow are not connected."
+            text = "Shouter observes text exposed by ChatGPT and Chrome Android accessibility events while Master is ON and this consent remains accepted. It reads text from one changed source node, or reads the text items supplied by the same supported event one by one when source text is unavailable. Each item is parsed independently; items are never joined and separate events are never combined. It does not inspect editable state, read or modify the composer, traverse child nodes or siblings, or reconstruct the conversation. The observed text is passed directly to the command parser and discarded after processing. Text processing is limited to 100,000 characters per item.\n\nDiagnostics retain the latest 100 eligible observations in memory, but do not write them to disk or transmit them. Copy diagnostics includes event metadata and parser outcomes, not message text. Clear history erases the observation log and counters. Events dropped by the 50 ms rate limit are recorded as skipped, and their text is not read. A command is recognized only if its complete command line appears in one changed source node or one item from a single event. If multiple different commands are recognized in one event, the event is rejected as ambiguous. This build recognizes commands only; notifications, composer interaction, and Auto Follow are not connected."
         })
         consent = CheckBox(this).apply {
             id = R.id.accessibility_consent
@@ -216,7 +216,7 @@ class MainActivity : Activity() {
         appendLine("Auto Follow: " + autoFollowState)
         appendLine("Diagnostic service connected: " + DiagnosticObserverStatus.serviceConnected)
         appendLine()
-        appendLine("OBSERVATIONS (latest 100; observed text capped at 100,000 characters each)")
+        appendLine("OBSERVATIONS (latest 100; event text parsed item by item, not retained)")
         val observations = DiagnosticObserverStatus.observationsSnapshot()
         if (observations.isEmpty()) appendLine("No eligible accessibility observations recorded.")
         observations.forEachIndexed { index, observation ->
@@ -238,7 +238,7 @@ class MainActivity : Activity() {
         appendLine("Recognized NotifyOwner: " + DiagnosticObserverStatus.notifyOwnerCommandsRecognized)
         appendLine("Recognized NotifyButContinue: " + DiagnosticObserverStatus.notifyButContinueCommandsRecognized)
         appendLine()
-        appendLine("Privacy: event text is processed in memory for command recognition, then discarded. Diagnostic history contains no message text.")
+        appendLine("Privacy: event text items are processed in memory for command recognition, then discarded. Diagnostic history contains no message text.")
         appendLine("The in-app observation log is memory-only, bounded to 100 entries, and cleared by Clear history.")
     }
 
