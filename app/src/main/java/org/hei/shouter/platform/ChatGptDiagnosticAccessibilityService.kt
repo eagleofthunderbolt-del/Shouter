@@ -14,8 +14,13 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private var autoFollowController: AutoFollowController? = null
     private val screenInspectionHandler = Handler(Looper.getMainLooper())
     private var screenInspectionRunnable: Runnable? = null
-    private val lastCommandIdentityByWindow = mutableMapOf<String, String>()
-    private val pendingCommandIdentityByWindow = mutableMapOf<String, String>()
+    // Keep consumed occurrences per window, not just the most recent one. A later
+    // command must not make an earlier still-visible occurrence look new again.
+    private val consumedCommandIdentitiesByWindow = mutableMapOf<String, LinkedHashSet<String>>()
+    // Pending work is keyed by window + occurrence so distinct commands observed
+    // before the main-thread dispatcher runs cannot overwrite one another.
+    private val pendingCommandIdentityByTask = mutableMapOf<String, String>()
+    private val pendingCommandWindowKeyByTask = mutableMapOf<String, String>()
     private val pendingCommandRunnables = mutableMapOf<String, Runnable>()
     private val pendingCommandEnvelopes = mutableMapOf<String, CommandEnvelope>()
     private val pendingCommandRetryCounts = mutableMapOf<String, Int>()
@@ -181,7 +186,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         }
         pendingCommandRunnables.values.forEach(screenInspectionHandler::removeCallbacks)
         pendingCommandRunnables.clear()
-        pendingCommandIdentityByWindow.clear()
+        pendingCommandIdentityByTask.clear()
+        pendingCommandWindowKeyByTask.clear()
         pendingCommandEnvelopes.clear()
         pendingCommandRetryCounts.clear()
     }
@@ -195,31 +201,35 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             cancelPendingCommands("MASTER_OFF")
             return
         }
-        pendingCommandEnvelopes.keys.toList().forEach { key ->
-            if (!pendingCommandRunnables.containsKey(key)) {
-                schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
+        pendingCommandEnvelopes.keys.toList().forEach { taskKey ->
+            if (!pendingCommandRunnables.containsKey(taskKey)) {
+                schedulePendingCommand(taskKey, COMMAND_EXECUTION_DELAY_MS)
             }
         }
     }
 
     private fun resumePendingCommandForActiveWindow(packageName: String?, windowId: Int) {
         if (packageName.isNullOrBlank() || !preferences.masterEnabled()) return
-        val key = "$packageName:$windowId"
-        if (pendingCommandEnvelopes.containsKey(key) && !pendingCommandRunnables.containsKey(key)) {
-            schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
-        }
+        val windowKey = "$packageName:$windowId"
+        pendingCommandEnvelopes.keys
+            .filter { pendingCommandWindowKeyByTask[it] == windowKey }
+            .forEach { taskKey ->
+                if (!pendingCommandRunnables.containsKey(taskKey)) {
+                    schedulePendingCommand(taskKey, COMMAND_EXECUTION_DELAY_MS)
+                }
+            }
     }
 
-    private fun schedulePendingCommand(key: String, delayMillis: Long) {
-        val envelope = pendingCommandEnvelopes[key] ?: return
+    private fun schedulePendingCommand(taskKey: String, delayMillis: Long) {
+        val envelope = pendingCommandEnvelopes[taskKey] ?: return
         if (!preferences.masterEnabled()) {
             cancelPendingCommands("MASTER_OFF")
             return
         }
-        if (pendingCommandRunnables.containsKey(key)) return
+        if (pendingCommandRunnables.containsKey(taskKey)) return
         val task = Runnable {
-            if (pendingCommandEnvelopes[key] == envelope) {
-                pendingCommandRunnables.remove(key)
+            if (pendingCommandEnvelopes[taskKey] == envelope) {
+                pendingCommandRunnables.remove(taskKey)
                 if (!preferences.masterEnabled()) {
                     cancelPendingCommands("MASTER_OFF")
                     return@Runnable
@@ -228,10 +238,13 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 // not the active window. Android exposes roots for visible windows through
                 // AccessibilityService.windows; the inserter performs all edits against
                 // that window ID and never redirects to the foreground app.
-                val expectedWindowId = key.substringAfterLast(':').toIntOrNull() ?: -1
-                val commandIdentity = pendingCommandIdentityByWindow.remove(key)
+                val windowKey = pendingCommandWindowKeyByTask[taskKey] ?: return@Runnable
+                val expectedWindowId = windowKey.substringAfterLast(':').toIntOrNull() ?: -1
+                val commandIdentity = pendingCommandIdentityByTask[taskKey]
                     ?: pendingCommandIdentity(envelope)
-                pendingCommandEnvelopes.remove(key)
+                pendingCommandIdentityByTask.remove(taskKey)
+                pendingCommandEnvelopes.remove(taskKey)
+                pendingCommandWindowKeyByTask.remove(taskKey)
                 if (preferences.masterEnabled()) {
                     composerInserter.targetWindowId = expectedWindowId
                     val outcome = try {
@@ -249,14 +262,15 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                         // The app may be temporarily absent from Android's exposed
                         // accessibility windows. Keep the command bound to its original
                         // window and retry slowly; never fall back to the active app.
-                        pendingCommandIdentityByWindow[key] = commandIdentity
-                        pendingCommandEnvelopes[key] = envelope
+                        pendingCommandIdentityByTask[taskKey] = commandIdentity
+                        pendingCommandWindowKeyByTask[taskKey] = windowKey
+                        pendingCommandEnvelopes[taskKey] = envelope
                         DiagnosticObserverStatus.recordObservation(
                             envelope.origin.packageName, envelope.eventType, 0, System.currentTimeMillis(),
                             "ORIGIN_WINDOW_NOT_EXPOSED: RETRYING_SAME_WINDOW",
                             textSource = "DELAYED_COMMAND"
                         )
-                        schedulePendingCommand(key, ORIGIN_WINDOW_RETRY_DELAY_MS)
+                        schedulePendingCommand(taskKey, ORIGIN_WINDOW_RETRY_DELAY_MS)
                         return@Runnable
                     }
                     val activationNeedsRetry = isActivationCommand &&
@@ -268,17 +282,18 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                         val retries = (pendingCommandRetryCounts[key] ?: 0) + 1
                         if (retries <= MAX_ACTIVATION_DELIVERY_RETRIES) {
                             pendingCommandRetryCounts[key] = retries
-                            pendingCommandIdentityByWindow[key] = commandIdentity
-                            pendingCommandEnvelopes[key] = envelope
+                            pendingCommandIdentityByTask[taskKey] = commandIdentity
+                            pendingCommandWindowKeyByTask[taskKey] = windowKey
+                            pendingCommandEnvelopes[taskKey] = envelope
                             DiagnosticObserverStatus.recordObservation(
                                 envelope.origin.packageName, envelope.eventType, 0, System.currentTimeMillis(),
                                 "ACTIVATION_DELIVERY_RETRY_SCHEDULED: attempt=$retries outcome=$outcome",
                                 textSource = "DELAYED_COMMAND"
                             )
-                            schedulePendingCommand(key, ACTIVATION_DELIVERY_RETRY_DELAY_MS)
+                            schedulePendingCommand(taskKey, ACTIVATION_DELIVERY_RETRY_DELAY_MS)
                         } else {
                             pendingCommandRetryCounts.remove(key)
-                            lastCommandIdentityByWindow[key] = commandIdentity
+                            rememberConsumedCommandIdentity(windowKey, commandIdentity)
                             DiagnosticObserverStatus.recordObservation(
                                 envelope.origin.packageName, envelope.eventType, 0, System.currentTimeMillis(),
                                 "ACTIVATION_DELIVERY_RETRIES_EXHAUSTED: attempts=$retries outcome=$outcome",
@@ -289,7 +304,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                         pendingCommandRetryCounts.remove(key)
                         // NotifyButContinue must never repeat its owner notification
                         // merely because its composer send could not be confirmed.
-                        lastCommandIdentityByWindow[key] = commandIdentity
+                        rememberConsumedCommandIdentity(windowKey, commandIdentity)
                     }
                     DiagnosticObserverStatus.recordObservation(
                         envelope.origin.packageName, envelope.eventType, 0, System.currentTimeMillis(),
@@ -300,7 +315,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 }
             }
         }
-        pendingCommandRunnables[key] = task
+        pendingCommandRunnables[taskKey] = task
         screenInspectionHandler.postDelayed(task, delayMillis)
     }
 
@@ -346,7 +361,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 }
                 val outcome = contextWindowRecovery.inspectAndRecover(targetPackage, windowId)
                 if (outcome == ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED) {
-                    lastCommandIdentityByWindow.clear()
+                    consumedCommandIdentitiesByWindow.clear()
                     // A previous conversation's unconfirmed send must not block the
                     // same activation text from being inserted into the fresh composer.
                     composerInserter.prepareForNewConversation(targetPackage)
@@ -364,9 +379,12 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                         observedAtMillis = System.currentTimeMillis(),
                         occurrenceId = "context-replay:${targetPackage}:${windowId}:${System.currentTimeMillis()}"
                     )
-                    pendingCommandIdentityByWindow[replayKey] = requireNotNull(replay.occurrenceId)
-                    pendingCommandEnvelopes[replayKey] = replay
-                    schedulePendingCommand(replayKey, CONTEXT_RECOVERY_SETTLE_DELAY_MS)
+                    val replayIdentity = requireNotNull(replay.occurrenceId)
+                    val replayTaskKey = pendingCommandTaskKey(replayKey, replayIdentity)
+                    pendingCommandIdentityByTask[replayTaskKey] = replayIdentity
+                    pendingCommandWindowKeyByTask[replayTaskKey] = replayKey
+                    pendingCommandEnvelopes[replayTaskKey] = replay
+                    schedulePendingCommand(replayTaskKey, CONTEXT_RECOVERY_SETTLE_DELAY_MS)
                 }
                 DiagnosticObserverStatus.recordObservation(
                     targetPackage, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0,
@@ -385,6 +403,17 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private fun pendingCommandIdentity(envelope: CommandEnvelope): String {
         val command = envelope.command as? CommandParseResult.Recognized
         return command?.commandToken.orEmpty() + "\u0000" + (command?.payload ?: "")
+    }
+
+    private fun pendingCommandTaskKey(windowKey: String, identity: String): String =
+        "$windowKey\u0001$identity"
+
+    private fun rememberConsumedCommandIdentity(windowKey: String, identity: String) {
+        val identities = consumedCommandIdentitiesByWindow.getOrPut(windowKey) { linkedSetOf() }
+        identities += identity
+        while (identities.size > MAX_RECENT_COMMAND_IDENTITIES_PER_WINDOW) {
+            identities.remove(identities.first())
+        }
     }
 
     /**
@@ -577,29 +606,29 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         // echo remains the same occurrence even if the tree briefly omits it.
         val identity = commandOccurrenceIdentity(snapshot, result.commandToken, result.payload)
         val origin = CommandOrigin.fromPackageName(packageName)
-        val disposition = classifyCommandOccurrence(
-            identity,
-            lastCommandIdentityByWindow[key],
-            pendingCommandIdentityByWindow[key]
-        )
-        val effect = when (disposition) {
-            CommandOccurrenceDisposition.ALREADY_PENDING -> {
-                if (!pendingCommandRunnables.containsKey(key)) {
-                    schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
+        val taskKey = pendingCommandTaskKey(key, identity)
+        val isPending = pendingCommandEnvelopes.containsKey(taskKey)
+        val isConsumed = consumedCommandIdentitiesByWindow[key]?.contains(identity) == true
+        val effect = when {
+            isPending -> {
+                if (!pendingCommandRunnables.containsKey(taskKey)) {
+                    schedulePendingCommand(taskKey, COMMAND_EXECUTION_DELAY_MS)
                 }
                 "; EFFECT_SKIPPED: COMMAND_ALREADY_PENDING"
             }
-            CommandOccurrenceDisposition.ALREADY_CONSUMED -> "; EFFECT_SKIPPED: DUPLICATE_CONSUMED_COMMAND"
-            CommandOccurrenceDisposition.NEW -> if (origin != null) {
+            isConsumed -> "; EFFECT_SKIPPED: DUPLICATE_CONSUMED_COMMAND"
+            origin != null -> {
                 val envelope = CommandEnvelope(
                     result, origin, observedAtMillis, eventType, occurrenceId = identity
                 )
-                pendingCommandIdentityByWindow[key] = identity
-                pendingCommandEnvelopes[key] = envelope
-                schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
+                pendingCommandIdentityByTask[taskKey] = identity
+                pendingCommandWindowKeyByTask[taskKey] = key
+                pendingCommandEnvelopes[taskKey] = envelope
+                schedulePendingCommand(taskKey, COMMAND_EXECUTION_DELAY_MS)
                 "; COMMAND_SCHEDULED: IMMEDIATE"
-            } else {
-                lastCommandIdentityByWindow[key] = identity
+            }
+            else -> {
+                rememberConsumedCommandIdentity(key, identity)
                 ""
             }
         }
@@ -660,6 +689,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         private const val CONTEXT_RECOVERY_SETTLE_DELAY_MS = 1_000L
         private const val POST_INJECTION_CONTEXT_CHECK_DELAY_MS = 350L
         private const val CONTEXT_WINDOW_FULL_LABEL = "Context window full"
+        private const val MAX_RECENT_COMMAND_IDENTITIES_PER_WINDOW = 128
     }
     override fun onUnbind(intent: Intent?): Boolean {
         DiagnosticObserverStatus.serviceConnected = false
