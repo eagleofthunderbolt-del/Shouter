@@ -162,6 +162,46 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         val envelope = pendingCommandEnvelopes[key] ?: return
         val task = Runnable {
             if (pendingCommandEnvelopes[key] == envelope) {
+                // A Chrome command may have been spoken while ChatGPT Android is
+                // visible in another split-screen pane and blocked by its context limit.
+                // Recover that exact app first, then bring it forward before retargeting.
+                if (envelope.origin == CommandOrigin.CHROME_ANDROID) {
+                    val launchIntent = packageManager.getLaunchIntentForPackage(DiagnosticObservationGate.CHATGPT_PACKAGE)
+                    val visibleRecovery = if (launchIntent != null) {
+                        contextWindowRecovery.inspectVisibleAndRecover(DiagnosticObservationGate.CHATGPT_PACKAGE)
+                    } else null
+                    if (visibleRecovery != null) {
+                        try {
+                            launchIntent!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                            startActivity(launchIntent)
+                            pendingCommandRunnables.remove(key)
+                            pendingCommandEnvelopes.remove(key)
+                            pendingCommandIdentityByWindow.remove(key)
+                            val chatGptKey = "${DiagnosticObservationGate.CHATGPT_PACKAGE}:-1"
+                            val redirectedEnvelope = envelope.copy(origin = CommandOrigin.CHATGPT_ANDROID)
+                            pendingCommandIdentityByWindow[chatGptKey] = pendingCommandIdentity(redirectedEnvelope)
+                            pendingCommandEnvelopes[chatGptKey] = redirectedEnvelope
+                            DiagnosticObserverStatus.recordObservation(
+                                DiagnosticObservationGate.CHATGPT_PACKAGE, envelope.eventType, 0,
+                                System.currentTimeMillis(),
+                                "CROSS_APP_CONTEXT_RECOVERY: NEW_CHAT_CLICKED; COMMAND_RETARGETED_FROM_CHROME",
+                                textSource = "CROSS_APP_RECOVERY"
+                            )
+                            schedulePendingCommand(chatGptKey, CONTEXT_RECOVERY_SETTLE_DELAY_MS)
+                            return@Runnable
+                        } catch (_: RuntimeException) {
+                            DiagnosticObserverStatus.recordObservation(
+                                DiagnosticObservationGate.CHATGPT_PACKAGE, envelope.eventType, 0,
+                                System.currentTimeMillis(),
+                                "CROSS_APP_CONTEXT_RECOVERY: APP_LAUNCH_FAILED; COMMAND_HELD",
+                                textSource = "CROSS_APP_RECOVERY"
+                            )
+                            schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
+                            return@Runnable
+                        }
+                    }
+                }
+
                 // A delayed command belongs to the exact package/window that exposed it.
                 // Do not let an app switch (or a different Chrome/GPT window) redirect it.
                 val activeRoot = try { rootInActiveWindow } catch (_: RuntimeException) { null }

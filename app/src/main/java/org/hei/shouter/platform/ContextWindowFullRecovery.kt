@@ -15,6 +15,35 @@ internal class ContextWindowFullRecovery(
     private val clickedNotices = mutableSetOf<Pair<String, Int>>()
     private val lastAttemptAt = mutableMapOf<Pair<String, Int>, Long>()
 
+    /**
+     * Checks a separately visible ChatGPT Android window (for example, the other
+     * pane in split-screen) without assuming it is the active window. Recovery is
+     * attempted only when exactly one visible window belongs to that package.
+     */
+    fun inspectVisibleAndRecover(packageName: String): VisibleRecovery? {
+        val windows = try { service.windows } catch (_: RuntimeException) { return null }
+        return try {
+            val matchingWindowIds = windows.mapNotNull { window ->
+                val root = try { window.root } catch (_: RuntimeException) { null } ?: return@mapNotNull null
+                try {
+                    if (root.packageName?.toString() == packageName) root.windowId else null
+                } finally {
+                    runCatching { root.recycle() }
+                }
+            }.distinct()
+            if (matchingWindowIds.size != 1) return null
+            val windowId = matchingWindowIds.single()
+            val outcome = inspectAndRecover(packageName, windowId)
+            if (outcome == Outcome.NEW_CHAT_CLICKED) VisibleRecovery(windowId, outcome) else null
+        } catch (_: RuntimeException) {
+            null
+        } finally {
+            windows.forEach { runCatching { it.recycle() } }
+        }
+    }
+
+    data class VisibleRecovery(val windowId: Int, val outcome: Outcome)
+
     fun inspectAndRecover(packageName: String?, eventWindowId: Int): Outcome {
         val sourcePackage = packageName?.takeIf { it in ALLOWED_PACKAGES }
             ?: return Outcome.WRONG_PACKAGE
