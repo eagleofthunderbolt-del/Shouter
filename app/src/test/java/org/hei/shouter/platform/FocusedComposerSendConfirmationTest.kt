@@ -17,6 +17,14 @@ class FocusedComposerSendConfirmationTest {
         assertFalse(hasConfirmedNewTranscriptSend(1, 1, false))
     }
 
+    @Test fun pendingSendStopsRetryingOnceDraftDisappears() {
+        assertFalse(shouldRetryPendingSend(draftStillPresent = false))
+    }
+
+    @Test fun pendingSendCanRetryWhileExactDraftRemains() {
+        assertTrue(shouldRetryPendingSend(draftStillPresent = true))
+    }
+
     @Test fun newTranscriptMatchAndClearedDraftConfirmSend() {
         assertTrue(hasConfirmedNewTranscriptSend(1, 2, false))
     }
