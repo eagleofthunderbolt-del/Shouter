@@ -325,10 +325,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private fun releaseSourceNode(node: AccessibilityNodeInfo) { node.recycle() }
     override fun onInterrupt() {}
 
-    companion object {
-        private const val MAX_SCREEN_NODES = 3000
-        private const val MAX_DIAGNOSTIC_TEXT_PREVIEW = 4000
-    }
+    companion object { private const val MAX_SCREEN_NODES = 3000 }
     override fun onUnbind(intent: Intent?): Boolean {
         DiagnosticObserverStatus.serviceConnected = false
         return super.onUnbind(intent)
@@ -342,6 +339,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
 
 /** Process-local counters and a observation log bounded to 250 recognition-result entries. */
 object DiagnosticObserverStatus {
+    private const val MAX_DIAGNOSTIC_TEXT_PREVIEW = 4000
+
     @Volatile var maxObservations = ShouterRuntimePreferences.DEFAULT_OBSERVATION_CAP
         private set
     @Volatile private var minimumObservationDelayMillis = ShouterRuntimePreferences.DEFAULT_DIAGNOSTIC_DELAY
