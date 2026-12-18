@@ -6,11 +6,11 @@ Shouter is a command recognizer, not a conversation reader or UI automation agen
 
 - Accessibility events are limited to ChatGPT (com.openai.chatgpt) and Chrome (com.android.chrome).
 - It listens for TYPE_WINDOW_CONTENT_CHANGED with the text-change flag and TYPE_VIEW_TEXT_CHANGED.
-- For each eligible event, it reads the text of that event's source node. If source text is unavailable, it may use exactly one text item from the same event.
+- For each eligible event, it reads the text of that event's source node. If source text is unavailable, it parses each text item supplied by that same event independently.
 - There is no editable-state check. Shouter does not inspect, read, or modify the composer.
-- It does not traverse child nodes or siblings, inspect a window tree, join event fragments, combine separate events, or capture screenshots.
+- It does not traverse child nodes or siblings, inspect a window tree, join event text items, combine separate events, or capture screenshots.
 - The event text is passed directly to the shared command parser in memory and then discarded. Diagnostic history stores event metadata and parser outcomes only, never message text.
-- The parser requires a complete active command line at column zero. Multiple event text items are rejected as ambiguous.
+- The parser requires a complete active command line at column zero in one source-node value or one event text item. Event text items are parsed independently and never joined. If one event contains multiple different recognized commands, that event is rejected as ambiguous.
 - A process-local 50 ms rate limiter bounds parser work. It can still drop an event during a burst; it is not a guarantee that every command is delivered.
 - Android's notificationTimeout is 50 ms. Android may still batch or omit events.
 - Master Shouter and current Accessibility disclosure consent must both be enabled. Fresh-install defaults remain OFF. The Owner must manually enable the Accessibility service in Android Settings.
@@ -32,7 +32,7 @@ Instrumentation and JVM tests cover:
 
 - AccessibilityService registration, event subscriptions, package allowlist, and Owner controls.
 - Master and disclosure gating, including fresh-install OFF defaults and invalidation of older disclosure consent.
-- Single-item event-text fallback for both supported event types, with multi-item and unsupported-event rejection.
+- Independent event-text-item parsing for both supported event types, including multiple items without joining, plus empty and unsupported-event rejection.
 - Exact command parsing, package/event filtering, and command-origin propagation.
 - Bounded diagnostics, parser-result reporting, and the guarantee that message text is not retained.
 - Clear-history behavior and pilot package identity.
