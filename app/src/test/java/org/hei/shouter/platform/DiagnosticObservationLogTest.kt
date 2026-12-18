@@ -104,6 +104,13 @@ class DiagnosticObservationLogTest {
         }
     }
     @Test
+    fun chatGptActivationRetriesOnlyWhenComposerInsertionWasNotConfirmed() {
+        assertTrue(shouldRetryChatGptActivation("COMPOSER_TEXT_NOT_CONFIRMED"))
+        assertTrue(!shouldRetryChatGptActivation("SEND_NOT_CONFIRMED"))
+        assertTrue(!shouldRetryChatGptActivation("SEND_ACTION_DISPATCHED"))
+    }
+
+    @Test
     fun failureClassifierKeepsDeliveryFailuresButIgnoresNormalRecognition() {
         assertTrue(isFailureDiagnosticOutcome("COMPOSER_TEXT_NOT_CONFIRMED"))
         assertTrue(isFailureDiagnosticOutcome("SEND_VERIFICATION: draftStillPresent=true"))
