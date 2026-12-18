@@ -322,6 +322,7 @@ internal class FocusedComposerTextInserter(
             diagnostic("CHATGPT_SET_TEXT_NODE_STATE stage=fresh_verify matches=$matches " +
                 describeChatGptEditor(editor, text))
             if (matches != 1) {
+                if (root != null) recordChatGptInteractiveNodes(root!!)
                 diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=VERIFY_MISMATCH matches=$matches editors=${editors.size}")
                 return false
             }
@@ -725,8 +726,7 @@ internal class FocusedComposerTextInserter(
         }
         walk(root)
         diagnostic("CHATGPT_INTERACTIVE_NODES visited=$visited count=${nodes.size} " +
-            nodes.sortedByDescending { it.substringAfter("bounds=").substringAfterLast(",").length }
-                .take(MAX_DIAGNOSTIC_CANDIDATES).joinToString(";"))
+            nodes.take(MAX_DIAGNOSTIC_CANDIDATES).joinToString(";"))
     }
 
     private fun nodeIdentity(node: AccessibilityNodeInfo): String {
