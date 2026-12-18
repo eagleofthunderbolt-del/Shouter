@@ -33,7 +33,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             override fun disable() = runCatching { preferences.setMasterEnabled(false); true }.getOrDefault(false)
         },
         AndroidShouterNotificationPort(this),
-        FocusedComposerTextInserter(this)
+        FocusedComposerTextInserter(this),
+        activationText = { preferences.activationText() }
     ) }
 
     override fun onServiceConnected() {
