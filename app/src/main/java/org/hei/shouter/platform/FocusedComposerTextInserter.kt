@@ -21,7 +21,8 @@ internal class FocusedComposerTextInserter(
     private val service: AccessibilityService,
     private val diagnostic: (String) -> Unit = {}
 ) : ShouterOriginAwareComposerPort {
-    private val pendingSendTextByPackage = mutableMapOf<String, String>()
+    private data class PendingSend(val text: String, val transcriptContainedTextBeforeClick: Boolean)
+    private val pendingSendByPackage = mutableMapOf<String, PendingSend>()
 
     override fun requestTextInsertion(text: String, origin: CommandOrigin): ComposerRequestOutcome {
         var initialRoot: AccessibilityNodeInfo? = null
@@ -42,11 +43,14 @@ internal class FocusedComposerTextInserter(
                 else ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
 
             val existingText = target.text
-            val pendingText = pendingSendTextByPackage[origin.packageName]
-            if (pendingText == text) {
+            val pendingSend = pendingSendByPackage[origin.packageName]
+            if (pendingSend?.text == text) {
                 if (existingText.isNullOrEmpty()) {
-                    pendingSendTextByPackage.remove(origin.packageName)
-                    return ComposerRequestOutcome.SEND_ACTION_DISPATCHED
+                    if (isSendConfirmedAfterClick(text, origin, pendingSend.transcriptContainedTextBeforeClick)) {
+                        pendingSendByPackage.remove(origin.packageName)
+                        return ComposerRequestOutcome.SEND_ACTION_DISPATCHED
+                    }
+                    return ComposerRequestOutcome.SEND_NOT_CONFIRMED
                 }
                 if (canReuseComposerDraft(existingText, text)) {
                     // A previous click was dispatched. Do not click again while the
@@ -91,11 +95,12 @@ internal class FocusedComposerTextInserter(
             // actual clickable Button, so resolve the nearest clickable ancestor.
             when (clickFreshSendControl(freshRoot, origin.packageName)) {
                 FreshSendResult.CLICK_DISPATCHED -> {
-                    if (isComposerClearedAfterSend(text, origin)) {
-                        pendingSendTextByPackage.remove(origin.packageName)
+                    val alreadyVisible = containsVisibleTranscriptText(initialRoot, text)
+                    if (isSendConfirmedAfterClick(text, origin, alreadyVisible)) {
+                        pendingSendByPackage.remove(origin.packageName)
                         ComposerRequestOutcome.SEND_ACTION_DISPATCHED
                     } else {
-                        pendingSendTextByPackage[origin.packageName] = text
+                        pendingSendByPackage[origin.packageName] = PendingSend(text, alreadyVisible)
                         ComposerRequestOutcome.SEND_NOT_CONFIRMED
                     }
                 }
@@ -113,7 +118,11 @@ internal class FocusedComposerTextInserter(
         }
     }
 
-    private fun isComposerClearedAfterSend(text: String, origin: CommandOrigin): Boolean {
+    private fun isSendConfirmedAfterClick(
+        text: String,
+        origin: CommandOrigin,
+        transcriptContainedTextBeforeClick: Boolean
+    ): Boolean {
         var root: AccessibilityNodeInfo? = null
         val editors = mutableListOf<AccessibilityNodeInfo>()
         return try {
@@ -121,13 +130,36 @@ internal class FocusedComposerTextInserter(
             if (root.packageName?.toString() != origin.packageName) return false
             collectEditableNodes(root, origin.packageName, editors)
             val editor = selectEditorForOrigin(editors, root, origin.packageName) ?: return false
-            editor.text.isNullOrEmpty()
+            editor.text.isNullOrEmpty() &&
+                !transcriptContainedTextBeforeClick &&
+                containsVisibleTranscriptText(root, text)
         } catch (_: RuntimeException) {
             false
         } finally {
             editors.forEach { runCatching { it.recycle() } }
             root?.recycle()
         }
+    }
+
+    /** Exact visible transcript match outside editable fields; never logs message text. */
+    private fun containsVisibleTranscriptText(root: AccessibilityNodeInfo, text: String): Boolean {
+        var visited = 0
+        fun walk(node: AccessibilityNodeInfo): Boolean {
+            if (++visited > MAX_NODES) return false
+            return try {
+                if (node.isVisibleToUser && !node.isEditable && node.text?.toString() == text) return true
+                for (index in 0 until node.childCount) {
+                    if (visited >= MAX_NODES) break
+                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
+                    val found = try { walk(child) } finally { child.recycle() }
+                    if (found) return true
+                }
+                false
+            } catch (_: RuntimeException) {
+                false
+            }
+        }
+        return walk(root)
     }
 
     /** Logs only accessibility metadata, never composer text or page content. */
