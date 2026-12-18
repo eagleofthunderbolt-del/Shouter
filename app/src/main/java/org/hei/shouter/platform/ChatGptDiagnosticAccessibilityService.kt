@@ -113,7 +113,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 )
                 text.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS -> {
                     DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes,
-                        observedAtMillis, "SOURCE_TEXT_TOO_LARGE: exceeds 100,000-character parser limit")
+                        observedAtMillis, "SOURCE_TEXT_TOO_LARGE: exceeds 100,000-character parser limit",
+                        listOf(text.take(ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS).toString() + " [TRUNCATED]"))
                     null
                 }
                 else -> processObservedEnvelope(packageName, eventType, contentChangeTypes, observedAtMillis, text)
@@ -150,6 +151,11 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             val c = it.command as CommandParseResult.Recognized
             Triple(c.commandToken, c.action, c.payload)
         }
+        val capturedItems = items.map { item ->
+            if (item.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS)
+                item.take(ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS).toString() + " [TRUNCATED]"
+            else item.toString()
+        }
         val outcome = when {
             unique.size == 1 -> "EVENT_TEXT_ITEMS (" + items.size + "; parsed independently): " +
                 describe(unique.single().command) + executeIfNeeded(unique.single())
@@ -158,7 +164,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             else -> sourceFailure + "; EVENT_TEXT_ITEMS_NO_COMMAND (items=" + items.size + ", oversized=" + oversized + ")" +
                 (parsed.filterIsInstance<CommandParseResult.Rejected>().firstOrNull()?.let { "; " + describe(it) } ?: "")
         }
-        DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes, observedAtMillis, outcome)
+        DiagnosticObserverStatus.recordObservation(packageName, eventType, contentChangeTypes, observedAtMillis, outcome, capturedItems)
         return unique.singleOrNull()?.command
     }
 
@@ -170,7 +176,9 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         val result = envelope?.command
         DiagnosticObserverStatus.recordObservation(
             packageName, eventType, contentChangeTypes, observedAtMillis,
-            describe(result) + (envelope?.let { executeIfNeeded(it) } ?: "")
+            describe(result) + (envelope?.let { executeIfNeeded(it) } ?: ""),
+            listOf(text.take(ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS).toString() +
+                if (text.length > ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) " [TRUNCATED]" else "")
         )
         return result
     }
@@ -218,7 +226,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     }
 }
 
-/** Process-local counters and a strictly bounded, text-free observation log. */
+/** Process-local counters and a strictly bounded observation log with temporary raw text capture. */
 object DiagnosticObserverStatus {
     @Volatile var serviceConnected = false
         internal set
@@ -241,9 +249,10 @@ object DiagnosticObserverStatus {
     @Synchronized fun observationsSnapshot(): List<DiagnosticObservation> = observations.toList()
     @Synchronized fun recordObservation(
         packageName: String?, eventType: Int, contentChangeTypes: Int,
-        observedAtMillis: Long, outcome: String
+        observedAtMillis: Long, outcome: String, observedTexts: List<String> = emptyList()
     ) {
-        observations += DiagnosticObservation(packageName ?: "unknown", eventType, contentChangeTypes, observedAtMillis, outcome)
+        observations += DiagnosticObservation(packageName ?: "unknown", eventType, contentChangeTypes,
+            observedAtMillis, outcome, observedTexts.toList())
         while (observations.size > 100) observations.removeAt(0)
     }
     @Synchronized fun clearHistory() {
@@ -270,7 +279,7 @@ object DiagnosticObserverStatus {
 
 data class DiagnosticObservation(
     val packageName: String, val eventType: Int, val contentChangeTypes: Int,
-    val observedAtMillis: Long, val outcome: String
+    val observedAtMillis: Long, val outcome: String, val observedTexts: List<String> = emptyList()
 )
 
 internal object DiagnosticObservationGate {
