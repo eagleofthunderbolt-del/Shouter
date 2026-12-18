@@ -33,7 +33,7 @@ internal class FocusedComposerTextInserter(
             }
 
             collectEditableNodes(initialRoot, origin.packageName, initialEditors)
-            val target = selectUniqueEditor(initialEditors, initialRoot)
+            val target = selectEditorForOrigin(initialEditors, initialRoot, origin.packageName)
                 ?: return if (initialEditors.isEmpty()) ComposerRequestOutcome.NO_EDITABLE_COMPOSER
                 else ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
 
@@ -61,7 +61,7 @@ internal class FocusedComposerTextInserter(
                 return ComposerRequestOutcome.ORIGIN_WINDOW_MISMATCH
             }
             collectEditableNodes(freshRoot, origin.packageName, freshEditors)
-            val refreshedEditor = selectUniqueEditor(freshEditors, freshRoot)
+            val refreshedEditor = selectEditorForOrigin(freshEditors, freshRoot, origin.packageName)
                 ?: return if (freshEditors.size > 1) ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
                 else ComposerRequestOutcome.COMPOSER_TEXT_NOT_CONFIRMED
             if (refreshedEditor.text?.toString() != text) {
@@ -127,47 +127,96 @@ internal class FocusedComposerTextInserter(
         walk(root)
     }
 
-    private fun selectUniqueEditor(
+    /** Select with app-specific rules: native ChatGPT semantics vs Chrome webpage semantics. */
+    private fun selectEditorForOrigin(
         editors: List<AccessibilityNodeInfo>,
-        root: AccessibilityNodeInfo
-    ): AccessibilityNodeInfo? {
+        root: AccessibilityNodeInfo,
+        packageName: String
+    ): AccessibilityNodeInfo? = when (packageName) {
+        CHATGPT_PACKAGE -> selectChatGptEditor(editors)
+        CHROME_PACKAGE -> selectChromeWebComposer(editors, root)
+        else -> null
+    }
+
+    /** The native app should expose one focused or explicitly labelled composer. */
+    private fun selectChatGptEditor(editors: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
         val focused = editors.filter { runCatching { it.isFocused }.getOrDefault(false) }
         if (focused.size == 1) return focused.single()
         if (focused.size > 1) return null
-        if (editors.size == 1) return editors.single()
 
-        // Prefer fields explicitly identified as a message composer.
-        val composerHints = editors.filter { editor ->
-            val hint = runCatching { editor.hintText?.toString().orEmpty().lowercase() }
-                .getOrDefault("")
-            val description = runCatching { editor.contentDescription?.toString().orEmpty().lowercase() }
-                .getOrDefault("")
-            val identity = runCatching { editor.viewIdResourceName.orEmpty().lowercase() }
-                .getOrDefault("")
-            listOf(hint, description, identity).any { value ->
-                value.contains("message") || value.contains("prompt") ||
-                    value.contains("composer") || value.contains("ask")
-            }
-        }
-        if (composerHints.size == 1) return composerHints.single()
-        if (composerHints.size > 1) return null
+        val hinted = editors.filter(::hasComposerHint)
+        if (hinted.size == 1) return hinted.single()
+        if (hinted.size > 1) return null
+        return editors.singleOrNull()
+    }
 
-        // In ChatGPT's web UI the page composer is normally the lowest editable
-        // field; browser chrome such as the address bar is above the page.
-        val rootBounds = Rect()
-        root.getBoundsInScreen(rootBounds)
-        if (rootBounds.height() <= 0) return null
-        val lowerPageEditors = editors.mapNotNull { editor ->
+    /**
+     * Chrome contains multiple editable surfaces, most notably its omnibox.
+     * Only consider editable nodes in the lower webpage region and reject any
+     * node nested under known browser-chrome containers. Among those, prefer
+     * explicit composer hints, otherwise choose a uniquely lowest page editor.
+     */
+    private fun selectChromeWebComposer(
+        editors: List<AccessibilityNodeInfo>,
+        root: AccessibilityNodeInfo
+    ): AccessibilityNodeInfo? {
+        val pageEditors = editors.filter { isChromePageNode(it, root) }
+        val focused = pageEditors.filter { runCatching { it.isFocused }.getOrDefault(false) }
+        if (focused.size == 1) return focused.single()
+        if (focused.size > 1) return null
+
+        val hinted = pageEditors.filter(::hasComposerHint)
+        if (hinted.size == 1) return hinted.single()
+        if (hinted.size > 1) return null
+
+        val positioned = pageEditors.mapNotNull { editor ->
             val bounds = Rect()
-            runCatching { editor.getBoundsInScreen(bounds) }.getOrNull()
-            if (bounds.isEmpty || bounds.centerY() < rootBounds.top + rootBounds.height() * 0.55f) {
-                null
-            } else editor to bounds.centerY()
+            if (runCatching { editor.getBoundsInScreen(bounds) }.isSuccess && !bounds.isEmpty) {
+                editor to bounds.centerY()
+            } else null
         }
-        if (lowerPageEditors.isEmpty()) return null
-        val lowestY = lowerPageEditors.maxOf { it.second }
-        val lowest = lowerPageEditors.filter { lowestY - it.second <= 24 }
-        return lowest.singleOrNull()?.first
+        if (positioned.isEmpty()) return null
+        val lowestY = positioned.maxOf { it.second }
+        return positioned.filter { lowestY - it.second <= 24 }.singleOrNull()?.first
+    }
+
+    private fun hasComposerHint(editor: AccessibilityNodeInfo): Boolean {
+        val hint = runCatching { editor.hintText?.toString().orEmpty().lowercase() }.getOrDefault("")
+        val description = runCatching { editor.contentDescription?.toString().orEmpty().lowercase() }.getOrDefault("")
+        val identity = runCatching { editor.viewIdResourceName.orEmpty().lowercase() }.getOrDefault("")
+        return listOf(hint, description, identity).any { value ->
+            value.contains("message") || value.contains("prompt") ||
+                value.contains("composer") || value.contains("ask")
+        }
+    }
+
+    /** Reject Chrome's address bar, toolbar, and other browser-owned controls. */
+    private fun isChromePageNode(node: AccessibilityNodeInfo, root: AccessibilityNodeInfo): Boolean {
+        val rootBounds = Rect()
+        val nodeBounds = Rect()
+        if (runCatching { root.getBoundsInScreen(rootBounds) }.isFailure ||
+            runCatching { node.getBoundsInScreen(nodeBounds) }.isFailure ||
+            rootBounds.height() <= 0 || nodeBounds.isEmpty
+        ) return false
+        if (nodeBounds.centerY() < rootBounds.top + rootBounds.height() * CHROME_PAGE_REGION_START) {
+            return false
+        }
+
+        var current: AccessibilityNodeInfo? = AccessibilityNodeInfo.obtain(node)
+        var depth = 0
+        return try {
+            while (current != null && depth <= MAX_ANCESTOR_DEPTH + 4) {
+                val id = runCatching { current.viewIdResourceName.orEmpty().lowercase() }.getOrDefault("")
+                if (CHROME_BROWSER_CHROME_IDS.any(id::contains)) return false
+                val parent = runCatching { current.parent }.getOrNull()
+                current.recycle()
+                current = parent
+                depth++
+            }
+            true
+        } finally {
+            current?.recycle()
+        }
     }
 
     private fun clickFreshSendControl(
@@ -180,7 +229,8 @@ internal class FocusedComposerTextInserter(
             if (++visited > MAX_NODES) return
             try {
                 if (node.packageName?.toString() == packageName &&
-                    node.isVisibleToUser && node.isEnabled && isExplicitSendControl(node)
+                    node.isVisibleToUser && node.isEnabled && isExplicitSendControl(node) &&
+                    (packageName != CHROME_PACKAGE || isChromePageNode(node, freshRoot))
                 ) {
                     var clickable: AccessibilityNodeInfo? = AccessibilityNodeInfo.obtain(node)
                     var depth = 0
@@ -255,6 +305,13 @@ internal class FocusedComposerTextInserter(
     companion object {
         private const val MAX_NODES = 3000
         private const val MAX_ANCESTOR_DEPTH = 4
+        private const val CHROME_PAGE_REGION_START = 0.35f
+        private const val CHATGPT_PACKAGE = "com.openai.chatgpt"
+        private const val CHROME_PACKAGE = "com.android.chrome"
+        private val CHROME_BROWSER_CHROME_IDS = setOf(
+            "url_bar", "location_bar", "toolbar", "top_controls",
+            "tab_switcher", "search_box_text", "menu_button"
+        )
         private val SEND_LABELS = setOf("send", "send message", "send prompt", "submit")
     }
 }
