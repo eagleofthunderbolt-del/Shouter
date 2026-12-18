@@ -384,9 +384,9 @@ object DiagnosticObserverStatus {
         while (observations.size > maxObservations) observations.removeAt(0)
     }
     private fun boundedTextPreview(value: String): String {
-        val normalized = value.replace("\\r", "")
+        val normalized = value.replace("\r", "")
         return if (normalized.length <= MAX_DIAGNOSTIC_TEXT_PREVIEW) normalized
-        else "[...earlier text omitted...]\\n" + normalized.takeLast(MAX_DIAGNOSTIC_TEXT_PREVIEW)
+        else "[...earlier text omitted...]\n" + normalized.takeLast(MAX_DIAGNOSTIC_TEXT_PREVIEW)
     }
 
     @Synchronized fun clearHistory() {
