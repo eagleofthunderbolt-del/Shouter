@@ -225,7 +225,7 @@ class MainActivity : Activity() {
         appendLine("Auto Follow: " + autoFollowState)
         appendLine("Diagnostic service connected: " + DiagnosticObserverStatus.serviceConnected)
         appendLine()
-        appendLine("OBSERVATIONS (latest 500; recognition results only)")
+        appendLine("OBSERVATIONS (latest 250; recognition results only)")
         val observations = DiagnosticObserverStatus.observationsSnapshot()
         if (observations.isEmpty()) appendLine("No eligible accessibility observations recorded.")
         observations.forEachIndexed { index, observation ->
