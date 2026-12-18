@@ -153,6 +153,12 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         }
         if (reason != null) {
             pendingCommandEnvelopes.values.forEach { envelope ->
+                val command = envelope.command as? CommandParseResult.Recognized
+                DiagnosticObserverStatus.recordCommandExecution(
+                    envelope.executionId, envelope.origin.packageName,
+                    command?.commandToken.orEmpty(), envelope.eventType,
+                    envelope.observedAtMillis, "CANCELLED: $reason"
+                )
                 DiagnosticObserverStatus.recordObservation(
                     envelope.origin.packageName, envelope.eventType, 0, System.currentTimeMillis(),
                     "PENDING_COMMAND_CANCELLED: $reason",
@@ -213,12 +219,23 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                     ?: pendingCommandIdentity(envelope)
                 pendingCommandEnvelopes.remove(key)
                 if (preferences.masterEnabled()) {
+                    val recognizedCommand = envelope.command as? CommandParseResult.Recognized
+                    DiagnosticObserverStatus.recordCommandExecution(
+                        envelope.executionId, envelope.origin.packageName,
+                        recognizedCommand?.commandToken.orEmpty(), envelope.eventType,
+                        envelope.observedAtMillis, "EXECUTING"
+                    )
                     composerInserter.targetWindowId = expectedWindowId
                     val outcome = try {
                         executeIfNeeded(envelope)
                     } finally {
                         composerInserter.targetWindowId = -1
                     }
+                    DiagnosticObserverStatus.recordCommandExecution(
+                        envelope.executionId, envelope.origin.packageName,
+                        recognizedCommand?.commandToken.orEmpty(), envelope.eventType,
+                        envelope.observedAtMillis, "RESULT: " + outcome.trim().removePrefix("; ")
+                    )
                     if ((envelope.command as? CommandParseResult.Recognized)?.action == ShouterAction.INSERT_ACTIVATION_TEXT ||
                         (envelope.command as? CommandParseResult.Recognized)?.action == ShouterAction.NOTIFY_BUT_CONTINUE) {
                         lastActivationEnvelopeByPackage[envelope.origin.packageName] = envelope
@@ -231,6 +248,11 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                         // window and retry slowly; never fall back to the active app.
                         pendingCommandIdentityByWindow[key] = commandIdentity
                         pendingCommandEnvelopes[key] = envelope
+                        DiagnosticObserverStatus.recordCommandExecution(
+                            envelope.executionId, envelope.origin.packageName,
+                            recognizedCommand?.commandToken.orEmpty(), envelope.eventType,
+                            envelope.observedAtMillis, "RETRYING: ORIGIN_WINDOW_NOT_EXPOSED"
+                        )
                         DiagnosticObserverStatus.recordObservation(
                             envelope.origin.packageName, envelope.eventType, 0, System.currentTimeMillis(),
                             "ORIGIN_WINDOW_NOT_EXPOSED: RETRYING_SAME_WINDOW",
@@ -314,7 +336,12 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                             payload = null
                         ),
                         observedAtMillis = System.currentTimeMillis(),
-                        occurrenceId = "context-replay:${targetPackage}:${windowId}:${System.currentTimeMillis()}"
+                        occurrenceId = "context-replay:${targetPackage}:${windowId}:${System.currentTimeMillis()}",
+                        executionId = java.util.UUID.randomUUID().toString().take(12)
+                    )
+                    DiagnosticObserverStatus.recordCommandExecution(
+                        replay.executionId, targetPackage, "Shouter-ImDeactivating",
+                        replay.eventType, replay.observedAtMillis, "CONTEXT_RECOVERY_REPLAY_SCHEDULED"
                     )
                     pendingCommandIdentityByWindow[replayKey] = requireNotNull(replay.occurrenceId)
                     pendingCommandEnvelopes[replayKey] = replay
@@ -440,9 +467,6 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             textSource = "PERIODIC_WINDOW_TREE",
             windowId = windowId
         )
-        if (result is CommandParseResult.Recognized) {
-            DiagnosticObserverStatus.recordRecognizedCommand(result.action)
-        }
     }
 
     private fun contextWindowNoticeTexts(event: AccessibilityEvent): List<CharSequence?> {
@@ -543,10 +567,21 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             "; EFFECT_SKIPPED: SAME_BOTTOMMOST_COMMAND_IN_WINDOW"
         } else if (origin != null) {
             val envelope = CommandEnvelope(
-                result, origin, observedAtMillis, eventType, occurrenceId = identity
+                result, origin, observedAtMillis, eventType,
+                occurrenceId = identity,
+                executionId = java.util.UUID.randomUUID().toString().take(12)
+            )
+            DiagnosticObserverStatus.recordRecognizedCommand(result.action)
+            DiagnosticObserverStatus.recordCommandExecution(
+                envelope.executionId, origin.packageName, result.commandToken,
+                eventType, observedAtMillis, "RECOGNIZED"
             )
             pendingCommandIdentityByWindow[key] = identity
             pendingCommandEnvelopes[key] = envelope
+            DiagnosticObserverStatus.recordCommandExecution(
+                envelope.executionId, origin.packageName, result.commandToken,
+                eventType, observedAtMillis, "SCHEDULED"
+            )
             schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
             "; COMMAND_SCHEDULED: IMMEDIATE"
         } else {
@@ -646,12 +681,39 @@ object DiagnosticObserverStatus {
     @Volatile var matchingChromeEvents = 0L
         private set
     private val observations = mutableListOf<DiagnosticObservation>()
+    private val commandExecutions = mutableListOf<CommandExecutionDiagnostic>()
 
     @Synchronized fun observationsSnapshot(): List<DiagnosticObservation> = observations.toList()
+    @Synchronized fun commandExecutionsSnapshot(): List<CommandExecutionDiagnostic> = commandExecutions.toList()
     @Synchronized fun configureObservationSettings(cap: Int, delayMillis: Int) {
         maxObservations = cap.coerceIn(50, 1000)
         minimumObservationDelayMillis = delayMillis.coerceIn(0, 5000)
         while (observations.size > maxObservations) observations.removeAt(0)
+        while (commandExecutions.size > maxObservations) commandExecutions.removeAt(0)
+    }
+    @Synchronized fun recordCommandExecution(
+        executionId: String,
+        packageName: String,
+        commandToken: String,
+        eventType: Int,
+        recognizedAtMillis: Long,
+        status: String,
+        updatedAtMillis: Long = System.currentTimeMillis()
+    ) {
+        if (executionId.isBlank()) return
+        val index = commandExecutions.indexOfLast { it.executionId == executionId }
+        if (index >= 0) {
+            commandExecutions[index] = commandExecutions[index].copy(
+                updatedAtMillis = updatedAtMillis,
+                status = status
+            )
+        } else {
+            commandExecutions += CommandExecutionDiagnostic(
+                executionId, recognizedAtMillis, updatedAtMillis,
+                packageName, commandToken, eventType, status
+            )
+        }
+        while (commandExecutions.size > maxObservations) commandExecutions.removeAt(0)
     }
     @Synchronized fun recordObservation(
         packageName: String?, eventType: Int, contentChangeTypes: Int,
@@ -682,7 +744,7 @@ object DiagnosticObserverStatus {
     }
 
     @Synchronized fun clearHistory() {
-        observations.clear(); lastObservationAtMillis = null; matchingEvents = 0; matchingChromeEvents = 0
+        observations.clear(); commandExecutions.clear(); lastObservationAtMillis = null; matchingEvents = 0; matchingChromeEvents = 0
         ignoredEvents = 0; throttledEvents = 0; activationCommandsRecognized = 0
         notifyOwnerCommandsRecognized = 0; notifyButContinueCommandsRecognized = 0
     }
@@ -707,6 +769,16 @@ data class DiagnosticObservation(
     val packageName: String, val eventType: Int, val contentChangeTypes: Int,
     val observedAtMillis: Long, val outcome: String,
     val textPreview: String? = null, val textSource: String? = null
+)
+
+data class CommandExecutionDiagnostic(
+    val executionId: String,
+    val recognizedAtMillis: Long,
+    val updatedAtMillis: Long,
+    val packageName: String,
+    val commandToken: String,
+    val eventType: Int,
+    val status: String
 )
 
 internal object DiagnosticObservationGate {
