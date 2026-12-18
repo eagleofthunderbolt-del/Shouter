@@ -41,7 +41,9 @@ internal class ContextWindowFullRecovery(
                 it.getBoundsInScreen(bounds)
                 "${bounds.left}:${bounds.top}:${bounds.right}:${bounds.bottom}:${it.className}"
             }
-            if (candidates.size != 1) return Outcome.BUTTON_NOT_UNIQUE
+            if (!ContextWindowRecoveryPolicy.canAttempt(packageName, noticeVisible, candidates.size)) {
+                return Outcome.BUTTON_NOT_UNIQUE
+            }
 
             val now = SystemClock.elapsedRealtime()
             if (lastAttemptAt != 0L && now - lastAttemptAt < RETRY_DELAY_MS) {
