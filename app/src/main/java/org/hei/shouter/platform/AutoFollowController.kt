@@ -24,7 +24,7 @@ internal class AutoFollowController(
     private var pendingTick: Runnable? = null
 
     fun onAccessibilityEvent(packageName: String?) {
-        if (packageName !in ALLOWED_PACKAGES || !isEnabled()) {
+        if (packageName == null || packageName !in ALLOWED_PACKAGES || !isEnabled()) {
             if (!isEnabled()) cancel()
             return
         }
