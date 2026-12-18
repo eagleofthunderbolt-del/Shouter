@@ -80,6 +80,9 @@ Only on the dedicated test tablet, after the Owner reviews and accepts Accessibi
 8. Test NotifyButContinue and confirm a notification appears while Master stays ON.
 9. Test NotifyOwner and confirm a notification attempt occurs and Master turns OFF.
 10. Repeat ImDeactivating with a non-empty draft. Shouter must reject it and must not send anything.
+11. In ChatGPT Android, show the Context window full state. Verify Shouter clicks the matching New chat control in that app window and diagnostics record CONTEXT_WINDOW_FULL: NEW_CHAT_CLICKED.
+12. Repeat in Chrome. In split-screen, verify the app window that raised the event is the one reset; Shouter must not click the other pane's New chat control.
+13. With the context-full notice absent, or with more than one matching clickable New chat control, verify Shouter does not click anything.
 
 Do not enable Accessibility or notification permissions on any device without the Owner's explicit choice.
 
