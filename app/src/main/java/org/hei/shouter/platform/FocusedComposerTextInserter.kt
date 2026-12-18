@@ -4,7 +4,6 @@ import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.accessibility.AccessibilityWindowInfo
 import org.hei.shouter.core.CommandOrigin
 import org.hei.shouter.core.canReuseComposerDraft
 import org.hei.shouter.core.ComposerRequestOutcome
@@ -24,34 +23,30 @@ internal class FocusedComposerTextInserter(
     private data class PendingSend(val text: String, val transcriptContainedTextBeforeClick: Boolean)
     private val pendingSendByPackage = mutableMapOf<String, PendingSend>()
 
-    /**
-     * Cross-app handoff is allowed only when Chrome's own address-bar node exposes
-     * an exact supported ChatGPT host. Page text alone is not sufficient proof.
-     */
-    fun isChatGptChromeWindow(root: AccessibilityNodeInfo): Boolean {
-        if (root.packageName?.toString() != CHROME_PACKAGE) return false
-        var visited = 0
-        fun walk(node: AccessibilityNodeInfo): Boolean {
-            if (++visited > MAX_NODES) return false
-            return try {
-                val id = node.viewIdResourceName.orEmpty().lowercase()
-                if (id.contains("url_bar") || id.contains("location_bar")) {
-                    val address = listOfNotNull(
-                        node.text?.toString(),
-                        node.contentDescription?.toString()
-                    ).joinToString(" ").lowercase()
-                    if (address.contains("chatgpt.com") || address.contains("chat.openai.com")) return true
-                }
-                for (index in 0 until node.childCount) {
-                    if (visited >= MAX_NODES) break
-                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
-                    val found = try { walk(child) } finally { child.recycle() }
-                    if (found) return true
-                }
-                false
-            } catch (_: RuntimeException) { false }
+    /** Exact Android accessibility window ID captured with the command snapshot. */
+    @Volatile var targetWindowId: Int = -1
+
+    private fun targetRoot(packageName: String): AccessibilityNodeInfo? {
+        val expectedId = targetWindowId
+        if (expectedId < 0) {
+            val active = runCatching { service.rootInActiveWindow }.getOrNull()
+            if (active?.packageName?.toString() == packageName) return active
+            active?.recycle()
         }
-        return walk(root)
+        return try {
+            service.windows.firstNotNullOfOrNull { window ->
+                try {
+                    if (expectedId >= 0 && window.id != expectedId) return@firstNotNullOfOrNull null
+                    val root = window.root ?: return@firstNotNullOfOrNull null
+                    if (root.packageName?.toString() == packageName) root
+                    else { root.recycle(); null }
+                } catch (_: RuntimeException) {
+                    null
+                } finally {
+                    window.recycle()
+                }
+            }
+        } catch (_: RuntimeException) { null }
     }
 
     override fun requestTextInsertion(text: String, origin: CommandOrigin): ComposerRequestOutcome {
@@ -60,7 +55,7 @@ internal class FocusedComposerTextInserter(
         var freshRoot: AccessibilityNodeInfo? = null
         val freshEditors = mutableListOf<AccessibilityNodeInfo>()
         return try {
-            initialRoot = service.rootInActiveWindow
+            initialRoot = targetRoot(origin.packageName)
                 ?: return ComposerRequestOutcome.ROOT_UNAVAILABLE
             if (initialRoot.packageName?.toString() != origin.packageName) {
                 return ComposerRequestOutcome.ORIGIN_WINDOW_MISMATCH
@@ -102,13 +97,9 @@ internal class FocusedComposerTextInserter(
                 }
             }
 
-            // Some apps/WebViews raise the soft keyboard as a side effect of ACTION_SET_TEXT.
-            // Dismiss it only when Android exposes an actual input-method window; never send
-            // a blind BACK action that could navigate away from the conversation.
-            dismissKeyboardIfVisible()
-
-            // Do not reuse target or any pre-insertion node after the UI redraw.
-            freshRoot = service.rootInActiveWindow
+            // Reacquire the same originating window after the UI redraw. Do not use
+            // rootInActiveWindow here: it may belong to a completely different app.
+            freshRoot = targetRoot(origin.packageName)
                 ?: return ComposerRequestOutcome.INSERTION_FAILED
             if (freshRoot.packageName?.toString() != origin.packageName) {
                 return ComposerRequestOutcome.ORIGIN_WINDOW_MISMATCH
@@ -159,7 +150,7 @@ internal class FocusedComposerTextInserter(
         var root: AccessibilityNodeInfo? = null
         val editors = mutableListOf<AccessibilityNodeInfo>()
         return try {
-            val activeRoot = service.rootInActiveWindow ?: return false
+            val activeRoot = targetRoot(origin.packageName) ?: return false
             root = activeRoot
             if (activeRoot.packageName?.toString() != origin.packageName) return false
             collectEditableNodes(activeRoot, origin.packageName, editors)
@@ -229,7 +220,7 @@ internal class FocusedComposerTextInserter(
                 val placeholder = editor.hintText?.toString()?.trim().orEmpty()
                 value.isNotEmpty() && placeholder.isNotEmpty() && value == placeholder
             }.getOrDefault(false)
-            val page = packageName != CHROME_PACKAGE ||
+            val page = packageName != "com.android.chrome" ||
                 runCatching { isChromePageNode(editor, root) }.getOrDefault(false)
             "class=$clazz,id=$id,focused=$focused,hint=$hint,textLength=$textLength,hintLength=$hintLength,textMatchesHint=$textMatchesHint,page=$page,bounds=${bounds.flattenToString()},selected=${editor === selected}"
         }
@@ -248,28 +239,11 @@ internal class FocusedComposerTextInserter(
         if (value.isEmpty() || value.all { it.isWhitespace() || it == '\u200B' || it == '\uFEFF' }) {
             return null
         }
-        if (packageName == CHROME_PACKAGE) {
+        if (packageName == "com.android.chrome") {
             val placeholder = editor.hintText?.toString()?.trim().orEmpty()
             if (placeholder.isNotEmpty() && value.trim() == placeholder) return null
         }
         return value
-    }
-
-    private fun dismissKeyboardIfVisible() {
-        val inputMethodVisible = runCatching {
-            var visible = false
-            service.windows.forEach { window ->
-                try {
-                    if (window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) visible = true
-                } finally {
-                    window.recycle()
-                }
-            }
-            visible
-        }.getOrDefault(false)
-        if (inputMethodVisible) {
-            runCatching { service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) }
-        }
     }
 
     private fun collectEditableNodes(
@@ -303,7 +277,7 @@ internal class FocusedComposerTextInserter(
         packageName: String
     ): AccessibilityNodeInfo? = when (packageName) {
         CHATGPT_PACKAGE -> selectChatGptEditor(editors)
-        CHROME_PACKAGE -> selectChromeWebComposer(editors, root)
+        "com.android.chrome" -> selectChromeWebComposer(editors, root)
         else -> null
     }
 
@@ -387,7 +361,7 @@ internal class FocusedComposerTextInserter(
             try {
                 if (node.packageName?.toString() == packageName &&
                     node.isVisibleToUser && node.isEnabled && isExplicitSendControl(node) &&
-                    (packageName != CHROME_PACKAGE || isChromePageNode(node, freshRoot))
+                    (packageName != "com.android.chrome" || isChromePageNode(node, freshRoot))
                 ) {
                     var clickable: AccessibilityNodeInfo? = AccessibilityNodeInfo.obtain(node)
                     var depth = 0
@@ -464,11 +438,6 @@ internal class FocusedComposerTextInserter(
         private const val MAX_DIAGNOSTIC_CANDIDATES = 12
         private const val MAX_ANCESTOR_DEPTH = 4
         private const val CHATGPT_PACKAGE = "com.openai.chatgpt"
-        private const val CHROME_PACKAGE = "com.android.chrome"
-        private val CHROME_BROWSER_CHROME_IDS = setOf(
-            "url_bar", "location_bar", "toolbar", "top_controls",
-            "tab_switcher", "search_box_text", "menu_button"
-        )
         private val SEND_LABELS = setOf("send", "send message", "send prompt", "submit")
     }
 }
