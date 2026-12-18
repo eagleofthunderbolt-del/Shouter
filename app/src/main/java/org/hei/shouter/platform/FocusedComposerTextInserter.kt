@@ -133,8 +133,18 @@ internal class FocusedComposerTextInserter(
             root = activeRoot
             if (activeRoot.packageName?.toString() != origin.packageName) return false
             collectEditableNodes(activeRoot, origin.packageName, editors)
-            val editor = selectEditorForOrigin(editors, activeRoot, origin.packageName) ?: return false
-            composerText(editor, origin.packageName) == null &&
+            // Chrome can expose a second editable surface above the actual composer.
+            // After Send, the composer may disappear, making that unrelated field the
+            // new bottommost editor. Verify that our exact draft is gone anywhere,
+            // rather than requiring the newly-bottommost editor to be empty.
+            val draftStillPresent = if (origin.packageName == CHROME_PACKAGE) {
+                editors.any { composerText(it, origin.packageName) == text }
+            } else {
+                val editor = selectEditorForOrigin(editors, activeRoot, origin.packageName)
+                    ?: return false
+                composerText(editor, origin.packageName) != null
+            }
+            !draftStillPresent &&
                 !transcriptContainedTextBeforeClick &&
                 containsVisibleTranscriptText(activeRoot, text)
         } catch (_: RuntimeException) {
@@ -152,7 +162,7 @@ internal class FocusedComposerTextInserter(
             if (++visited > MAX_NODES) return false
             return try {
                 if (node.isVisibleToUser && !node.isEditable &&
-                    (node.text?.toString() == text || node.contentDescription?.toString() == text)
+                    (node.text?.toString()?.trim() == text || node.contentDescription?.toString()?.trim() == text)
                 ) return true
                 for (index in 0 until node.childCount) {
                     if (visited >= MAX_NODES) break
