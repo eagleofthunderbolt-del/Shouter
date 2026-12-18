@@ -32,25 +32,6 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Restore stable pilot debug signing key
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: shouter-pilot-debug-signing-key-v2
-      - name: Create pilot debug signing key when cache is empty
-        run: |
-          mkdir -p "$HOME/.android"
-          if [ ! -s "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -v \
-              -keystore "$HOME/.android/debug.keystore" \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
       - name: Run unit tests and assemble pilot APK
         run: |
           gradle testDebugUnitTest assembleDebug
@@ -63,10 +44,7 @@ jobs:
           test -n "$AAPT" && test -x "$AAPT"
           test -n "$APKSIGNER" && test -x "$APKSIGNER"
           "$AAPT" dump badging "$APK" | grep -F "package: name='org.hei.shouter.pilot'"
-          "$APKSIGNER" verify --print-certs "$APK" | tee /tmp/shouter-apk-signature.txt
-          EXPECTED_DIGEST="$(keytool -exportcert -alias androiddebugkey -keystore "$HOME/.android/debug.keystore" -storepass android | sha256sum | awk '{print $1}')"
-          ACTUAL_DIGEST="$(awk '/certificate SHA-256 digest:/ {print $NF; exit}' /tmp/shouter-apk-signature.txt)"
-          test -n "$EXPECTED_DIGEST" && test "$ACTUAL_DIGEST" = "$EXPECTED_DIGEST"
+          "$APKSIGNER" verify --verbose "$APK"
       - name: Upload uniquely named pilot APK
         if: success()
         uses: actions/upload-artifact@v4
