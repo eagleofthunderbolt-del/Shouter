@@ -38,7 +38,7 @@ class ShouterRuntimePreferences(context: Context) {
     }
 
     fun observationCap(): Int = prefs.getInt(KEY_OBSERVATION_CAP, DEFAULT_OBSERVATION_CAP).coerceIn(50, 1000)
-    fun failureArchiveCap(): Int = prefs.getInt(KEY_FAILURE_ARCHIVE_CAP, DEFAULT_FAILURE_ARCHIVE_CAP).coerceIn(10, 500)
+    fun failureArchiveCap(): Int = prefs.getInt(KEY_FAILURE_ARCHIVE_CAP, DEFAULT_FAILURE_ARCHIVE_CAP).coerceIn(50, 1000)
     fun diagnosticDelayMillis(): Int = prefs.getInt(KEY_DIAGNOSTIC_DELAY, DEFAULT_DIAGNOSTIC_DELAY).coerceIn(0, 5000)
     fun accessibilityEventsPerSecond(): Int = prefs.getInt(KEY_ACCESSIBILITY_FREQUENCY, DEFAULT_ACCESSIBILITY_FREQUENCY).coerceIn(1, 30)
     fun activationText(): String = prefs.getString(KEY_ACTIVATION_TEXT, DEFAULT_ACTIVATION_TEXT) ?: DEFAULT_ACTIVATION_TEXT
@@ -51,7 +51,7 @@ class ShouterRuntimePreferences(context: Context) {
     }
 
     @Synchronized fun setFailureArchiveCap(value: Int) {
-        require(value in 10..500)
+        require(value in 50..1000)
         writeAndVerifyInt(KEY_FAILURE_ARCHIVE_CAP, value)
         FailureDiagnosticArchive.trimToCap(app, value)
     }
