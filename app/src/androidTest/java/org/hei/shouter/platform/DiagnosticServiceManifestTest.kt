@@ -213,7 +213,7 @@ class DiagnosticServiceManifestTest {
 
 
     @Test
-    fun copyDiagnosticsButtonIncludesCapturedObservationText() {
+    fun copyDiagnosticsButtonContainsRecognitionResultsButNeverRawPageText() {
         resetOwnerPreferences()
         val activity = instrumentation.startActivitySync(
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -224,8 +224,7 @@ class DiagnosticServiceManifestTest {
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
                 AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT,
                 1_800_000_000_000L,
-                "RECOGNIZED: Shouter-NotifyOwner",
-                listOf("//Shouter-NotifyOwner (diagnostic test)")
+                "RECOGNIZED: Shouter-NotifyOwner"
             )
             val copyButton = activity.findViewById<Button>(R.id.copy_diagnostics_button)
             assertNotNull(copyButton)
@@ -235,15 +234,35 @@ class DiagnosticServiceManifestTest {
             assertTrue(copied.contains("Shouter diagnostics"))
             assertTrue(copied.contains("OBSERVATIONS"))
             assertTrue(copied.contains("com.openai.chatgpt"))
-            assertTrue(copied.contains("Observed text item 1"))
-            assertTrue(copied.contains("//Shouter-NotifyOwner (diagnostic test)"))
+            assertTrue(copied.contains("Raw text: not retained"))
             assertTrue(copied.contains("RECOGNIZED: Shouter-NotifyOwner"))
-            assertTrue(copied.contains("captured text"))
+            assertFalse(copied.contains("diagnostic test"))
         } finally {
             activity.finish()
         }
     }
 
+    @Test
+    fun conversationRecorderAppendsIncrementalTextDeduplicatesAndSeparatesNewChats() {
+        val recorder = ConversationHistoryRecorder(context)
+        recorder.historyDirectory().listFiles()?.forEach { it.delete() }
+        val now = 1_800_000_000_000L
+        recorder.record(DiagnosticObservationGate.CHATGPT_PACKAGE, now, "Assistant response")
+        recorder.record(DiagnosticObservationGate.CHATGPT_PACKAGE, now + 1, "Assistant response")
+        recorder.record(DiagnosticObservationGate.CHATGPT_PACKAGE, now + 2, "Assistant response extended")
+        recorder.startNewConversation(DiagnosticObservationGate.CHATGPT_PACKAGE, now + 3)
+        recorder.record(DiagnosticObservationGate.CHATGPT_PACKAGE, now + 4, "Assistant response extended")
+        recorder.record(DiagnosticObservationGate.CHROME_PACKAGE, now + 5, "Chrome conversation")
+
+        val directory = recorder.historyDirectory()
+        val androidHistory = java.io.File(directory, "chatgpt-android-history.txt").readText()
+        val chromeHistory = java.io.File(directory, "chatgpt-chrome-history.txt").readText()
+        assertEquals(2, androidHistory.split("Assistant response extended").size - 1)
+        assertTrue(androidHistory.contains("CONVERSATION 1"))
+        assertTrue(androidHistory.contains("Assistant response"))
+        assertTrue(chromeHistory.contains("Chrome conversation"))
+        directory.listFiles()?.forEach { it.delete() }
+    }
     @Test
     fun clearHistoryButtonResetsAllDiagnosticCounters() {
         resetOwnerPreferences()
