@@ -157,18 +157,18 @@ internal class FocusedComposerTextInserter(
 
             // Native ChatGPT needs a focused Compose editor before SET_TEXT is reliable.
             // Keep the browser-specific insertion paths unchanged.
-            if (!canReuseComposerDraft(existingText, text)) {
-                if (origin.packageName == CHATGPT_PACKAGE) {
-                    if (!tryChatGptAccessibilityInsertion(text, origin.packageName)) {
-                        return ComposerRequestOutcome.INSERTION_FAILED
-                    }
-                } else {
-                    val args = Bundle().apply {
-                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-                    }
-                    if (!target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-                        return ComposerRequestOutcome.INSERTION_FAILED
-                    }
+            if (origin.packageName == CHATGPT_PACKAGE) {
+                // Even an exact reusable draft must be focused before invoking the
+                // native IME Send action.
+                if (!tryChatGptAccessibilityInsertion(text, origin.packageName)) {
+                    return ComposerRequestOutcome.INSERTION_FAILED
+                }
+            } else if (!canReuseComposerDraft(existingText, text)) {
+                val args = Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                }
+                if (!target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                    return ComposerRequestOutcome.INSERTION_FAILED
                 }
             }
 
@@ -300,30 +300,30 @@ internal class FocusedComposerTextInserter(
                 return false
             }
 
-            if (current != text) {
-                // ChatGPT's native Compose editor did not publish SET_TEXT while
-                // unfocused on the tested Android 12 device. Request input focus,
-                // reacquire the node because Compose may replace it, then insert.
-                if (!editor.isFocused) {
-                    val focusAccepted = runCatching {
-                        editor.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                    }.getOrDefault(false)
-                    diagnostic(
-                        "CHATGPT_INPUT_FOCUS_REQUEST accepted=$focusAccepted " +
-                            "focusedBefore=false class=${editor.className}"
-                    )
-                    editor = reacquireEditor()
-                        ?: run {
-                            diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=EDITOR_LOST_AFTER_FOCUS")
-                            return false
-                        }
-                    current = composerText(editor, packageName)
-                    if (!current.isNullOrEmpty() && current != text) {
-                        diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=DRAFT_CHANGED_AFTER_FOCUS")
+            // Focus even when reusing an exact draft: ACTION_IME_ENTER on an
+            // unfocused EditText can be accepted without actually submitting it.
+            if (!editor.isFocused) {
+                val focusAccepted = runCatching {
+                    editor.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                }.getOrDefault(false)
+                diagnostic(
+                    "CHATGPT_INPUT_FOCUS_REQUEST accepted=$focusAccepted " +
+                        "focusedBefore=false class=${editor.className}"
+                )
+                editor = reacquireEditor()
+                    ?: run {
+                        diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=EDITOR_LOST_AFTER_FOCUS")
                         return false
                     }
+                current = composerText(editor, packageName)
+                if (!current.isNullOrEmpty() && current != text) {
+                    diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=DRAFT_CHANGED_AFTER_FOCUS")
+                    return false
                 }
-                if (current != text && !setText(editor, "initial")) {
+            }
+
+            if (current != text) {
+                if (!setText(editor, "initial")) {
                     diagnostic("CHATGPT_ACCESSIBILITY_INSERTION_FAILED reason=SET_TEXT_REJECTED")
                     return false
                 }
