@@ -189,7 +189,6 @@ class MainActivity : Activity() {
         }
         content.addView(integrationStatus)
         content.addView(Button(this).apply {
-            id = R.id.view_conversation_history_button
             text = "View saved conversation history"
             setOnClickListener { showConversationHistoryPicker() }
         })
