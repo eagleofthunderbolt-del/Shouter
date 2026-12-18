@@ -213,7 +213,7 @@ class DiagnosticServiceManifestTest {
 
 
     @Test
-    fun copyDiagnosticsButtonContainsRecognitionResultsButNeverRawPageText() {
+    fun copyDiagnosticsButtonContainsRecognitionResultsAndTextPreview() {
         resetOwnerPreferences()
         val activity = instrumentation.startActivitySync(
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -234,7 +234,7 @@ class DiagnosticServiceManifestTest {
             assertTrue(copied.contains("Shouter diagnostics"))
             assertTrue(copied.contains("OBSERVATIONS"))
             assertTrue(copied.contains("com.openai.chatgpt"))
-            assertTrue(copied.contains("Raw text: not retained"))
+            assertTrue(copied.contains("Text read (last 4,000 characters):"))
             assertTrue(copied.contains("RECOGNIZED: Shouter-NotifyOwner"))
             assertFalse(copied.contains("diagnostic test"))
         } finally {
