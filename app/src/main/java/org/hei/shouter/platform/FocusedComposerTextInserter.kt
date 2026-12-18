@@ -438,6 +438,7 @@ internal class FocusedComposerTextInserter(
         private const val MAX_DIAGNOSTIC_CANDIDATES = 12
         private const val MAX_ANCESTOR_DEPTH = 4
         private const val CHATGPT_PACKAGE = "com.openai.chatgpt"
+        private const val CHROME_PACKAGE = "com.android.chrome"
         private val SEND_LABELS = setOf("send", "send message", "send prompt", "submit")
     }
 }
