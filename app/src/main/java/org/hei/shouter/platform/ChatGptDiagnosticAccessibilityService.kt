@@ -40,7 +40,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         AndroidShouterNotificationPort(this),
         FocusedComposerTextInserter(this, diagnostic = { detail ->
             DiagnosticObserverStatus.recordObservation(
-                rootInActiveWindow?.packageName?.toString(),
+                null,
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
                 0,
                 System.currentTimeMillis(),
