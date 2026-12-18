@@ -220,6 +220,22 @@ class ShouterCommandParserTest {
         val thrown = runCatching { ShouterCommandParser(emptyList()) }.exceptionOrNull()
         assertTrue(thrown is IllegalArgumentException)
     }
+    @Test fun recognizesCommandWrappedInSingleInlineBackticks() {
+        val tick = 96.toChar()
+        val wrapped = "$tick//$notifyButContinue (Shouter recognition test)$tick"
+        val result = parser.parseBottommost("ChatGPT said:\\n$wrapped") as CommandParseResult.Recognized
+        assertEquals(ShouterAction.NOTIFY_BUT_CONTINUE, result.action)
+        assertEquals("Shouter recognition test", result.payload)
+    }
+
+    @Test fun ignoresInlineCodeMentionEmbeddedInProse() {
+        val tick = 96.toChar()
+        assertEquals(
+            CommandParseResult.NoCommand,
+            parser.parse("Example: $tick//$notifyButContinue (not a command)$tick")
+        )
+    }
+
     @Test fun recognizesCommandInAssistantTranscriptSection() {
         val screen = """
             You said:
