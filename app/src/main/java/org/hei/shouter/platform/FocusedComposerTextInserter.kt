@@ -190,7 +190,9 @@ internal class FocusedComposerTextInserter(
             ComposerRequestOutcome.FAILED
         } finally {
             initialEditors.forEach { runCatching { it.recycle() } }
+            focusEditors.forEach { runCatching { it.recycle() } }
             freshEditors.forEach { runCatching { it.recycle() } }
+            focusRoot?.recycle()
             initialRoot?.recycle()
             freshRoot?.recycle()
         }
