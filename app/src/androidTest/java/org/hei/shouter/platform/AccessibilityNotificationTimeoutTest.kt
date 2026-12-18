@@ -13,7 +13,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class AccessibilityNotificationTimeoutTest {
     @Test
-    fun eventNotificationTimeoutIsFiveHundredMilliseconds() {
+    fun eventNotificationTimeoutIsZeroForImmediateAccessibilityEvents() {
         val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
         val component = ComponentName(context, ChatGptDiagnosticAccessibilityService::class.java)
         val info = context.packageManager.getServiceInfo(component, PackageManager.GET_META_DATA)
@@ -32,7 +32,7 @@ class AccessibilityNotificationTimeoutTest {
                 }
                 parser.next()
             }
-            assertEquals(500, timeout)
+            assertEquals(0, timeout)
         } finally {
             parser.close()
         }
