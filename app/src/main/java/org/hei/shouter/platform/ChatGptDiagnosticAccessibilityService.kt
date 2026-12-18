@@ -171,34 +171,35 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                         contextWindowRecovery.inspectVisibleAndRecover(DiagnosticObservationGate.CHATGPT_PACKAGE)
                     } else null
                     if (visibleRecovery != null) {
+                        // Retarget immediately after the verified New chat click. If
+                        // launching the app is delayed or rejected, never fall back to
+                        // sending this command into Chrome.
+                        pendingCommandRunnables.remove(key)
+                        pendingCommandEnvelopes.remove(key)
+                        pendingCommandIdentityByWindow.remove(key)
+                        val chatGptKey = "${DiagnosticObservationGate.CHATGPT_PACKAGE}:-1"
+                        val redirectedEnvelope = envelope.copy(origin = CommandOrigin.CHATGPT_ANDROID)
+                        pendingCommandIdentityByWindow[chatGptKey] = pendingCommandIdentity(redirectedEnvelope)
+                        pendingCommandEnvelopes[chatGptKey] = redirectedEnvelope
                         try {
                             launchIntent!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                             startActivity(launchIntent)
-                            pendingCommandRunnables.remove(key)
-                            pendingCommandEnvelopes.remove(key)
-                            pendingCommandIdentityByWindow.remove(key)
-                            val chatGptKey = "${DiagnosticObservationGate.CHATGPT_PACKAGE}:-1"
-                            val redirectedEnvelope = envelope.copy(origin = CommandOrigin.CHATGPT_ANDROID)
-                            pendingCommandIdentityByWindow[chatGptKey] = pendingCommandIdentity(redirectedEnvelope)
-                            pendingCommandEnvelopes[chatGptKey] = redirectedEnvelope
                             DiagnosticObserverStatus.recordObservation(
                                 DiagnosticObservationGate.CHATGPT_PACKAGE, envelope.eventType, 0,
                                 System.currentTimeMillis(),
                                 "CROSS_APP_CONTEXT_RECOVERY: NEW_CHAT_CLICKED; COMMAND_RETARGETED_FROM_CHROME",
                                 textSource = "CROSS_APP_RECOVERY"
                             )
-                            schedulePendingCommand(chatGptKey, CONTEXT_RECOVERY_SETTLE_DELAY_MS)
-                            return@Runnable
                         } catch (_: RuntimeException) {
                             DiagnosticObserverStatus.recordObservation(
                                 DiagnosticObservationGate.CHATGPT_PACKAGE, envelope.eventType, 0,
                                 System.currentTimeMillis(),
-                                "CROSS_APP_CONTEXT_RECOVERY: APP_LAUNCH_FAILED; COMMAND_HELD",
+                                "CROSS_APP_CONTEXT_RECOVERY: APP_LAUNCH_FAILED; COMMAND_REMAINS_TARGETED_TO_CHATGPT",
                                 textSource = "CROSS_APP_RECOVERY"
                             )
-                            schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
-                            return@Runnable
                         }
+                        schedulePendingCommand(chatGptKey, CONTEXT_RECOVERY_SETTLE_DELAY_MS)
+                        return@Runnable
                     }
                 }
 
