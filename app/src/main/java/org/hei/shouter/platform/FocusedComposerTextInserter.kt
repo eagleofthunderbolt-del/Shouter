@@ -432,7 +432,7 @@ internal class FocusedComposerTextInserter(
         if (value.isEmpty() || value.all { it.isWhitespace() || it == '\u200B' || it == '\uFEFF' }) {
             return null
         }
-        if (packageName == "com.android.chrome") {
+        if (packageName == CHROME_PACKAGE || packageName == VIA_BROWSER_PACKAGE) {
             val placeholder = editor.hintText?.toString()?.trim().orEmpty()
             if (placeholder.isNotEmpty() && value.trim() == placeholder) return null
         }
@@ -470,7 +470,8 @@ internal class FocusedComposerTextInserter(
         packageName: String
     ): AccessibilityNodeInfo? = when (packageName) {
         CHATGPT_PACKAGE -> selectChatGptEditor(editors)
-        "com.android.chrome" -> selectChromeWebComposer(editors, root)
+        CHROME_PACKAGE -> selectChromeWebComposer(editors, root)
+        VIA_BROWSER_PACKAGE -> selectViaWebComposer(editors, root)
         else -> null
     }
 
@@ -497,7 +498,7 @@ internal class FocusedComposerTextInserter(
         root: AccessibilityNodeInfo
     ): AccessibilityNodeInfo? {
         return editors.asSequence()
-            .filter { isChromePageNode(it, root) }
+            .filter { isSupportedBrowserPageNode(it, root, CHROME_PACKAGE) }
             .mapNotNull { editor ->
                 val bounds = Rect()
                 if (runCatching { editor.getBoundsInScreen(bounds) }.isSuccess && !bounds.isEmpty) {
@@ -515,6 +516,49 @@ internal class FocusedComposerTextInserter(
         return listOf(hint, description, identity).any { value ->
             value.contains("message") || value.contains("prompt") ||
                 value.contains("composer") || value.contains("ask")
+        }
+    }
+
+    private fun selectViaWebComposer(
+        editors: List<AccessibilityNodeInfo>,
+        root: AccessibilityNodeInfo
+    ): AccessibilityNodeInfo? = editors.asSequence()
+        .filter { isSupportedBrowserPageNode(it, root, VIA_BROWSER_PACKAGE) }
+        .mapNotNull { editor ->
+            val bounds = Rect()
+            if (runCatching { editor.getBoundsInScreen(bounds) }.isSuccess && !bounds.isEmpty) {
+                Triple(editor, bounds.bottom, bounds.centerY())
+            } else null
+        }
+        .maxWithOrNull(compareBy<Triple<AccessibilityNodeInfo, Int, Int>> { it.second }.thenBy { it.third })
+        ?.first
+
+    private fun isSupportedBrowserPageNode(
+        node: AccessibilityNodeInfo,
+        root: AccessibilityNodeInfo,
+        packageName: String
+    ): Boolean = when (packageName) {
+        CHROME_PACKAGE -> isChromePageNode(node, root)
+        VIA_BROWSER_PACKAGE -> isViaBrowserPageNode(node)
+        else -> false
+    }
+
+    private fun isViaBrowserPageNode(node: AccessibilityNodeInfo): Boolean {
+        var current: AccessibilityNodeInfo? = AccessibilityNodeInfo.obtain(node)
+        var depth = 0
+        return try {
+            while (current != null && depth <= MAX_ANCESTOR_DEPTH + 4) {
+                val active = current
+                val id = runCatching { active.viewIdResourceName.orEmpty().lowercase() }.getOrDefault("")
+                if (VIA_BROWSER_CHROME_ID_TOKENS.any(id::contains)) return false
+                val parent = runCatching { active.parent }.getOrNull()
+                active.recycle()
+                current = parent
+                depth++
+            }
+            true
+        } finally {
+            current?.recycle()
         }
     }
 
@@ -554,7 +598,7 @@ internal class FocusedComposerTextInserter(
             try {
                 if (node.packageName?.toString() == packageName &&
                     node.isVisibleToUser && node.isEnabled && isExplicitSendControl(node) &&
-                    (packageName != "com.android.chrome" || isChromePageNode(node, freshRoot))
+                    isSupportedBrowserPageNode(node, freshRoot, packageName)
                 ) {
                     var clickable: AccessibilityNodeInfo? = AccessibilityNodeInfo.obtain(node)
                     var depth = 0
@@ -659,6 +703,11 @@ internal class FocusedComposerTextInserter(
         private const val MAX_ANCESTOR_DEPTH = 4
         private const val CHATGPT_PACKAGE = "com.openai.chatgpt"
         private const val CHROME_PACKAGE = "com.android.chrome"
+        private const val VIA_BROWSER_PACKAGE = "mark.via.gp"
+        private val VIA_BROWSER_CHROME_ID_TOKENS = setOf(
+            "address", "url", "search", "toolbar", "navigation", "menu", "tab",
+            "home", "back", "forward"
+        )
         private val CHROME_BROWSER_CHROME_IDS = setOf(
             "url_bar", "location_bar", "toolbar", "top_controls",
             "tab_switcher", "search_box_text", "menu_button"
