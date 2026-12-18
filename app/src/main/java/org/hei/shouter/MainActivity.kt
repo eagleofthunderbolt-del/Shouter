@@ -475,6 +475,7 @@ class MainActivity : Activity() {
                 appendLine("Command: //${record.commandToken}")
                 appendLine("App package: ${record.packageName}")
                 appendLine("Event type: ${eventTypeLabel(record.eventType)}")
+                appendLine("Window ID: ${record.windowId}")
                 appendLine("Status: ${record.status}")
             }
         }
@@ -648,6 +649,10 @@ class MainActivity : Activity() {
             appendLine("Recognized: " + DateFormat.getDateTimeInstance().format(Date(record.recognizedAtMillis)))
             appendLine("Command: //${record.commandToken}")
             appendLine("App package: ${record.packageName}")
+            appendLine("Window ID: ${record.windowId}")
+            if (record.updatedAtMillis != record.recognizedAtMillis) {
+                appendLine("Last update: " + DateFormat.getDateTimeInstance().format(Date(record.updatedAtMillis)))
+            }
             appendLine("Status: ${record.status}")
         }
         appendLine()
