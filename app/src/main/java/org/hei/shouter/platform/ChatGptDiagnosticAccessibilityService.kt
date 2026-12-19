@@ -110,9 +110,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         DiagnosticObserverStatus.recordMatchingEvent(packageName)
         val observedAt = System.currentTimeMillis()
         recordAccessibilityText(event, packageName, observedAt)
-        // Context-full recovery is deliberately not attempted on partial accessibility
-        // events. A command must be injected first; the complete periodic snapshot then
-        // detects the resulting context warning and performs New chat + replay.
+        // Partial accessibility events are history-only. Command recognition and
+        // context recovery use the complete periodic window snapshot.
         val result = try {
             recognizeChangedNode(event, packageName, eventType, contentChangeTypes, observedAt)
         } catch (_: RuntimeException) { DiagnosticObserverStatus.recordIgnored(); return }
