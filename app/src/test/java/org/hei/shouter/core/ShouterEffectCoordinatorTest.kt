@@ -186,6 +186,33 @@ class ShouterEffectCoordinatorTest {
         assertEquals(listOf("Wake up and read", "Wake up and read"), fixture.composer.requests)
     }
 
+    @Test fun scheduledSendConsumesActivationOccurrenceWithoutRetryingOrResending() {
+        val fixture = Fixture()
+        fixture.composer.outcome = ComposerRequestOutcome.SEND_ACTION_SCHEDULED
+        fun envelope(at: Long) = CommandEnvelope(
+            CommandParseResult.Recognized(
+                ShouterAction.INSERT_ACTIVATION_TEXT,
+                "Shouter-ImDeactivating",
+                "//Shouter-ImDeactivating",
+                null
+            ),
+            CommandOrigin.CHATGPT_ANDROID,
+            at,
+            2048,
+            occurrenceId = "scheduled-send"
+        )
+
+        val scheduled = fixture.coordinator.process(envelope(10_000L))
+        val repeated = fixture.coordinator.process(envelope(11_000L))
+
+        assertEquals(
+            ShouterEffectResult.ComposerInsertionRequested(ComposerRequestOutcome.SEND_ACTION_SCHEDULED),
+            scheduled.result
+        )
+        assertEquals(ShouterEffectResult.DuplicateCommand, repeated.result)
+        assertEquals(listOf("Wake up and read"), fixture.composer.requests)
+    }
+
     @Test fun exactActivationDraftCanBeReusedButOtherDraftsCannot() {
         assertTrue(canReuseComposerDraft("Wake up and read", "Wake up and read"))
         assertFalse(canReuseComposerDraft("My unsent message", "Wake up and read"))
