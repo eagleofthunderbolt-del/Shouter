@@ -13,7 +13,7 @@ import java.util.Locale
  * It only scrolls while a visible Stop-generation control proves that a
  * response is still being generated.
  */
-internal class AutoFollowController(
+class AutoFollowController(
     private val service: AccessibilityService
 ) {
     private val handler = Handler(Looper.getMainLooper())
