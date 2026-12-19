@@ -418,17 +418,33 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             }
         }
         collect(root)
+        if (text.isEmpty()) {
+            if (!snapshotComplete) {
+                DiagnosticObserverStatus.recordObservation(
+                    packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0,
+                    System.currentTimeMillis(),
+                    "SNAPSHOT_INCOMPLETE: NO_TEXT_COLLECTED",
+                    textSource = "PERIODIC_WINDOW_TREE"
+                )
+            }
+            return
+        }
+        val snapshot = text.toString()
         if (!snapshotComplete) {
+            // Keep whatever text Android exposed for diagnostics and conversation
+            // history. An incomplete tree must not authorize a command, but it must
+            // not erase readable text either.
+            val observedAt = System.currentTimeMillis()
+            conversationRecorder.record(packageName, observedAt, snapshot)
             DiagnosticObserverStatus.recordObservation(
                 packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0,
-                System.currentTimeMillis(),
-                "SNAPSHOT_INCOMPLETE: NODE_OR_TEXT_LIMIT_OR_STALE_NODE",
+                observedAt,
+                "SNAPSHOT_INCOMPLETE: TEXT_RETAINED_BUT_COMMANDS_HELD",
+                observedText = snapshot,
                 textSource = "PERIODIC_WINDOW_TREE"
             )
             return
         }
-        if (text.isEmpty()) return
-        val snapshot = text.toString()
         if (snapshot.contains(CONTEXT_WINDOW_FULL_LABEL, ignoreCase = true)) {
             if (lastActivationEnvelopeByWindow.containsKey("$packageName:$windowId")) {
                 scheduleContextRecoveryAfterInjection(packageName, windowId, snapshot)
