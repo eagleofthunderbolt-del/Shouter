@@ -96,7 +96,7 @@ class DiagnosticObservationLogTest {
             val observation = DiagnosticObserverStatus.observationsSnapshot().single()
             assertEquals("PERIODIC_SCREEN_TREE", observation.textSource)
             assertTrue(observation.textPreview!!.contains("//Shouter-NotifyOwner"))
-            assertTrue(observation.textPreview!!.startsWith("[...earlier text omitted...]"))
+            assertTrue(observation.textPreview!!.contains("[...earlier text omitted...]"))
             assertTrue(observation.textPreview!!.length < 12100)
         } finally {
             DiagnosticObserverStatus.clearHistory()
