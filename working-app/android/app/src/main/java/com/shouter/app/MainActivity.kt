@@ -16,6 +16,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -69,6 +70,30 @@ class MainActivity : Activity() {
             setOnCheckedChangeListener { _, checked ->
                 prefs.edit().putBoolean(ShouterState.AUTO_SCROLL_ENABLED, checked).apply()
                 Toast.makeText(this@MainActivity, if (checked) "Auto-scroll ON" else "Auto-scroll OFF", Toast.LENGTH_SHORT).show()
+            }
+        }
+        val activationTextHeading = TextView(this).apply {
+            text = "Injection text"
+            textSize = 18f
+            setPadding(0, 20, 0, 8)
+        }
+        val activationTextInput = EditText(this).apply {
+            setText(prefs.getString(ShouterState.ACTIVATION_TEXT, ShouterState.DEFAULT_ACTIVATION_TEXT))
+            hint = ShouterState.DEFAULT_ACTIVATION_TEXT
+            minLines = 2
+            maxLines = 4
+            setSingleLine(false)
+        }
+        val saveActivationText = Button(this).apply {
+            text = "Save injection text"
+            setOnClickListener {
+                val value = activationTextInput.text.toString()
+                if (value.isBlank()) {
+                    Toast.makeText(this@MainActivity, "Injection text cannot be empty.", Toast.LENGTH_SHORT).show()
+                } else {
+                    prefs.edit().putString(ShouterState.ACTIVATION_TEXT, value).apply()
+                    Toast.makeText(this@MainActivity, "Injection text saved.", Toast.LENGTH_SHORT).show()
+                }
             }
         }
         val enable = Button(this).apply {
@@ -163,6 +188,9 @@ class MainActivity : Activity() {
             addView(detailView)
             addView(shouterSwitch)
             addView(autoScrollSwitch)
+            addView(activationTextHeading)
+            addView(activationTextInput)
+            addView(saveActivationText)
             addView(enable)
             addView(pluginHeading)
             addView(gptAndroidPlugin)
