@@ -47,7 +47,9 @@ abstract class AccessibilityAppProfile(
         val arguments = Bundle().apply {
             putCharSequence(
                 AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                "Wake up and read"
+                context.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
+                    .getString(ShouterState.ACTIVATION_TEXT, ShouterState.DEFAULT_ACTIVATION_TEXT)
+                    ?.takeIf { it.isNotBlank() } ?: ShouterState.DEFAULT_ACTIVATION_TEXT
             )
         }
         val inserted = try {
