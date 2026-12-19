@@ -518,9 +518,10 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             val attributed = extractLatestChatGptUserMessage(root)
             if (attributed.text.isNullOrBlank()) {
                 if (parser.parseBottommost(snapshot) is CommandParseResult.Recognized) {
+                    val treeStructure = describeChatGptAccessibilityTree(root)
                     DiagnosticObserverStatus.recordObservation(
                         packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0, now,
-                        "COMMAND_IGNORED: CHATGPT_USER_AUTHOR_NOT_IDENTIFIED userMarkers=${attributed.userMarkers} assistantMarkers=${attributed.assistantMarkers}",
+                        "COMMAND_IGNORED: CHATGPT_USER_AUTHOR_NOT_IDENTIFIED userMarkers=${attributed.userMarkers} assistantMarkers=${attributed.assistantMarkers}; ACCESSIBILITY_TREE=$treeStructure",
                         observedText = snapshot,
                         textSource = "CHATGPT_MESSAGE_ATTRIBUTION",
                         bypassDelay = true
@@ -642,6 +643,49 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             userMarkers,
             assistantMarkers
         )
+    }
+
+
+    /**
+     * Bounded structural snapshot used only when ChatGPT command text is visible but
+     * author markers are absent. It records hierarchy and node metadata so the real
+     * message containers can be identified without guessing at role labels.
+     */
+    private fun describeChatGptAccessibilityTree(root: AccessibilityNodeInfo): String {
+        val entries = mutableListOf<String>()
+        var visited = 0
+        fun visit(node: AccessibilityNodeInfo, depth: Int, path: String) {
+            if (visited >= 180 || entries.size >= 180 || depth > 45) return
+            visited++
+            try {
+                val text = runCatching { node.text?.toString() }.getOrNull().orEmpty()
+                val description = runCatching { node.contentDescription?.toString() }.getOrNull().orEmpty()
+                val viewId = runCatching { node.viewIdResourceName }.getOrNull().orEmpty()
+                val className = runCatching { node.className?.toString() }.getOrNull().orEmpty()
+                val flags = buildList {
+                    if (runCatching { node.isEditable }.getOrDefault(false)) add("editable")
+                    if (runCatching { node.isClickable }.getOrDefault(false)) add("clickable")
+                    if (runCatching { node.isFocusable }.getOrDefault(false)) add("focusable")
+                    if (runCatching { node.isHeading }.getOrDefault(false)) add("heading")
+                    if (runCatching { node.isScrollable }.getOrDefault(false)) add("scrollable")
+                }.joinToString(",")
+                val ownText = sequenceOf(text, description).filter { it.isNotBlank() }
+                    .distinct().joinToString(" / ").take(110)
+                if (ownText.isNotBlank() || viewId.isNotBlank() || flags.isNotBlank()) {
+                    entries += "d$depth[$path] $className id=$viewId flags=$flags children=${node.childCount} text=$ownText"
+                }
+                for (index in 0 until node.childCount) {
+                    if (visited >= 180 || entries.size >= 180) break
+                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
+                    try { visit(child, depth + 1, if (path.isEmpty()) index.toString() else "$path.$index") }
+                    finally { releaseSourceNode(child) }
+                }
+            } catch (_: RuntimeException) {
+                // A stale node is omitted from this diagnostic snapshot.
+            }
+        }
+        visit(root, 0, "")
+        return if (entries.isEmpty()) "empty" else entries.joinToString(" || ").take(3_200)
     }
 
     /**
