@@ -45,3 +45,9 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 }
+
+dependencies {
+    implementation(project(":core"))
+    implementation(project(":plugin-gpt-android"))
+    implementation(project(":plugin-gpt-web"))
+}
