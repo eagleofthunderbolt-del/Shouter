@@ -1,14 +1,9 @@
 package org.hei.shouter.core
 
-/**
- * Parses the Owner-approved command grammar from a supplied conversation-text snapshot.
- * A command must be a standalone, column-zero line beginning exactly with //Shouter-.
- * Nested blockquotes and fenced code are ignored; the reserved column-zero //Shouter- command line is active. No generation-completion gate or platform effects.
- */
+/** Structured Shouter command grammar. Commands are final standalone lines. */
 enum class ShouterAction { INSERT_ACTIVATION_TEXT, NOTIFY_OWNER, NOTIFY_BUT_CONTINUE }
 
 data class CommandDefinition(val token: String, val action: ShouterAction)
-
 
 sealed class CommandParseResult {
     data class Recognized(
@@ -36,7 +31,7 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
         commands = definitions.toList()
     }
 
-    /** Parses only the visually last active command line in the supplied window snapshot. */
+    /** Window snapshots may contain older commands; only the last active command is considered. */
     fun parseBottommost(response: String): CommandParseResult {
         val lines = response.split('\n')
         val active = collectActiveCommandLines(lines).lastOrNull()
@@ -44,6 +39,7 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
         return parseSelectedLine(lines, active)
     }
 
+    /** Parses one assistant response. Any prose after a command invalidates it. */
     fun parse(response: String): CommandParseResult {
         val lines = response.split('\n')
         val activeLines = collectActiveCommandLines(lines)
@@ -55,6 +51,9 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
     }
 
     private fun parseSelectedLine(lines: List<String>, active: ActiveCommandLine): CommandParseResult {
+        if (lines.drop(active.index + 1).any { it.isNotBlank() }) {
+            return CommandParseResult.Rejected("Command must be the final non-whitespace content")
+        }
         val commandText = active.text.removePrefix("//").trimEnd()
         val matches = commands.filter { candidate ->
             commandText == candidate.token ||
@@ -62,17 +61,13 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
                     commandText.getOrNull(candidate.token.length)?.isWhitespace() == true)
         }
         if (matches.isEmpty()) return CommandParseResult.Rejected("Unknown Shouter command")
-        if (matches.size != 1) {
-            return CommandParseResult.Rejected("Command line matches multiple configured tokens")
-        }
+        if (matches.size != 1) return CommandParseResult.Rejected("Command line matches multiple configured tokens")
 
         val command = matches.single()
         val suffix = commandText.removePrefix(command.token)
         val payload = when (command.action) {
             ShouterAction.INSERT_ACTIVATION_TEXT -> {
-                if (suffix.isNotBlank()) {
-                    return CommandParseResult.Rejected("Activation command does not accept a payload")
-                }
+                if (suffix.isNotBlank()) return CommandParseResult.Rejected("Activation command does not accept a payload")
                 null
             }
             ShouterAction.NOTIFY_OWNER,
@@ -81,36 +76,23 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
                     "Notification command requires one balanced, non-empty parenthesized payload"
                 )
         }
-
-        val responseText = lines.filterIndexed { index, _ -> index != active.index }
-            .joinToString("\n").trim()
-        return CommandParseResult.Recognized(
-            action = command.action,
-            commandToken = command.token,
-            responseText = responseText,
-            payload = payload
-        )
+        val responseText = lines.take(active.index).joinToString("\n").trim()
+        return CommandParseResult.Recognized(command.action, command.token, responseText, payload)
     }
 
-    /**
-     * The reserved column-zero //Shouter- marker is active; Markdown blockquotes and fenced code are ignored.
-     * Nested blockquotes and fenced code are not active command lines.
-     * CRLF input is normalized per line before fence matching.
-     */
+    /** Only column-zero //Shouter- lines outside Markdown fences and blockquotes are active. */
     private fun collectActiveCommandLines(lines: List<String>): List<ActiveCommandLine> {
         val active = mutableListOf<ActiveCommandLine>()
         var fenceCharacter: Char? = null
         var fenceLength = 0
-        val openingFence = Regex("^ {0,3}([\\x60]{3,}|~{3,})(.*)$")
-        val closingFence = Regex("^ {0,3}([\\x60]{3,}|~{3,})[ \\t]*$")
-
+        val openingFence = Regex("^ {0,3}(`{3,}|~{3,})(.*)$")
+        val closingFence = Regex("^ {0,3}(`{3,}|~{3,})[ \\t]*$")
         for ((index, rawLine) in lines.withIndex()) {
-            // Remove the actual carriage-return character used by CRLF files.
             val line = rawLine.removeSuffix("\r")
             if (fenceCharacter != null) {
-                val closingMatch = closingFence.matchEntire(line)
-                if (closingMatch != null) {
-                    val marker = closingMatch.groupValues[1]
+                val close = closingFence.matchEntire(line)
+                if (close != null) {
+                    val marker = close.groupValues[1]
                     if (marker.first() == fenceCharacter && marker.length >= fenceLength) {
                         fenceCharacter = null
                         fenceLength = 0
@@ -118,43 +100,27 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
                 }
                 continue
             }
-
-            val openingMatch = openingFence.matchEntire(line)
-            if (openingMatch != null) {
-                val marker = openingMatch.groupValues[1]
-                val infoString = openingMatch.groupValues[2]
-                if (marker.first().code != 96 || 96.toChar() !in infoString) {
+            val opening = openingFence.matchEntire(line)
+            if (opening != null) {
+                val marker = opening.groupValues[1]
+                val info = opening.groupValues[2]
+                if (marker.first() != '`' || '`' !in info) {
                     fenceCharacter = marker.first()
                     fenceLength = marker.length
                 }
                 continue
             }
-
-            val commandLine = when {
-                line.startsWith("//Shouter-") -> line
-                line.length >= 2 && line.first() == 96.toChar() && line.last() == 96.toChar() ->
-                    line.substring(1, line.lastIndex).takeIf { it.startsWith("//Shouter-") }
-                else -> null
-            }
-            if (commandLine != null) {
-                // Commands are active regardless of transcript speaker. Some clients
-                // expose a whole command line with Markdown inline-code delimiters.
-                active += ActiveCommandLine(index, commandLine)
-                continue
-            }
-
-            // All other blockquote-looking lines, including nested > > commands, are ordinary text.
             if (line.startsWith(">")) continue
+            if (line.startsWith("//Shouter-")) active += ActiveCommandLine(index, line)
         }
         return active
     }
 
-    /** Returns the payload only when the entire suffix is one balanced (...) value. */
+    /** Parses a single balanced parenthesized payload, allowing nested parentheses and escapes. */
     private fun parseParenthesizedPayload(suffix: String): String? {
         if (suffix.length < 3 || !suffix.first().isWhitespace()) return null
         val value = suffix.trimStart()
         if (!value.startsWith("(")) return null
-
         var depth = 0
         var escaped = false
         var closingIndex = -1
@@ -164,14 +130,8 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
                 if (!character.isWhitespace()) return null
                 continue
             }
-            if (escaped) {
-                escaped = false
-                continue
-            }
-            if (character == '\\') {
-                escaped = true
-                continue
-            }
+            if (escaped) { escaped = false; continue }
+            if (character == '\\\\') { escaped = true; continue }
             when (character) {
                 '(' -> depth++
                 ')' -> {
@@ -182,7 +142,6 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
             }
         }
         if (closingIndex < 0 || depth != 0 || escaped) return null
-        val payload = value.substring(1, closingIndex)
-        return payload.takeIf { it.isNotBlank() }
+        return value.substring(1, closingIndex).takeIf { it.isNotBlank() }
     }
 }
