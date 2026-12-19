@@ -510,11 +510,60 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             return
         }
         val now = System.currentTimeMillis()
+        if (parser.parseBottommost(snapshot) is CommandParseResult.Recognized) {
+            val structure = describeCommandNodeStructure(root)
+            DiagnosticObserverStatus.recordObservation(
+                packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0, now,
+                "COMMAND_NODE_STRUCTURE: $structure",
+                textSource = "COMMAND_NODE_STRUCTURE",
+                bypassDelay = true
+            )
+        }
         val result = processObservedEnvelope(
             packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0, now, text,
             textSource = "PERIODIC_WINDOW_TREE",
             windowId = windowId
         )
+    }
+
+    /**
+     * Captures only the structural path to nodes that themselves contain a command
+     * token. This lets us identify ChatGPT message-author containers before enabling
+     * author-aware command recognition; flattened text alone loses that relationship.
+     */
+    private fun describeCommandNodeStructure(root: AccessibilityNodeInfo): String {
+        val tokens = listOf("Shouter-ImDeactivating", "Shouter-NotifyOwner", "Shouter-NotifyButContinue")
+        val matches = mutableListOf<String>()
+        fun visit(node: AccessibilityNodeInfo, ancestors: List<String>, depth: Int) {
+            if (matches.size >= 12 || depth > 80) return
+            try {
+                val ownText = sequenceOf(
+                    runCatching { node.text?.toString() }.getOrNull(),
+                    runCatching { node.contentDescription?.toString() }.getOrNull()
+                ).filterNotNull().joinToString(" ")
+                val pathPart = listOf(
+                    runCatching { node.className?.toString() }.getOrNull().orEmpty(),
+                    runCatching { node.viewIdResourceName }.getOrNull().orEmpty(),
+                    if (runCatching { node.isEditable }.getOrDefault(false)) "editable" else "",
+                    if (runCatching { node.isClickable }.getOrDefault(false)) "clickable" else "",
+                    if (runCatching { node.isHeading }.getOrDefault(false)) "heading" else "",
+                    ownText.take(100)
+                ).filter { it.isNotBlank() }.joinToString("|")
+                if (tokens.any { ownText.contains(it, ignoreCase = true) }) {
+                    matches += (ancestors + pathPart).joinToString(" > ")
+                }
+                val nextAncestors = ancestors + pathPart.substringBeforeLast("|", pathPart).take(180)
+                for (index in 0 until node.childCount) {
+                    if (matches.size >= 12) break
+                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
+                    try { visit(child, nextAncestors, depth + 1) } finally { releaseSourceNode(child) }
+                }
+            } catch (_: RuntimeException) {
+                // Accessibility nodes can become stale while the window is updating.
+            }
+        }
+        visit(root, emptyList(), 0)
+        return if (matches.isEmpty()) "no command-bearing node found" else matches.joinToString(" || ")
     }
 
     private fun contextWindowNoticeTexts(event: AccessibilityEvent): List<CharSequence?> {
