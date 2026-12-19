@@ -18,7 +18,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private val pendingCommandIdentityByWindow = mutableMapOf<String, String>()
     private val pendingCommandRunnables = mutableMapOf<String, Runnable>()
     private val pendingCommandEnvelopes = mutableMapOf<String, CommandEnvelope>()
-    private val lastActivationEnvelopeByPackage = mutableMapOf<String, CommandEnvelope>()
+    private val lastActivationEnvelopeByWindow = mutableMapOf<String, CommandEnvelope>()
     private val contextRecoveryInProgress = mutableSetOf<String>()
     private var pendingCommandGeneration = 0L
     private val contextWindowRecovery by lazy { ContextWindowFullRecovery(this) }
@@ -149,7 +149,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             // Invalidate callbacks already posted for context recovery as well as
             // pending command sends. Turning Master back on must not revive stale work.
             pendingCommandGeneration++
-            lastActivationEnvelopeByPackage.clear()
+            lastActivationEnvelopeByWindow.clear()
         }
         if (reason != null) {
             pendingCommandEnvelopes.values.forEach { envelope ->
@@ -221,7 +221,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                     }
                     if ((envelope.command as? CommandParseResult.Recognized)?.action == ShouterAction.INSERT_ACTIVATION_TEXT ||
                         (envelope.command as? CommandParseResult.Recognized)?.action == ShouterAction.NOTIFY_BUT_CONTINUE) {
-                        lastActivationEnvelopeByPackage[envelope.origin.packageName] = envelope
+                        lastActivationEnvelopeByWindow[key] = envelope
                     }
                     val isActivationCommand =
                         (envelope.command as? CommandParseResult.Recognized)?.action == ShouterAction.INSERT_ACTIVATION_TEXT
@@ -271,7 +271,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         snapshot: String
     ) {
         val targetPackage = packageName ?: return
-        if (!contextRecoveryInProgress.add(targetPackage)) return
+        val recoveryKey = "$targetPackage:$observedWindowId"
+        if (!contextRecoveryInProgress.add(recoveryKey)) return
         val scheduledGeneration = pendingCommandGeneration
         screenInspectionHandler.postDelayed({
             try {
@@ -284,26 +285,15 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                     )
                     return@postDelayed
                 }
-                val envelope = lastActivationEnvelopeByPackage[targetPackage] ?: return@postDelayed
-                val recoveryRoot = try { rootInActiveWindow } catch (_: RuntimeException) { null }
-                val activePackage = try { recoveryRoot?.packageName?.toString() } catch (_: RuntimeException) { null }
-                val windowId = try { recoveryRoot?.windowId } catch (_: RuntimeException) { null } ?: observedWindowId
-                recoveryRoot?.let(::releaseSourceNode)
-                if (activePackage != targetPackage) {
-                    DiagnosticObserverStatus.recordObservation(
-                        targetPackage, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0,
-                        System.currentTimeMillis(),
-                        "CONTEXT_RECOVERY_HELD: ORIGIN_APP_NOT_ACTIVE",
-                        observedText = snapshot,
-                        textSource = "POST_INJECTION_RECOVERY"
-                    )
-                    return@postDelayed
-                }
+                // Recovery must remain attached to the exact window that emitted
+                // the command. Never substitute whichever window is currently active.
+                val envelope = lastActivationEnvelopeByWindow[recoveryKey] ?: return@postDelayed
+                val windowId = observedWindowId
                 val outcome = contextWindowRecovery.inspectAndRecover(targetPackage, windowId)
                 if (outcome == ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED) {
-                    lastCommandIdentityByWindow.clear()
+                    lastCommandIdentityByWindow.remove(recoveryKey)
                     conversationRecorder.startNewConversation(targetPackage, System.currentTimeMillis())
-                    val replayKey = "$targetPackage:$windowId"
+                    val replayKey = recoveryKey
                     // Replay only the activation request. In particular, do not repeat
                     // NotifyButContinue's notification when starting the fresh conversation.
                     val replay = envelope.copy(
@@ -329,7 +319,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                     textSource = "POST_INJECTION_RECOVERY"
                 )
             } finally {
-                contextRecoveryInProgress.remove(targetPackage)
+                contextRecoveryInProgress.remove(recoveryKey)
             }
         }, POST_INJECTION_CONTEXT_CHECK_DELAY_MS)
     }
@@ -393,36 +383,70 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         if (!DiagnosticObservationGate.accepts(true, packageName)) return
         val text = StringBuilder()
         var visited = 0
+        var snapshotComplete = true
+        fun appendBounded(value: String) {
+            if (value.isBlank()) return
+            if (text.isNotEmpty()) text.append('\n')
+            val remaining = ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS - text.length
+            if (value.length > remaining) snapshotComplete = false
+            text.append(value.take(remaining.coerceAtLeast(0)))
+            if (text.length >= ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) snapshotComplete = false
+        }
         fun collect(node: AccessibilityNodeInfo) {
-            if (visited >= MAX_SCREEN_NODES || text.length >= ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) return
+            if (visited >= MAX_SCREEN_NODES || text.length >= ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
+                snapshotComplete = false
+                return
+            }
             visited++
             try {
-                node.text?.toString()?.takeIf { it.isNotBlank() }?.let {
-                    if (text.isNotEmpty()) text.append('\n')
-                    val remaining = ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS - text.length
-                    text.append(it.take(remaining.coerceAtLeast(0)))
-                }
-                if (text.length < ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
-                    node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let {
-                        if (text.isNotEmpty()) text.append('\n')
-                        val remaining = ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS - text.length
-                        text.append(it.take(remaining.coerceAtLeast(0)))
-                    }
-                }
+                node.text?.toString()?.let(::appendBounded)
+                node.contentDescription?.toString()?.let(::appendBounded)
                 for (index in 0 until node.childCount) {
-                    if (visited >= MAX_SCREEN_NODES || text.length >= ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) break
-                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
+                    if (visited >= MAX_SCREEN_NODES || text.length >= ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
+                        snapshotComplete = false
+                        break
+                    }
+                    val child = try { node.getChild(index) } catch (_: RuntimeException) {
+                        snapshotComplete = false
+                        null
+                    } ?: continue
                     try { collect(child) } finally { releaseSourceNode(child) }
                 }
             } catch (_: RuntimeException) {
-                // A node can become stale while the active UI changes.
+                // A stale node means the snapshot cannot be certified complete.
+                snapshotComplete = false
             }
         }
         collect(root)
-        if (text.isEmpty()) return
+        if (text.isEmpty()) {
+            if (!snapshotComplete) {
+                DiagnosticObserverStatus.recordObservation(
+                    packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0,
+                    System.currentTimeMillis(),
+                    "SNAPSHOT_INCOMPLETE: NO_TEXT_COLLECTED",
+                    textSource = "PERIODIC_WINDOW_TREE"
+                )
+            }
+            return
+        }
         val snapshot = text.toString()
+        if (!snapshotComplete) {
+            // Keep whatever text Android exposed for diagnostics and conversation
+            // history. An incomplete tree must not authorize a command, but it must
+            // not erase readable text either.
+            val observedAt = System.currentTimeMillis()
+            conversationRecorder.record(packageName, observedAt, snapshot)
+            DiagnosticObserverStatus.recordObservation(
+                packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0,
+                observedAt,
+                "SNAPSHOT_INCOMPLETE: TEXT_RETAINED_BUT_COMMANDS_HELD",
+                observedText = snapshot,
+                textSource = "PERIODIC_WINDOW_TREE"
+            )
+            return
+        }
         if (snapshot.contains(CONTEXT_WINDOW_FULL_LABEL, ignoreCase = true)) {
-            if (lastActivationEnvelopeByPackage.containsKey(packageName)) {
+            if (lastActivationEnvelopeByWindow.containsKey("$packageName:$windowId")) {
                 scheduleContextRecoveryAfterInjection(packageName, windowId, snapshot)
             }
             DiagnosticObserverStatus.recordObservation(
@@ -524,6 +548,33 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             )
             return result
         }
+
+        // Accessibility text alone cannot independently prove that generation has
+        // completed or that the terminal response is final. Fail closed until the
+        // platform exposes trustworthy producer dispositions; quiet periods and
+        // disappearance of Stop-generation are deliberately not treated as proof.
+        val source = if (packageName == DiagnosticObservationGate.CHROME_PACKAGE) {
+            ShouterObservationSource.CHROME_ANDROID
+        } else {
+            ShouterObservationSource.CHATGPT_ANDROID
+        }
+        val authorization = ShouterCommandIngress().accept(
+            TerminalCommandObservation(
+                source = source,
+                assistantMessageText = snapshot,
+                responseCompletion = TerminalDisposition.NOT_CONFIRMED,
+                terminalFinality = TerminalDisposition.NOT_CONFIRMED,
+                snapshotComplete = true
+            )
+        )
+        if (authorization !is ShouterIngressResult.Processed) {
+            DiagnosticObserverStatus.recordObservation(
+                packageName, eventType, contentChangeTypes, observedAtMillis,
+                "COMMAND_HELD: RESPONSE_COMPLETION_AND_TERMINAL_FINALITY_UNAVAILABLE",
+                textSource = textSource
+            )
+            return CommandParseResult.Rejected("Producer completion and terminal finality are not independently confirmed")
+        }
         // Include nearby transcript context in the command identity. A later
         // identical command is a new occurrence, while the same old assistant
         // echo remains the same occurrence even if the tree briefly omits it.
@@ -566,7 +617,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         packageName: String?, eventType: Int, contentChangeTypes: Int,
         observedAtMillis: Long, text: CharSequence
     ): CommandEnvelope? = commandBridge.recognizeEnvelope(
-        packageName, eventType, contentChangeTypes, text, true, true, observedAtMillis
+        packageName, eventType, contentChangeTypes, text, true, true, observedAtMillis,
+        TerminalDisposition.NOT_CONFIRMED, TerminalDisposition.NOT_CONFIRMED
     )
 
     private fun executeIfNeeded(envelope: CommandEnvelope): String {
