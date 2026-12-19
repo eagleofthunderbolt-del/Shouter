@@ -113,29 +113,53 @@ abstract class AccessibilityAppProfile(
     }
 
     /**
-     * Wait briefly for Chrome to publish the updated composer controls, then
-     * inspect the same window once. Never repeat injection or guess a target.
+     * Chrome may publish the updated composer controls late. Reacquire the
+     * exact originating window up to three times, without reinserting text.
+     * Each attempt searches only for an explicitly labelled Send control.
      */
-    private fun scheduleChromeSendCheck(service: AccessibilityService, context: Context, windowId: Int) {
+    private fun scheduleChromeSendCheck(
+        service: AccessibilityService,
+        context: Context,
+        windowId: Int,
+        attempt: Int = 1
+    ) {
+        val delay = if (attempt == 1) CHROME_SEND_DELAY_MS else CHROME_SEND_RETRY_DELAY_MS
         Handler(Looper.getMainLooper()).postDelayed({
             val freshRoot = acquireExactWindowRoot(service, windowId)
             if (freshRoot == null) {
-                ShouterDiagnostics.record(context, "FAILURE", "Chrome window unavailable after injection; no control clicked")
+                if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
+                    ShouterDiagnostics.record(context, "RETRY", "Chrome window unavailable on Send check $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
+                    scheduleChromeSendCheck(service, context, windowId, attempt + 1)
+                } else {
+                    ShouterDiagnostics.record(context, "FAILURE", "Chrome window unavailable after $attempt Send checks; no control clicked")
+                }
                 return@postDelayed
             }
-            try {
+
+            val send = try {
                 ShouterUiInspector.capture(context, freshRoot, packageName, windowId, force = true)
-                val send = findUniqueSendControl(freshRoot, ::hasChromeSendLabel, requireVisible = false)
-                if (send == null) {
-                    ShouterDiagnostics.record(context, "FAILURE", "Chrome Send control not uniquely identified after one refresh; no control clicked")
+                findUniqueSendControl(freshRoot, ::hasChromeSendLabel, requireVisible = false)
+            } finally {
+                freshRoot.recycle()
+            }
+
+            if (send == null) {
+                if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
+                    ShouterDiagnostics.record(context, "RETRY", "Chrome Send control not identified on refresh $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
+                    scheduleChromeSendCheck(service, context, windowId, attempt + 1)
                 } else {
-                    val clicked = try { send.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
-                    finally { send.recycle() }
-                    ShouterDiagnostics.record(context, if (clicked) "ACTION" else "FAILURE",
-                        "Chrome explicit Send click " + if (clicked) "accepted by Android UI" else "rejected by Android UI")
+                    ShouterDiagnostics.record(context, "FAILURE", "Chrome Send control not uniquely identified after $attempt refreshes; no control clicked")
                 }
-            } finally { freshRoot.recycle() }
-        }, CHROME_SEND_DELAY_MS)
+            } else {
+                val clicked = try { send.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+                finally { send.recycle() }
+                ShouterDiagnostics.record(
+                    context,
+                    if (clicked) "ACTION" else "FAILURE",
+                    "Chrome explicit Send click " + if (clicked) "accepted by Android UI" else "rejected by Android UI"
+                )
+            }
+        }, delay)
     }
 
     /**
@@ -358,6 +382,8 @@ abstract class AccessibilityAppProfile(
     private companion object {
         const val MAX_NODES = 3000
         const val CHROME_SEND_DELAY_MS = 2_000L
+        const val CHROME_SEND_RETRY_DELAY_MS = 1_000L
+        const val MAX_CHROME_SEND_ATTEMPTS = 3
         const val MAX_ANCESTOR_DEPTH = 4
         val SEND_LABELS = setOf("send", "send message", "send prompt", "submit")
     }
