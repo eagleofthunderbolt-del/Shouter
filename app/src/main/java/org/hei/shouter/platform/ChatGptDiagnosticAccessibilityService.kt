@@ -209,8 +209,34 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 // AccessibilityService.windows; the inserter performs all edits against
                 // that window ID and never redirects to the foreground app.
                 val expectedWindowId = key.substringAfterLast(':').toIntOrNull() ?: -1
-                val commandIdentity = pendingCommandIdentityByWindow.remove(key)
+                val commandIdentity = pendingCommandIdentityByWindow[key]
                     ?: pendingCommandIdentity(envelope)
+                val action = (envelope.command as? CommandParseResult.Recognized)?.action
+                val isComposerCommand = action == ShouterAction.INSERT_ACTIVATION_TEXT ||
+                    action == ShouterAction.NOTIFY_BUT_CONTINUE
+                if (isComposerCommand) {
+                    // A context-full notice can appear during the recognition delay.
+                    // Recover first, then execute this command in the fresh conversation.
+                    val recovery = contextWindowRecovery.inspectAndRecover(
+                        envelope.origin.packageName, expectedWindowId
+                    )
+                    if (recovery == ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED) {
+                        pendingCommandIdentityByWindow[key] = commandIdentity
+                        conversationRecorder.startNewConversation(
+                            envelope.origin.packageName, System.currentTimeMillis()
+                        )
+                        lastCommandIdentityByWindow.remove(key)
+                        DiagnosticObserverStatus.recordObservation(
+                            envelope.origin.packageName, envelope.eventType, 0,
+                            System.currentTimeMillis(),
+                            "PRE_INSERT_CONTEXT_RECOVERY: NEW_CHAT_CLICKED; COMMAND_DEFERRED",
+                            textSource = "PRE_INSERT_RECOVERY"
+                        )
+                        schedulePendingCommand(key, CONTEXT_RECOVERY_SETTLE_DELAY_MS)
+                        return@Runnable
+                    }
+                }
+                pendingCommandIdentityByWindow.remove(key)
                 pendingCommandEnvelopes.remove(key)
                 if (preferences.masterEnabled()) {
                     composerInserter.targetWindowId = expectedWindowId
@@ -548,7 +574,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             pendingCommandIdentityByWindow[key] = identity
             pendingCommandEnvelopes[key] = envelope
             schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
-            "; COMMAND_SCHEDULED: IMMEDIATE"
+            "; COMMAND_SCHEDULED: DELAYED_1000MS"
         } else {
             lastCommandIdentityByWindow[key] = identity
             ""
@@ -602,7 +628,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val MAX_SCREEN_NODES = 3000
-        private const val COMMAND_EXECUTION_DELAY_MS = 0L
+        private const val COMMAND_EXECUTION_DELAY_MS = 1_000L
         private const val WINDOW_FOCUS_SETTLE_DELAY_MS = 100L
         private const val ORIGIN_WINDOW_RETRY_DELAY_MS = 1_000L
         private const val CONTEXT_RECOVERY_SETTLE_DELAY_MS = 1_000L
