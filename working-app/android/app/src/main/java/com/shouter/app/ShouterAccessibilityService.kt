@@ -27,10 +27,6 @@ class ShouterAccessibilityService : AccessibilityService() {
     private val duplicateLoggedIds = mutableSetOf<String>()
     private val autoFollow = AutoFollowController(this)
     private val status by lazy { getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE) }
-    private val profiles: Map<String, AppProfile> by lazy {
-        listOf(GptAndroidProfile(), GptWebProfile()).associateBy { it.packageName }
-    }
-
     override fun onServiceConnected() {
         super.onServiceConnected()
         activeInstance = this
@@ -67,7 +63,7 @@ class ShouterAccessibilityService : AccessibilityService() {
     private fun inspectWindow(window: AccessibilityWindowInfo) {
         val root = window.root ?: return
         val packageName = root.packageName?.toString() ?: return
-        val profile = profiles[packageName] ?: return
+        val profile = AppPluginRegistry.profileFor(this, packageName) ?: return
         val now = System.currentTimeMillis()
         when (packageName) {
             "com.openai.chatgpt" -> status.edit().putLong(ShouterState.GPT_ANDROID_SEEN, now).apply()
