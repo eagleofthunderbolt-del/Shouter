@@ -4,6 +4,7 @@ import org.hei.shouter.core.CommandDefinition
 import org.hei.shouter.core.CommandParseResult
 import org.hei.shouter.core.ShouterAction
 import org.hei.shouter.core.ShouterCommandParser
+import org.hei.shouter.core.TerminalDisposition
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -33,7 +34,9 @@ class ChatGptCommandEventBridgeTest {
             contentChangeTypes = 2,
             sourceText = "Earlier text\n//Shouter-NotifyOwner (Need help)",
             masterEnabled = true,
-            disclosureAccepted = true
+            disclosureAccepted = true,
+            responseCompletion = TerminalDisposition.CONFIRMED,
+            terminalFinality = TerminalDisposition.CONFIRMED
         )
         val recognized = result as CommandParseResult.Recognized
         assertEquals(ShouterAction.NOTIFY_OWNER, recognized.action)
@@ -51,7 +54,7 @@ class ChatGptCommandEventBridgeTest {
     }
 
     @Test fun ignoresWrongPackageAndUnsupportedEventType() {
-        assertNull(bridge.recognize("other.app", 2048, 2, "//Shouter-ImDeactivating", true, true))
+        assertNull(bridge.recognize("other.app", 2048, 2, "//Shouter-ImDeactivating", true, true, TerminalDisposition.CONFIRMED, TerminalDisposition.CONFIRMED))
         assertNull(bridge.recognize("com.openai.chatgpt", 32, 2, "//Shouter-ImDeactivating", true, true))
     }
 
@@ -72,7 +75,9 @@ class ChatGptCommandEventBridgeTest {
         val chatGpt = bridge.recognizeEnvelope(
             packageName = "com.openai.chatgpt", eventType = 16, contentChangeTypes = 0,
             sourceText = "//Shouter-NotifyOwner (from app)", masterEnabled = true,
-            disclosureAccepted = true, observedAtMillis = 1234L
+            disclosureAccepted = true, observedAtMillis = 1234L,
+            responseCompletion = TerminalDisposition.CONFIRMED,
+            terminalFinality = TerminalDisposition.CONFIRMED
         )!!
         assertEquals(org.hei.shouter.core.CommandOrigin.CHATGPT_ANDROID, chatGpt.origin)
         assertEquals(1234L, chatGpt.observedAtMillis)
@@ -82,15 +87,17 @@ class ChatGptCommandEventBridgeTest {
         val chrome = bridge.recognizeEnvelope(
             packageName = "com.android.chrome", eventType = 2048, contentChangeTypes = 2,
             sourceText = "//Shouter-NotifyButContinue (from browser)", masterEnabled = true,
-            disclosureAccepted = true, observedAtMillis = 5678L
+            disclosureAccepted = true, observedAtMillis = 5678L,
+            responseCompletion = TerminalDisposition.CONFIRMED,
+            terminalFinality = TerminalDisposition.CONFIRMED
         )!!
         assertEquals(org.hei.shouter.core.CommandOrigin.CHROME_ANDROID, chrome.origin)
         assertEquals(5678L, chrome.observedAtMillis)
     }
 
     @Test fun envelopeRejectsUnknownPackageAndDisabledGates() {
-        assertNull(bridge.recognizeEnvelope("other.app", 2048, 2, "//Shouter-ImDeactivating", true, true, 1L))
-        assertNull(bridge.recognizeEnvelope("com.android.chrome", 2048, 2, "//Shouter-ImDeactivating", false, true, 1L))
+        assertNull(bridge.recognizeEnvelope("other.app", 2048, 2, "//Shouter-ImDeactivating", true, true, 1L, TerminalDisposition.CONFIRMED, TerminalDisposition.CONFIRMED))
+        assertNull(bridge.recognizeEnvelope("com.android.chrome", 2048, 2, "//Shouter-ImDeactivating", false, true, 1L, TerminalDisposition.CONFIRMED, TerminalDisposition.CONFIRMED))
     }
 
     @Test fun recognizesCommandsFromChromeChangedNodeText() {
@@ -113,7 +120,7 @@ class ChatGptCommandEventBridgeTest {
 
     @Test fun masterAndDisclosureMustBothBeEnabled() {
         assertNull(bridge.recognize("com.openai.chatgpt", 2048, 2, "//Shouter-ImDeactivating", false, true))
-        assertNull(bridge.recognize("com.openai.chatgpt", 2048, 2, "//Shouter-ImDeactivating", true, false))
+        assertNull(bridge.recognize("com.openai.chatgpt", 2048, 2, "//Shouter-ImDeactivating", true, false, TerminalDisposition.CONFIRMED, TerminalDisposition.CONFIRMED))
     }
 
     @Test fun rejectsMissingAndOversizedSourceText() {
@@ -124,7 +131,7 @@ class ChatGptCommandEventBridgeTest {
     @Test fun parserStillIgnoresQuotedFencedAndOrdinaryText() {
         assertEquals(
             CommandParseResult.NoCommand,
-            bridge.recognize("com.openai.chatgpt", 2048, 2, "> > //Shouter-NotifyOwner (quoted)", true, true)
+            bridge.recognize("com.openai.chatgpt", 2048, 2, "> > //Shouter-NotifyOwner (quoted)", true, true, TerminalDisposition.CONFIRMED, TerminalDisposition.CONFIRMED)
         )
         assertEquals(
             CommandParseResult.NoCommand,
@@ -144,7 +151,9 @@ class ChatGptCommandEventBridgeTest {
             2,
             "//Shouter-NotifyOwner (missing",
             true,
-            true
+            true,
+            TerminalDisposition.CONFIRMED,
+            TerminalDisposition.CONFIRMED
         )
         assertTrue(result is CommandParseResult.Rejected)
     }
