@@ -10,6 +10,7 @@ import org.hei.shouter.core.*
 
 /** Text-only command ingress with origin-scoped composer send and Android notification effects. */
 class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
+    @Volatile private var serviceActive = true
     private lateinit var preferences: ShouterRuntimePreferences
     private var autoFollowController: AutoFollowController? = null
     private val screenInspectionHandler = Handler(Looper.getMainLooper())
@@ -44,6 +45,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             textSource = "COMPOSER_TARGET_METADATA",
             bypassDelay = true
         )
+    }, canSend = {
+        serviceActive && ::preferences.isInitialized && preferences.masterEnabled()
     }) }
     private val effectCoordinator by lazy { ShouterEffectCoordinator(
         parser,
@@ -666,6 +669,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         return super.onUnbind(intent)
     }
     override fun onDestroy() {
+        serviceActive = false
         autoFollowController?.cancel()
         stopPeriodicScreenInspection()
         DiagnosticObserverStatus.serviceConnected = false
