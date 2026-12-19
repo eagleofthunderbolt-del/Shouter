@@ -20,7 +20,10 @@ class GptWebCommandObservation internal constructor(
     fun toTerminalCommandObservation(): TerminalCommandObservation =
         TerminalCommandObservation(
             source = ShouterObservationSource.GPT_WEB,
-            assistantMessageText = snapshot.text
+            assistantMessageText = snapshot.text,
+            responseCompletion = TerminalDisposition.NOT_CONFIRMED,
+            terminalFinality = TerminalDisposition.NOT_CONFIRMED,
+            snapshotComplete = false
         )
 }
 
@@ -31,7 +34,10 @@ class ChatGptAndroidCommandObservation internal constructor(
     fun toTerminalCommandObservation(): TerminalCommandObservation =
         TerminalCommandObservation(
             source = ShouterObservationSource.CHATGPT_ANDROID,
-            assistantMessageText = snapshot.text
+            assistantMessageText = snapshot.text,
+            responseCompletion = TerminalDisposition.NOT_CONFIRMED,
+            terminalFinality = TerminalDisposition.NOT_CONFIRMED,
+            snapshotComplete = false
         )
 }
 
