@@ -247,6 +247,9 @@ class MainActivity : Activity() {
         val webReport = prefs.getString(
             ShouterState.UI_INSPECTION_PREFIX + "com.android.chrome", null
         )
+        val viaReport = prefs.getString(
+            ShouterState.UI_INSPECTION_PREFIX + "mark.via.gp", null
+        )
         return buildString {
             appendLine("SHOUTER UI INSPECTION")
             appendLine("Only control metadata is collected. Accessibility node text is never included.")
@@ -255,7 +258,10 @@ class MainActivity : Activity() {
             appendLine(androidReport ?: "No inspection captured yet. Open ChatGPT Android while Shouter monitoring is running.")
             appendLine()
             appendLine("===== GPT WEB (CHROME) =====")
-            append(webReport ?: "No inspection captured yet. Open ChatGPT in Chrome while Shouter monitoring is running.")
+            appendLine(webReport ?: "No inspection captured yet. Open ChatGPT in Chrome while Shouter monitoring is running.")
+            appendLine()
+            appendLine("===== GPT WEB (VIA BROWSER) =====")
+            append(viaReport ?: "No inspection captured yet. Open ChatGPT in Via Browser while Shouter monitoring is running.")
         }
     }
 
