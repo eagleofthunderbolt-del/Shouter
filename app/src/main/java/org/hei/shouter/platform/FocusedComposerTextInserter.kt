@@ -3,7 +3,8 @@ package org.hei.shouter.platform
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.os.Bundle
-import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityNodeInfo
 import org.hei.shouter.core.CommandOrigin
 import org.hei.shouter.core.canReuseComposerDraft
@@ -24,8 +25,7 @@ internal class FocusedComposerTextInserter(
     /** Exact Android accessibility window ID captured with the command snapshot. */
     @Volatile var targetWindowId: Int = -1
 
-    private fun targetRoot(packageName: String): AccessibilityNodeInfo? {
-        val expectedId = targetWindowId
+    private fun targetRoot(packageName: String, expectedId: Int = targetWindowId): AccessibilityNodeInfo? {
         if (expectedId < 0) {
             val active = runCatching { service.rootInActiveWindow }.getOrNull()
             if (active?.packageName?.toString() == packageName) return active
@@ -50,8 +50,6 @@ internal class FocusedComposerTextInserter(
     override fun requestTextInsertion(text: String, origin: CommandOrigin): ComposerRequestOutcome {
         var initialRoot: AccessibilityNodeInfo? = null
         val initialEditors = mutableListOf<AccessibilityNodeInfo>()
-        var freshRoot: AccessibilityNodeInfo? = null
-        val freshEditors = mutableListOf<AccessibilityNodeInfo>()
         return try {
             initialRoot = targetRoot(origin.packageName)
                 ?: return ComposerRequestOutcome.ROOT_UNAVAILABLE
@@ -88,40 +86,49 @@ internal class FocusedComposerTextInserter(
                 }
             }
 
-            // Let ChatGPT/Chrome apply ACTION_SET_TEXT and redraw before reading
-            // a fresh accessibility tree for the Send control.
-            diagnostic("COMPOSER_UPDATE_WAIT package=${origin.packageName} delayMs=$COMPOSER_UPDATE_DELAY_MS")
-            SystemClock.sleep(COMPOSER_UPDATE_DELAY_MS)
-
-            // Reacquire the same originating window after the UI redraw. Do not use
-            // rootInActiveWindow here: it may belong to a completely different app.
-            freshRoot = targetRoot(origin.packageName)
-                ?: return ComposerRequestOutcome.INSERTION_FAILED
-            if (freshRoot.packageName?.toString() != origin.packageName) {
-                return ComposerRequestOutcome.ORIGIN_WINDOW_MISMATCH
-            }
-            collectEditableNodes(freshRoot, origin.packageName, freshEditors)
-            // Record the post-delay snapshot for diagnostics, but do not block Send
-            // on an accessibility text echo that ChatGPT/Chrome may omit.
-            val matchingDrafts = freshEditors.count { composerText(it, origin.packageName) == text }
-            diagnostic("POST_INSERT_DRAFT_MATCHES package=${origin.packageName} count=$matchingDrafts editors=${freshEditors.size}")
-
-            // Search the same fresh tree. A labelled TextView may sit inside the
-            // actual clickable Button, so resolve the nearest clickable ancestor.
-            when (clickFreshSendControl(freshRoot, origin.packageName)) {
-                FreshSendResult.CLICK_DISPATCHED -> ComposerRequestOutcome.SEND_ACTION_DISPATCHED
-                FreshSendResult.AMBIGUOUS -> ComposerRequestOutcome.SEND_CONTROL_AMBIGUOUS
-                FreshSendResult.NOT_FOUND -> ComposerRequestOutcome.SEND_CONTROL_NOT_FOUND
-                FreshSendResult.CLICK_FAILED -> ComposerRequestOutcome.SEND_FAILED
-            }
+            // Return to the service event loop immediately. The delayed continuation
+            // reacquires the originating window and Send control after the UI redraw;
+            // no AccessibilityNodeInfo is retained across the delay.
+            val expectedWindowId = targetWindowId
+            diagnostic("COMPOSER_UPDATE_WAIT_SCHEDULED package=${origin.packageName} delayMs=$COMPOSER_UPDATE_DELAY_MS windowId=$expectedWindowId")
+            Handler(Looper.getMainLooper()).postDelayed({
+                sendFromFreshWindow(text, origin, expectedWindowId)
+            }, COMPOSER_UPDATE_DELAY_MS)
+            ComposerRequestOutcome.SEND_ACTION_SCHEDULED
         } catch (_: RuntimeException) {
             ComposerRequestOutcome.FAILED
         } finally {
             initialEditors.forEach { runCatching { it.recycle() } }
-            freshEditors.forEach { runCatching { it.recycle() } }
             initialRoot?.recycle()
-            freshRoot?.recycle()
         }
+    }
+
+    /** Runs on the main looper after the composer has had time to redraw. */
+    private fun sendFromFreshWindow(text: String, origin: CommandOrigin, expectedWindowId: Int) {
+        var root: AccessibilityNodeInfo? = null
+        val editors = mutableListOf<AccessibilityNodeInfo>()
+        val result = try {
+            root = targetRoot(origin.packageName, expectedWindowId)
+                ?: return diagnostic("DELAYED_SEND_RESULT package=${origin.packageName} result=ROOT_UNAVAILABLE windowId=$expectedWindowId")
+            if (root.packageName?.toString() != origin.packageName) {
+                return diagnostic("DELAYED_SEND_RESULT package=${origin.packageName} result=ORIGIN_WINDOW_MISMATCH windowId=$expectedWindowId")
+            }
+            collectEditableNodes(root, origin.packageName, editors)
+            val matchingDrafts = editors.count { composerText(it, origin.packageName) == text }
+            diagnostic("POST_INSERT_DRAFT_MATCHES package=${origin.packageName} count=$matchingDrafts editors=${editors.size}")
+            when (clickFreshSendControl(root, origin.packageName)) {
+                FreshSendResult.CLICK_DISPATCHED -> "SEND_ACTION_DISPATCHED"
+                FreshSendResult.AMBIGUOUS -> "SEND_CONTROL_AMBIGUOUS"
+                FreshSendResult.NOT_FOUND -> "SEND_CONTROL_NOT_FOUND"
+                FreshSendResult.CLICK_FAILED -> "SEND_FAILED"
+            }
+        } catch (_: RuntimeException) {
+            "FAILED"
+        } finally {
+            editors.forEach { runCatching { it.recycle() } }
+            root?.recycle()
+        }
+        diagnostic("DELAYED_SEND_RESULT package=${origin.packageName} result=$result windowId=$expectedWindowId")
     }
 
     /** Logs only accessibility metadata, never composer text or page content. */
