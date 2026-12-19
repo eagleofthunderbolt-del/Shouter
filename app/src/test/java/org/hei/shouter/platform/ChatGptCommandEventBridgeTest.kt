@@ -13,8 +13,7 @@ class ChatGptCommandEventBridgeTest {
         CommandDefinition("Shouter-NotifyButContinue", ShouterAction.NOTIFY_BUT_CONTINUE)
     ))
     private val bridge = ChatGptCommandEventBridge(
-        parser, setOf("com.openai.chatgpt", "com.android.chrome"),
-        2048, 0, 16, 100
+        parser, setOf("com.openai.chatgpt", "com.android.chrome"), 2048, 0, 16, 100
     )
 
     private fun recognize(
@@ -28,9 +27,8 @@ class ChatGptCommandEventBridgeTest {
         finality: TerminalDisposition = TerminalDisposition.CONFIRMED
     ) = bridge.recognize(pkg, type, flags, text, master, disclosure, completion, finality)
 
-    @Test fun recognizesOneEligibleNodeOnlyWhenBothTerminalDispositionsAreConfirmed() {
-        val result = recognize(text = "Earlier text\n//Shouter-NotifyOwner (Need help)")
-        val command = result as CommandParseResult.Recognized
+    @Test fun recognizesOnlyWhenBothTerminalDispositionsAreConfirmed() {
+        val command = recognize(text = "Earlier text\n//Shouter-NotifyOwner (Need help)") as CommandParseResult.Recognized
         assertEquals(ShouterAction.NOTIFY_OWNER, command.action)
         assertEquals("Need help", command.payload)
         assertNull(recognize(completion = TerminalDisposition.NOT_CONFIRMED))
@@ -42,9 +40,9 @@ class ChatGptCommandEventBridgeTest {
         for (flags in listOf(0, 1, 2, 4)) assertTrue(recognize(flags = flags) is CommandParseResult.Recognized)
     }
 
-    @Test fun acceptsViewTextChangedEventWithoutWindowContentFlags() {
-        val result = recognize(type = 16, flags = 0, text = "//Shouter-NotifyOwner (view text event)")
-        assertEquals("view text event", (result as CommandParseResult.Recognized).payload)
+    @Test fun acceptsViewTextChangedEvents() {
+        val command = recognize(type = 16, flags = 0, text = "//Shouter-NotifyOwner (view text event)") as CommandParseResult.Recognized
+        assertEquals("view text event", command.payload)
     }
 
     @Test fun rejectsWrongPackageUnsupportedEventAndDisabledGates() {
@@ -54,7 +52,7 @@ class ChatGptCommandEventBridgeTest {
         assertNull(recognize(disclosure = false))
     }
 
-    @Test fun envelopePreservesOriginAndMetadataOnlyAfterConfirmation() {
+    @Test fun envelopePreservesOriginAndMetadata() {
         val app = bridge.recognizeEnvelope(
             "com.openai.chatgpt", 16, 0, "//Shouter-NotifyOwner (from app)",
             true, true, 1234L, TerminalDisposition.CONFIRMED, TerminalDisposition.CONFIRMED
