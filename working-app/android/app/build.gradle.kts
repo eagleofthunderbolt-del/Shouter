@@ -13,11 +13,11 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.shouter.app"
+        applicationId = "com.shouter.pluginhost"
         minSdk = 26
         targetSdk = 32
-        versionCode = 6
-        versionName = "0.6.0"
+        versionCode = 1
+        versionName = "1.0.0"
     }
 
     signingConfigs {
