@@ -4,6 +4,7 @@ import org.hei.shouter.core.CommandParseResult
 import org.hei.shouter.core.ShouterCommandParser
 import org.hei.shouter.core.CommandEnvelope
 import org.hei.shouter.core.CommandOrigin
+import org.hei.shouter.core.TerminalDisposition
 
 /**
  * Minimal text-only ingress for one changed accessibility node.
@@ -30,9 +31,14 @@ internal class ChatGptCommandEventBridge(
         contentChangeTypes: Int,
         sourceText: CharSequence?,
         masterEnabled: Boolean,
-        disclosureAccepted: Boolean
+        disclosureAccepted: Boolean,
+        responseCompletion: TerminalDisposition,
+        terminalFinality: TerminalDisposition
     ): CommandParseResult? {
         if (!masterEnabled || !disclosureAccepted) return null
+        if (responseCompletion != TerminalDisposition.CONFIRMED ||
+            terminalFinality != TerminalDisposition.CONFIRMED
+        ) return null
         if (packageName !in expectedPackages) return null
         if (eventType != expectedEventType && eventType != additionalExpectedEventType) return null
         if (eventType == expectedEventType && requiredContentChangeType != 0 &&
@@ -56,10 +62,12 @@ internal class ChatGptCommandEventBridge(
         sourceText: CharSequence?,
         masterEnabled: Boolean,
         disclosureAccepted: Boolean,
-        observedAtMillis: Long
+        observedAtMillis: Long,
+        responseCompletion: TerminalDisposition,
+        terminalFinality: TerminalDisposition
     ): CommandEnvelope? {
         val origin = CommandOrigin.fromPackageName(packageName) ?: return null
-        val parsed = recognize(packageName, eventType, contentChangeTypes, sourceText, masterEnabled, disclosureAccepted)
+        val parsed = recognize(packageName, eventType, contentChangeTypes, sourceText, masterEnabled, disclosureAccepted, responseCompletion, terminalFinality)
             ?: return null
         return CommandEnvelope(parsed, origin, observedAtMillis, eventType)
     }
