@@ -510,7 +510,28 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             return
         }
         val now = System.currentTimeMillis()
-        if (parser.parseBottommost(snapshot) is CommandParseResult.Recognized) {
+        // ChatGPT exposes a conversation containing both user and assistant messages.
+        // Never parse that flattened history: attribute command text to the newest
+        // user-authored message first. If the accessibility tree does not expose
+        // authorship, fail closed rather than executing an assistant echo.
+        val commandSnapshot = if (packageName == DiagnosticObservationGate.CHATGPT_PACKAGE) {
+            val attributed = extractLatestChatGptUserMessage(root)
+            if (attributed.text.isNullOrBlank()) {
+                if (parser.parseBottommost(snapshot) is CommandParseResult.Recognized) {
+                    DiagnosticObserverStatus.recordObservation(
+                        packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0, now,
+                        "COMMAND_IGNORED: CHATGPT_USER_AUTHOR_NOT_IDENTIFIED userMarkers=${attributed.userMarkers} assistantMarkers=${attributed.assistantMarkers}",
+                        observedText = snapshot,
+                        textSource = "CHATGPT_MESSAGE_ATTRIBUTION",
+                        bypassDelay = true
+                    )
+                }
+                return
+            }
+            attributed.text
+        } else snapshot
+
+        if (parser.parseBottommost(commandSnapshot) is CommandParseResult.Recognized) {
             val structure = describeCommandNodeStructure(root)
             DiagnosticObserverStatus.recordObservation(
                 packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0, now,
@@ -519,10 +540,107 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 bypassDelay = true
             )
         }
-        val result = processObservedEnvelope(
-            packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0, now, text,
-            textSource = "PERIODIC_WINDOW_TREE",
+        processObservedEnvelope(
+            packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0, now, commandSnapshot,
+            textSource = if (packageName == DiagnosticObservationGate.CHATGPT_PACKAGE)
+                "CHATGPT_LATEST_USER_MESSAGE" else "PERIODIC_WINDOW_TREE",
             windowId = windowId
+        )
+    }
+
+    private data class AttributedChatGptMessage(
+        val text: String?,
+        val userMarkers: Int,
+        val assistantMarkers: Int
+    )
+
+    private enum class ChatGptMessageAuthor { USER, ASSISTANT }
+
+    /**
+     * Walks accessibility nodes in visual/tree order and tracks explicit message
+     * author markers. Each new user marker starts a fresh candidate message;
+     * assistant markers close it. Unlabelled conversation text is never eligible.
+     */
+    private fun extractLatestChatGptUserMessage(root: AccessibilityNodeInfo): AttributedChatGptMessage {
+        var activeAuthor: ChatGptMessageAuthor? = null
+        var userMarkers = 0
+        var assistantMarkers = 0
+        val latestUserText = StringBuilder()
+
+        fun classifyAuthor(node: AccessibilityNodeInfo, text: String?, description: String?, viewId: String?): ChatGptMessageAuthor? {
+            val id = viewId.orEmpty().lowercase(java.util.Locale.ROOT)
+            if (!node.isEditable) {
+                if (id.contains("user_message") || id.contains("message_user") ||
+                    id.contains("outgoing_message") || id.contains("human_message")) {
+                    return ChatGptMessageAuthor.USER
+                }
+                if (id.contains("assistant_message") || id.contains("message_assistant") ||
+                    id.contains("incoming_message") || id.contains("bot_message") ||
+                    id.contains("model_message")) {
+                    return ChatGptMessageAuthor.ASSISTANT
+                }
+            }
+            val labels = listOf(text.orEmpty(), description.orEmpty()).map {
+                it.trim().lowercase(java.util.Locale.ROOT).replace(Regex("\\s+"), " ")
+            }
+            if (labels.any { it in setOf("you", "you said", "user", "user message", "your message", "sent by you") ||
+                    it.startsWith("you said:") || it.startsWith("user message:") }) {
+                return ChatGptMessageAuthor.USER
+            }
+            if (labels.any { it in setOf("chatgpt", "chatgpt said", "assistant", "assistant message", "chatgpt response", "assistant response") ||
+                    it.startsWith("chatgpt said:") || it.startsWith("assistant message:") }) {
+                return ChatGptMessageAuthor.ASSISTANT
+            }
+            return null
+        }
+
+        fun appendCandidate(value: String?) {
+            val candidate = value?.trim().orEmpty()
+            if (activeAuthor == ChatGptMessageAuthor.USER && candidate.isNotBlank()) {
+                if (latestUserText.isNotEmpty()) latestUserText.append('\\n')
+                latestUserText.append(candidate)
+            }
+        }
+
+        fun visit(node: AccessibilityNodeInfo, depth: Int) {
+            if (depth > 100) return
+            try {
+                val nodeText = runCatching { node.text?.toString() }.getOrNull()
+                val description = runCatching { node.contentDescription?.toString() }.getOrNull()
+                val viewId = runCatching { node.viewIdResourceName }.getOrNull()
+                when (classifyAuthor(node, nodeText, description, viewId)) {
+                    ChatGptMessageAuthor.USER -> {
+                        activeAuthor = ChatGptMessageAuthor.USER
+                        userMarkers++
+                        latestUserText.setLength(0)
+                    }
+                    ChatGptMessageAuthor.ASSISTANT -> {
+                        activeAuthor = ChatGptMessageAuthor.ASSISTANT
+                        assistantMarkers++
+                    }
+                    null -> Unit
+                }
+
+                // Parent nodes often repeat all descendant text. Read only leaf text
+                // to avoid duplicate content and accidental role/menu aggregation.
+                if (node.childCount == 0 && !runCatching { node.isEditable }.getOrDefault(false)) {
+                    appendCandidate(nodeText)
+                    if (description != nodeText) appendCandidate(description)
+                }
+                for (index in 0 until node.childCount) {
+                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
+                    try { visit(child, depth + 1) } finally { releaseSourceNode(child) }
+                }
+            } catch (_: RuntimeException) {
+                // A stale node is skipped; missing attribution remains fail-closed.
+            }
+        }
+
+        visit(root, 0)
+        return AttributedChatGptMessage(
+            latestUserText.toString().takeIf { it.isNotBlank() },
+            userMarkers,
+            assistantMarkers
         )
     }
 
