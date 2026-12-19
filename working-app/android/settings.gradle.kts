@@ -2,3 +2,6 @@ pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal()
 dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
 rootProject.name = "Shouter"
 include(":app", ":core", ":plugin-gpt-android", ":plugin-gpt-web")
+
+project(":plugin-gpt-android").projectDir = file("plugins/plugin-gpt-android")
+project(":plugin-gpt-web").projectDir = file("plugins/plugin-gpt-web")
