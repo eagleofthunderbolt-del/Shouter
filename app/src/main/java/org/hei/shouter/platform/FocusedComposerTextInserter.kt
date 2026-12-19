@@ -206,16 +206,17 @@ internal class FocusedComposerTextInserter(
         else -> null
     }
 
-    /** The native app should expose one focused or explicitly labelled composer. */
+    /** Native ChatGPT can expose more than one editable node; the lowest one is the composer. */
     private fun selectChatGptEditor(editors: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
-        val focused = editors.filter { runCatching { it.isFocused }.getOrDefault(false) }
-        if (focused.size == 1) return focused.single()
-        if (focused.size > 1) return null
-
-        val hinted = editors.filter(::hasComposerHint)
-        if (hinted.size == 1) return hinted.single()
-        if (hinted.size > 1) return null
-        return editors.singleOrNull()
+        if (editors.size == 1) return editors.single()
+        val positions = editors.mapIndexedNotNull { index, editor ->
+            val bounds = Rect()
+            if (runCatching { editor.getBoundsInScreen(bounds) }.isSuccess && !bounds.isEmpty) {
+                ComposerEditorPosition(index, bounds.bottom, bounds.centerY())
+            } else null
+        }
+        val selectedIndex = ComposerEditorSelectionPolicy.bottommostIndex(positions) ?: return null
+        return editors.getOrNull(selectedIndex)
     }
 
     /**
