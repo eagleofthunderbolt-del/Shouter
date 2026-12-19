@@ -98,6 +98,14 @@ class MainActivity : Activity() {
                 Toast.makeText(this@MainActivity, if (checked) "GPT Web plugin enabled" else "GPT Web plugin disabled", Toast.LENGTH_SHORT).show()
             }
         }
+        val viaBrowserPlugin = Switch(this).apply {
+            text = "GPT Web (Via Browser) plugin"
+            isChecked = AppPluginRegistry.isEnabled(this@MainActivity, "via_browser")
+            setOnCheckedChangeListener { _, checked ->
+                AppPluginRegistry.setEnabled(this@MainActivity, "via_browser", checked)
+                Toast.makeText(this@MainActivity, if (checked) "Via Browser plugin enabled" else "Via Browser plugin disabled", Toast.LENGTH_SHORT).show()
+            }
+        }
         val batteryButton = Button(this).apply {
             text = "Allow unrestricted battery"
             setOnClickListener { requestBatteryExemption() }
@@ -159,6 +167,7 @@ class MainActivity : Activity() {
             addView(pluginHeading)
             addView(gptAndroidPlugin)
             addView(gptWebPlugin)
+            addView(viaBrowserPlugin)
             addView(batteryButton)
             addView(samsungNeverSleep)
             addView(testPrompt)

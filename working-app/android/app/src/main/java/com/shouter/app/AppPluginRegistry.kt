@@ -8,7 +8,8 @@ object AppPluginRegistry {
 
     val descriptors = listOf(
         Descriptor("gpt_android", "GPT Android", "com.openai.chatgpt"),
-        Descriptor("gpt_web", "GPT Web (Chrome)", "com.android.chrome")
+        Descriptor("gpt_web", "GPT Web (Chrome)", "com.android.chrome"),
+        Descriptor("via_browser", "GPT Web (Via Browser)", "mark.via.gp")
     )
 
     private fun preferenceKey(id: String) = "plugin_enabled_$id"
@@ -28,6 +29,7 @@ object AppPluginRegistry {
         return when (descriptor.id) {
             "gpt_android" -> GptAndroidProfile()
             "gpt_web" -> GptWebProfile()
+            "via_browser" -> ViaBrowserProfile()
             else -> null
         }
     }

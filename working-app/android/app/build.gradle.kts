@@ -50,4 +50,5 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":plugin-gpt-android"))
     implementation(project(":plugin-gpt-web"))
+    implementation(project(":plugin-via-browser"))
 }
