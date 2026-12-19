@@ -1,7 +1,7 @@
 package org.hei.shouter.core
 
 /** Platform identity is fixed by the typed adapter result, not caller metadata. */
-enum class ShouterObservationSource { GPT_WEB, CHATGPT_ANDROID, TEST }
+enum class ShouterObservationSource { GPT_WEB, CHATGPT_ANDROID, CHROME_ANDROID, TEST }
 
 enum class TerminalDisposition { CONFIRMED, NOT_CONFIRMED, AMBIGUOUS }
 
