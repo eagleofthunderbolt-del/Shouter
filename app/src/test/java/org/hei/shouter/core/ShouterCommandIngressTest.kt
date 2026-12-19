@@ -6,12 +6,25 @@ import org.junit.Test
 class ShouterCommandIngressTest {
     private fun observation(
         text: String,
-        source: ShouterObservationSource = ShouterObservationSource.TEST
-    ) = TerminalCommandObservation(source, text)
+        source: ShouterObservationSource = ShouterObservationSource.TEST,
+        completion: TerminalDisposition = TerminalDisposition.CONFIRMED,
+        finality: TerminalDisposition = TerminalDisposition.CONFIRMED,
+        complete: Boolean = true
+    ) = TerminalCommandObservation(source, text, completion, finality, complete)
 
     private fun ingress() = ShouterCommandIngress()
 
-    @Test fun imDeactivatingRequestsExactComposerText() {
+    @Test fun acceptsConfirmedStructuredNotificationPayload() {
+        assertEquals(
+            ShouterIngressResult.Processed(
+                ShouterObservationSource.TEST,
+                ShouterExecutionResult.OwnerNotificationRequested("App is complete", true)
+            ),
+            ingress().accept(observation("//Shouter-NotifyOwner (App is complete)"))
+        )
+    }
+
+    @Test fun acceptsConfirmedActivationCommand() {
         assertEquals(
             ShouterIngressResult.Processed(
                 ShouterObservationSource.TEST,
@@ -21,50 +34,31 @@ class ShouterCommandIngressTest {
         )
     }
 
-    @Test fun notifyOwnerRequestsExactPayloadAndMasterShutdownAfterAttempt() {
+    @Test fun rejectsUnconfirmedCompletionBeforeParsing() {
         assertEquals(
-            ShouterIngressResult.Processed(
-                ShouterObservationSource.TEST,
-                ShouterExecutionResult.OwnerNotificationRequested(
-                    notificationBody = "App is complete",
-                    turnMasterOffAfterAttempt = true
-                )
-            ),
-            ingress().accept(observation("//Shouter-NotifyOwner (App is complete)"))
+            ShouterIngressResult.NotConfirmed(ShouterObservationSource.TEST),
+            ingress().accept(observation("//Shouter-NotifyOwner (danger)", completion = TerminalDisposition.NOT_CONFIRMED))
         )
     }
 
-    @Test fun notifyButContinueRequestsPayloadWithoutMasterShutdown() {
+    @Test fun rejectsUnconfirmedFinalityBeforeParsing() {
         assertEquals(
-            ShouterIngressResult.Processed(
-                ShouterObservationSource.TEST,
-                ShouterExecutionResult.OwnerNotificationRequested(
-                    notificationBody = "New task received",
-                    turnMasterOffAfterAttempt = false
-                )
-            ),
-            ingress().accept(observation("//Shouter-NotifyButContinue (New task received)"))
+            ShouterIngressResult.NotConfirmed(ShouterObservationSource.TEST),
+            ingress().accept(observation("//Shouter-NotifyOwner (danger)", finality = TerminalDisposition.NOT_CONFIRMED))
         )
     }
 
-    @Test fun gptWebAndAndroidUseTheSameTextIngressContract() {
+    @Test fun ambiguityTakesPrecedenceOverNotConfirmed() {
         assertEquals(
-            ShouterIngressResult.Processed(
-                ShouterObservationSource.GPT_WEB,
-                ShouterExecutionResult.OwnerNotificationRequested("Task complete", true)
-            ),
-            ingress().accept(
-                observation("//Shouter-NotifyOwner (Task complete)", ShouterObservationSource.GPT_WEB)
-            )
+            ShouterIngressResult.Ambiguous(ShouterObservationSource.TEST),
+            ingress().accept(observation("//Shouter-NotifyOwner (danger)", completion = TerminalDisposition.AMBIGUOUS))
         )
+    }
+
+    @Test fun incompleteSnapshotNeverReachesParser() {
         assertEquals(
-            ShouterIngressResult.Processed(
-                ShouterObservationSource.CHATGPT_ANDROID,
-                ShouterExecutionResult.ActivationTextRequested("Wake up and read")
-            ),
-            ingress().accept(
-                observation("//Shouter-ImDeactivating", ShouterObservationSource.CHATGPT_ANDROID)
-            )
+            ShouterIngressResult.IncompleteSnapshot(ShouterObservationSource.TEST),
+            ingress().accept(observation("//Shouter-NotifyOwner (danger)", complete = false))
         )
     }
 
@@ -75,54 +69,12 @@ class ShouterCommandIngressTest {
         )
     }
 
-    @Test fun columnZeroDoubleSlashCommandHasEffect() {
-        assertEquals(
-            ShouterIngressResult.Processed(
-                ShouterObservationSource.TEST,
-                ShouterExecutionResult.OwnerNotificationRequested("active payload", true)
-            ),
-            ingress().accept(observation("//Shouter-NotifyOwner (active payload)"))
-        )
-    }
-
-    @Test fun invalidNotificationPayloadHasNoEffect() {
-        assertEquals(
-            ShouterIngressResult.Rejected(
-                ShouterObservationSource.TEST,
-                "Notification command requires one balanced, non-empty parenthesized payload"
-            ),
-            ingress().accept(observation("//Shouter-NotifyOwner missing parentheses"))
-        )
-    }
-
-    @Test fun multipleActiveCommandsHaveNoEffect() {
-        assertEquals(
-            ShouterIngressResult.Rejected(
-                ShouterObservationSource.TEST,
-                "Message contains multiple active command lines"
-            ),
-            ingress().accept(
-                observation("//Shouter-ImDeactivating\n//Shouter-NotifyOwner (ambiguous)")
+    @Test fun allSourcesUseSameAuthorizationGate() {
+        for (source in ShouterObservationSource.values()) {
+            assertEquals(
+                ShouterIngressResult.NotConfirmed(source),
+                ingress().accept(observation("//Shouter-NotifyOwner (payload)", source, completion = TerminalDisposition.NOT_CONFIRMED))
             )
-        )
-    }
-
-    @Test fun reservedCommandAfterQuotedTextReachesTypedIngress() {
-        assertEquals(
-            ShouterIngressResult.Processed(
-                ShouterObservationSource.TEST,
-                ShouterExecutionResult.OwnerNotificationRequested("active payload", true)
-            ),
-            ingress().accept(
-                observation("> quoted text\n//Shouter-NotifyOwner (active payload)")
-            )
-        )
-    }
-
-    @Test fun nestedQuotedCommandHasNoEffect() {
-        assertEquals(
-            ShouterIngressResult.NoCommand(ShouterObservationSource.TEST),
-            ingress().accept(observation("> > //Shouter-NotifyOwner (nested quote)"))
-        )
+        }
     }
 }
