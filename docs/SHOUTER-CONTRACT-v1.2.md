@@ -69,7 +69,7 @@ Vectors V01-V16 are retained from v1.1, subject to the explicit V09 change below
 | V07 | Terminal-finality disposition `AMBIGUOUS` | `AMBIGUOUS`; no action |
 | V08 | Confirmed ordinary response text | `NO_COMMAND` |
 | V09 | Confirmed response with a command token followed by trailing prose | `REJECTED`; malformed command-like content, no action (changed from v1.1) |
-| V10 | Confirmed command attached directly to body without whitespace | `NO_COMMAND` / parser rejection; no action |
+| V10 | Confirmed command attached directly to body without required whitespace separation | `REJECTED`; malformed command-like content, no action |
 | V11 | Owner pause active; no explicit clearance; any command arrives | `SUPPRESSED_WHILE_PAUSED`; pause remains active |
 | V12 | Owner pause active; `NotifyButContinue` arrives without explicit clearance | Suppressed; it neither enters nor clears pause |
 | V13 | Explicit Owner clearance is consumed | Pause exits once; next confirmed command may execute |
