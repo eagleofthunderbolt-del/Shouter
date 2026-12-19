@@ -597,7 +597,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         fun appendCandidate(value: String?) {
             val candidate = value?.trim().orEmpty()
             if (activeAuthor == ChatGptMessageAuthor.USER && candidate.isNotBlank()) {
-                if (latestUserText.isNotEmpty()) latestUserText.append('\\n')
+                if (latestUserText.isNotEmpty()) latestUserText.append('\n')
                 latestUserText.append(candidate)
             }
         }
