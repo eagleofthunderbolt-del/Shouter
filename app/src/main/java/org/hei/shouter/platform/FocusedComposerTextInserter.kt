@@ -3,6 +3,7 @@ package org.hei.shouter.platform
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import org.hei.shouter.core.CommandOrigin
 import org.hei.shouter.core.canReuseComposerDraft
@@ -20,9 +21,6 @@ internal class FocusedComposerTextInserter(
     private val service: AccessibilityService,
     private val diagnostic: (String) -> Unit = {}
 ) : ShouterOriginAwareComposerPort {
-    private data class PendingSend(val text: String, val transcriptContainedTextBeforeClick: Boolean)
-    private val pendingSendByPackage = mutableMapOf<String, PendingSend>()
-
     /** Exact Android accessibility window ID captured with the command snapshot. */
     @Volatile var targetWindowId: Int = -1
 
@@ -76,21 +74,6 @@ internal class FocusedComposerTextInserter(
             diagnostic("COMPOSER_FOCUS_SKIPPED package=${origin.packageName} reason=KEEP_IME_CLOSED")
 
             val existingText = composerText(target, origin.packageName)
-            val pendingSend = pendingSendByPackage[origin.packageName]
-            if (pendingSend?.text == text) {
-                if (existingText.isNullOrEmpty()) {
-                    if (isSendConfirmedAfterClick(text, origin, pendingSend.transcriptContainedTextBeforeClick)) {
-                        pendingSendByPackage.remove(origin.packageName)
-                        return ComposerRequestOutcome.SEND_ACTION_DISPATCHED
-                    }
-                    return ComposerRequestOutcome.SEND_NOT_CONFIRMED
-                }
-                if (canReuseComposerDraft(existingText, text)) {
-                    // A previous click was dispatched. Do not click again while the
-                    // same draft remains visible, since that could submit twice.
-                    return ComposerRequestOutcome.SEND_NOT_CONFIRMED
-                }
-            }
             if (!existingText.isNullOrEmpty() && !canReuseComposerDraft(existingText, text)) {
                 return ComposerRequestOutcome.COMPOSER_NOT_EMPTY
             }
@@ -104,6 +87,11 @@ internal class FocusedComposerTextInserter(
                     return ComposerRequestOutcome.INSERTION_FAILED
                 }
             }
+
+            // Let ChatGPT/Chrome apply ACTION_SET_TEXT and redraw before reading
+            // a fresh accessibility tree for the Send control.
+            diagnostic("COMPOSER_UPDATE_WAIT package=${origin.packageName} delayMs=$COMPOSER_UPDATE_DELAY_MS")
+            SystemClock.sleep(COMPOSER_UPDATE_DELAY_MS)
 
             // Reacquire the same originating window after the UI redraw. Do not use
             // rootInActiveWindow here: it may belong to a completely different app.
@@ -126,16 +114,7 @@ internal class FocusedComposerTextInserter(
             // Search the same fresh tree. A labelled TextView may sit inside the
             // actual clickable Button, so resolve the nearest clickable ancestor.
             when (clickFreshSendControl(freshRoot, origin.packageName)) {
-                FreshSendResult.CLICK_DISPATCHED -> {
-                    val alreadyVisible = containsVisibleTranscriptText(initialRoot, text)
-                    if (isSendConfirmedAfterClick(text, origin, alreadyVisible)) {
-                        pendingSendByPackage.remove(origin.packageName)
-                        ComposerRequestOutcome.SEND_ACTION_DISPATCHED
-                    } else {
-                        pendingSendByPackage[origin.packageName] = PendingSend(text, alreadyVisible)
-                        ComposerRequestOutcome.SEND_NOT_CONFIRMED
-                    }
-                }
+                FreshSendResult.CLICK_DISPATCHED -> ComposerRequestOutcome.SEND_ACTION_DISPATCHED
                 FreshSendResult.AMBIGUOUS -> ComposerRequestOutcome.SEND_CONTROL_AMBIGUOUS
                 FreshSendResult.NOT_FOUND -> ComposerRequestOutcome.SEND_CONTROL_NOT_FOUND
                 FreshSendResult.CLICK_FAILED -> ComposerRequestOutcome.SEND_FAILED
@@ -148,64 +127,6 @@ internal class FocusedComposerTextInserter(
             initialRoot?.recycle()
             freshRoot?.recycle()
         }
-    }
-
-    private fun isSendConfirmedAfterClick(
-        text: String,
-        origin: CommandOrigin,
-        transcriptContainedTextBeforeClick: Boolean
-    ): Boolean {
-        var root: AccessibilityNodeInfo? = null
-        val editors = mutableListOf<AccessibilityNodeInfo>()
-        return try {
-            val activeRoot = targetRoot(origin.packageName) ?: return false
-            root = activeRoot
-            if (activeRoot.packageName?.toString() != origin.packageName) return false
-            collectEditableNodes(activeRoot, origin.packageName, editors)
-            // The Send click has already been dispatched. Both clients may clear
-            // the composer before exposing the new transcript row, and their
-            // accessibility trees often combine transcript text with action labels.
-            // Treat disappearance of this exact draft from every editable surface
-            // in the same originating window as send confirmation. Never click Send
-            // again while a pending draft remains, to avoid duplicate submissions.
-            val draftStillPresent = editors.any {
-                composerText(it, origin.packageName) == text
-            }
-            val transcriptMatch = containsVisibleTranscriptText(activeRoot, text)
-            diagnostic(
-                "SEND_VERIFICATION package=${origin.packageName} draftStillPresent=$draftStillPresent " +
-                    "transcriptMatch=$transcriptMatch editors=${editors.size}"
-            )
-            !draftStillPresent
-        } catch (_: RuntimeException) {
-            false
-        } finally {
-            editors.forEach { runCatching { it.recycle() } }
-            root?.recycle()
-        }
-    }
-
-    /** Exact visible transcript match outside editable fields; never logs message text. */
-    private fun containsVisibleTranscriptText(root: AccessibilityNodeInfo, text: String): Boolean {
-        var visited = 0
-        fun walk(node: AccessibilityNodeInfo): Boolean {
-            if (++visited > MAX_NODES) return false
-            return try {
-                if (node.isVisibleToUser && !node.isEditable &&
-                    (node.text?.toString()?.trim() == text || node.contentDescription?.toString()?.trim() == text)
-                ) return true
-                for (index in 0 until node.childCount) {
-                    if (visited >= MAX_NODES) break
-                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
-                    val found = try { walk(child) } finally { child.recycle() }
-                    if (found) return true
-                }
-                false
-            } catch (_: RuntimeException) {
-                false
-            }
-        }
-        return walk(root)
     }
 
     /** Logs only accessibility metadata, never composer text or page content. */
@@ -444,6 +365,7 @@ internal class FocusedComposerTextInserter(
 
     companion object {
         private const val MAX_NODES = 3000
+        private const val COMPOSER_UPDATE_DELAY_MS = 1_000L
         private const val MAX_DIAGNOSTIC_CANDIDATES = 12
         private const val MAX_ANCESTOR_DEPTH = 4
         private const val CHATGPT_PACKAGE = "com.openai.chatgpt"
