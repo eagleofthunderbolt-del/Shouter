@@ -448,13 +448,28 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         if (text.isEmpty()) return
         val snapshot = text.toString()
         if (snapshot.contains(CONTEXT_WINDOW_FULL_LABEL, ignoreCase = true)) {
-            if (lastActivationEnvelopeByPackage.containsKey(packageName)) {
+            // Do not discard a newly arrived command just because the old
+            // conversation is full. Queue it; schedulePendingCommand will click
+            // New chat first and defer insertion until the fresh conversation settles.
+            val result = processObservedEnvelope(
+                packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0,
+                System.currentTimeMillis(), snapshot,
+                textSource = "PERIODIC_WINDOW_TREE",
+                windowId = windowId
+            )
+            if (result is CommandParseResult.Recognized) {
+                DiagnosticObserverStatus.recordRecognizedCommand(result.action)
+            } else if (lastActivationEnvelopeByPackage.containsKey(packageName)) {
+                // Preserve recovery for a full-context notice that appears after a
+                // previous activation when there is no new command to execute.
                 scheduleContextRecoveryAfterInjection(packageName, windowId, snapshot)
             }
             DiagnosticObserverStatus.recordObservation(
                 packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0,
                 System.currentTimeMillis(),
-                "CONTEXT_WINDOW_FULL_DETECTED_AFTER_INJECTION",
+                if (result is CommandParseResult.Recognized)
+                    "CONTEXT_WINDOW_FULL_DETECTED: COMMAND_QUEUED_FOR_PRE_INSERT_RECOVERY"
+                else "CONTEXT_WINDOW_FULL_DETECTED_AFTER_INJECTION",
                 observedText = snapshot,
                 textSource = "PERIODIC_WINDOW_TREE"
             )
