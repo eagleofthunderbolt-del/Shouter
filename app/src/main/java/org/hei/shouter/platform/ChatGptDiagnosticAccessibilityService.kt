@@ -652,40 +652,45 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
      * message containers can be identified without guessing at role labels.
      */
     private fun describeChatGptAccessibilityTree(root: AccessibilityNodeInfo): String {
+        // Keep every visited node, including anonymous layout containers. Those
+        // containers are often the only reliable boundary between message cards.
+        // Paths encode the complete parent/child index chain.
         val entries = mutableListOf<String>()
         var visited = 0
         fun visit(node: AccessibilityNodeInfo, depth: Int, path: String) {
-            if (visited >= 180 || entries.size >= 180 || depth > 45) return
+            if (visited >= 320 || depth > 60) return
             visited++
             try {
                 val text = runCatching { node.text?.toString() }.getOrNull().orEmpty()
                 val description = runCatching { node.contentDescription?.toString() }.getOrNull().orEmpty()
                 val viewId = runCatching { node.viewIdResourceName }.getOrNull().orEmpty()
                 val className = runCatching { node.className?.toString() }.getOrNull().orEmpty()
+                val bounds = android.graphics.Rect()
+                runCatching { node.getBoundsInScreen(bounds) }
                 val flags = buildList {
-                    if (runCatching { node.isEditable }.getOrDefault(false)) add("editable")
-                    if (runCatching { node.isClickable }.getOrDefault(false)) add("clickable")
-                    if (runCatching { node.isFocusable }.getOrDefault(false)) add("focusable")
-                    if (runCatching { node.isHeading }.getOrDefault(false)) add("heading")
-                    if (runCatching { node.isScrollable }.getOrDefault(false)) add("scrollable")
-                }.joinToString(",")
-                val ownText = sequenceOf(text, description).filter { it.isNotBlank() }
-                    .distinct().joinToString(" / ").take(110)
-                if (ownText.isNotBlank() || viewId.isNotBlank() || flags.isNotBlank()) {
-                    entries += "d$depth[$path] $className id=$viewId flags=$flags children=${node.childCount} text=$ownText"
-                }
+                    if (runCatching { node.isEditable }.getOrDefault(false)) add("E")
+                    if (runCatching { node.isClickable }.getOrDefault(false)) add("C")
+                    if (runCatching { node.isFocusable }.getOrDefault(false)) add("F")
+                    if (runCatching { node.isHeading }.getOrDefault(false)) add("H")
+                    if (runCatching { node.isScrollable }.getOrDefault(false)) add("S")
+                    if (runCatching { node.isVisibleToUser }.getOrDefault(false)) add("V")
+                }.joinToString("")
+                val ownText = text.replace(Regex("\\s+"), " ").take(100)
+                val ownDescription = description.replace(Regex("\\s+"), " ").take(80)
+                entries += "d$depth[$path] $className id=$viewId f=$flags b=${bounds.left},${bounds.top},${bounds.right},${bounds.bottom} c=${node.childCount} t=$ownText cd=$ownDescription"
                 for (index in 0 until node.childCount) {
-                    if (visited >= 180 || entries.size >= 180) break
+                    if (visited >= 320) break
                     val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
                     try { visit(child, depth + 1, if (path.isEmpty()) index.toString() else "$path.$index") }
                     finally { releaseSourceNode(child) }
                 }
             } catch (_: RuntimeException) {
-                // A stale node is omitted from this diagnostic snapshot.
+                entries += "d$depth[$path] <stale-node>"
             }
         }
         visit(root, 0, "")
-        return if (entries.isEmpty()) "empty" else entries.joinToString(" || ").take(3_200)
+        val header = "nodes=$visited; fields=depth/path,class,id,flags(E=editable,C=clickable,F=focusable,H=heading,S=scrollable,V=visible),bounds,childCount,text,contentDescription"
+        return header + "\\n" + entries.joinToString("\\n")
     }
 
     /**
@@ -923,7 +928,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
 
 /** Process-local counters and bounded observation and command-execution histories. */
 object DiagnosticObserverStatus {
-    private const val MAX_DIAGNOSTIC_TEXT_PREVIEW = 4000
+    private const val MAX_DIAGNOSTIC_TEXT_PREVIEW = 12000
 
     @Volatile var maxObservations = ShouterRuntimePreferences.DEFAULT_OBSERVATION_CAP
         private set
