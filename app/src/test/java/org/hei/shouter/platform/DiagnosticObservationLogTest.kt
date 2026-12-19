@@ -88,7 +88,7 @@ class DiagnosticObservationLogTest {
         DiagnosticObserverStatus.clearHistory()
         DiagnosticObserverStatus.configureObservationSettings(cap = 250, delayMillis = 0)
         try {
-            val text = "x".repeat(5000) + "\n//Shouter-NotifyOwner"
+            val text = "x".repeat(13000) + "\n//Shouter-NotifyOwner"
             DiagnosticObserverStatus.recordObservation(
                 "com.openai.chatgpt", 2048, 0, 10L, "NO_COMMAND",
                 observedText = text, textSource = "PERIODIC_SCREEN_TREE"
