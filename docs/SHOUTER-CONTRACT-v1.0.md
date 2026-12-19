@@ -1,7 +1,7 @@
-# Shouter Shared Contract v1.0
+# Shouter Shared Contract v1.1
 
-Status: frozen semantic contract for local core and adapter qualification.
-Compatibility: additive platform ingress contract; preserves the three Owner-defined commands.
+Status: Owner-authorized protocol revision for local core and adapter qualification.
+Compatibility: v1.1 formalizes the existing structured payload syntax; preserves the three Owner-defined command tokens and their effects.
 Scope: deterministic, side-effect-free command ingress. This document does not claim a production platform adapter or device acceptance.
 
 ## 1. Terminal observation
@@ -12,7 +12,7 @@ A producer submits a `TerminalCommandObservation` containing:
 - `responseCompletion`: `CONFIRMED`, `NOT_CONFIRMED`, or `AMBIGUOUS`;
 - `terminalFinality`: `CONFIRMED`, `NOT_CONFIRMED`, or `AMBIGUOUS`.
 
-The exact protocol is one of the three literal command strings at the end of a completed AI response. The command must be separated from preceding response text by whitespace. Trailing whitespace is ignored. No sentinel, wrapper, Markdown fence, resume token, alternate spelling, or extra wire marker is permitted.
+The exact protocol is one of these standalone, column-zero command lines at the end of a completed AI response:\n- `//Shouter-ImDeactivating`\n- `//Shouter-NotifyOwner (payload)`\n- `//Shouter-NotifyButContinue (payload)`\n\nThe activation command accepts no payload. Notification commands require exactly one non-empty, balanced parenthesized payload; nested parentheses and escaped characters are permitted. The command must be separated from preceding response text by a newline or other whitespace. Trailing whitespace is ignored. No alternate spelling, inline-code wrapper, Markdown fence, trailing prose, resume token, or extra wire marker is permitted.
 
 A producer may set both dispositions to `CONFIRMED` only when it has independently established that generation is complete and that the observed command is the final designated token of that response. A visible Stop-generation control, UI quiet period, partial accessibility tree, or elapsed timeout alone is not proof. If either disposition is `NOT_CONFIRMED` or `AMBIGUOUS`, ingress takes no command action. Ambiguity is reported ahead of an incomplete/not-confirmed state.
 
@@ -35,7 +35,7 @@ Malformed, attached, ambiguous, ordinary-text, or non-terminal command-like text
 - `ComposerInsertionPort` inserts exactly `Wake up and read`. Insertion, submission, and verified delivery are separate capabilities and outcomes. Automatic submission is disabled.
 - `ViewportFollowController` controls viewport position only. It follows streaming output and the terminal command, follows the composer after insertion, yields immediately to manual upward scrolling, and resumes only when the Owner returns to the bottom. It never submits or sends.
 
-This v1.0 contract adds no response ledger, identity ledger, tombstones, migrations, ledger-based deduplication, request ceiling, or new wire syntax.
+This v1.1 contract does not add a response ledger, identity ledger, tombstones, migrations, ledger-based deduplication, or request ceiling.
 
 ## 4. Deterministic test vectors
 
@@ -64,4 +64,4 @@ Vectors V01-V13 have executable JVM counterparts in `ShouterCommandIngressTest.k
 
 A platform adapter must preserve the observation fields and must never manufacture `CONFIRMED` from a heuristic. Each platform has an independent compatibility verdict. Synthetic fixtures and JVM tests establish core behavior only; they do not establish GPT Web, ChatGPT Android, notification delivery, composer interaction, background reliability, or device acceptance.
 
-Changes to command strings, command semantics, terminal protocol, pause rules, or side-effect boundaries require a versioned compatibility review. Platform-specific evidence may refine how confirmation is established, but may not redefine the contract.
+Changes to command strings, command semantics, terminal protocol, pause rules, or side-effect boundaries require a versioned compatibility review. The Owner explicitly selected the structured payload grammar for v1.1. Platform-specific evidence may refine how confirmation is established, but may not redefine the contract.
