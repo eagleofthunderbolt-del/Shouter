@@ -4,6 +4,8 @@ object ShouterState {
     const val PREFS = "shouter_status"
     const val SHOUTER_ENABLED = "shouter_enabled"
     const val AUTO_SCROLL_ENABLED = "auto_scroll_enabled"
+    const val ACTIVATION_TEXT = "activation_text"
+    const val DEFAULT_ACTIVATION_TEXT = "Wake up and read"
     const val SERVICE_RUNNING = "service_running"
     const val LAST_SCAN = "last_scan"
     const val SCAN_COUNT = "scan_count"
