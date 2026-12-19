@@ -393,32 +393,50 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         if (!DiagnosticObservationGate.accepts(true, packageName)) return
         val text = StringBuilder()
         var visited = 0
+        var snapshotComplete = true
+        fun appendBounded(value: String) {
+            if (value.isBlank()) return
+            if (text.isNotEmpty()) text.append('\n')
+            val remaining = ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS - text.length
+            if (value.length > remaining) snapshotComplete = false
+            text.append(value.take(remaining.coerceAtLeast(0)))
+            if (text.length >= ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) snapshotComplete = false
+        }
         fun collect(node: AccessibilityNodeInfo) {
-            if (visited >= MAX_SCREEN_NODES || text.length >= ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) return
+            if (visited >= MAX_SCREEN_NODES || text.length >= ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
+                snapshotComplete = false
+                return
+            }
             visited++
             try {
-                node.text?.toString()?.takeIf { it.isNotBlank() }?.let {
-                    if (text.isNotEmpty()) text.append('\n')
-                    val remaining = ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS - text.length
-                    text.append(it.take(remaining.coerceAtLeast(0)))
-                }
-                if (text.length < ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
-                    node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let {
-                        if (text.isNotEmpty()) text.append('\n')
-                        val remaining = ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS - text.length
-                        text.append(it.take(remaining.coerceAtLeast(0)))
-                    }
-                }
+                node.text?.toString()?.let(::appendBounded)
+                node.contentDescription?.toString()?.let(::appendBounded)
                 for (index in 0 until node.childCount) {
-                    if (visited >= MAX_SCREEN_NODES || text.length >= ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) break
-                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
+                    if (visited >= MAX_SCREEN_NODES || text.length >= ChatGptCommandEventBridge.DEFAULT_MAX_TEXT_CHARACTERS) {
+                        snapshotComplete = false
+                        break
+                    }
+                    val child = try { node.getChild(index) } catch (_: RuntimeException) {
+                        snapshotComplete = false
+                        null
+                    } ?: continue
                     try { collect(child) } finally { releaseSourceNode(child) }
                 }
             } catch (_: RuntimeException) {
-                // A node can become stale while the active UI changes.
+                // A stale node means the snapshot cannot be certified complete.
+                snapshotComplete = false
             }
         }
         collect(root)
+        if (!snapshotComplete) {
+            DiagnosticObserverStatus.recordObservation(
+                packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0,
+                System.currentTimeMillis(),
+                "SNAPSHOT_INCOMPLETE: NODE_OR_TEXT_LIMIT_OR_STALE_NODE",
+                textSource = "PERIODIC_WINDOW_TREE"
+            )
+            return
+        }
         if (text.isEmpty()) return
         val snapshot = text.toString()
         if (snapshot.contains(CONTEXT_WINDOW_FULL_LABEL, ignoreCase = true)) {
