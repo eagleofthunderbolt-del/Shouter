@@ -542,6 +542,33 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             )
             return result
         }
+
+        // Accessibility text alone cannot independently prove that generation has
+        // completed or that the terminal response is final. Fail closed until the
+        // platform exposes trustworthy producer dispositions; quiet periods and
+        // disappearance of Stop-generation are deliberately not treated as proof.
+        val source = if (packageName == DiagnosticObservationGate.CHROME_PACKAGE) {
+            ShouterObservationSource.CHROME_ANDROID
+        } else {
+            ShouterObservationSource.CHATGPT_ANDROID
+        }
+        val authorization = ShouterCommandIngress().accept(
+            TerminalCommandObservation(
+                source = source,
+                assistantMessageText = snapshot,
+                responseCompletion = TerminalDisposition.NOT_CONFIRMED,
+                terminalFinality = TerminalDisposition.NOT_CONFIRMED,
+                snapshotComplete = true
+            )
+        )
+        if (authorization !is ShouterIngressResult.Processed) {
+            DiagnosticObserverStatus.recordObservation(
+                packageName, eventType, contentChangeTypes, observedAtMillis,
+                "COMMAND_HELD: RESPONSE_COMPLETION_AND_TERMINAL_FINALITY_UNAVAILABLE",
+                textSource = textSource
+            )
+            return CommandParseResult.Rejected("Producer completion and terminal finality are not independently confirmed")
+        }
         // Include nearby transcript context in the command identity. A later
         // identical command is a new occurrence, while the same old assistant
         // echo remains the same occurrence even if the tree briefly omits it.
