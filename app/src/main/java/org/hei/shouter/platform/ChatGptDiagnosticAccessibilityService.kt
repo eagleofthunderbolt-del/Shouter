@@ -611,7 +611,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         packageName: String?, eventType: Int, contentChangeTypes: Int,
         observedAtMillis: Long, text: CharSequence
     ): CommandEnvelope? = commandBridge.recognizeEnvelope(
-        packageName, eventType, contentChangeTypes, text, true, true, observedAtMillis
+        packageName, eventType, contentChangeTypes, text, true, true, observedAtMillis,
+        TerminalDisposition.NOT_CONFIRMED, TerminalDisposition.NOT_CONFIRMED
     )
 
     private fun executeIfNeeded(envelope: CommandEnvelope): String {
