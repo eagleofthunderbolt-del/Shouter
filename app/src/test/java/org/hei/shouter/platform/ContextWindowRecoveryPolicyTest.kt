@@ -72,13 +72,13 @@ class ContextWindowRecoveryPolicyTest {
     }
 
     @Test
-    fun commandMayProceedOnlyWhenNoWarningExistsOrNewChatWasAlreadyClicked() {
+    fun commandWaitsUntilTheContextWarningDisappearsAfterNewChatClick() {
         assertFalse(
             ContextWindowRecoveryPolicy.shouldDeferComposerCommand(
                 ContextWindowFullRecovery.Outcome.NOT_VISIBLE
             )
         )
-        assertFalse(
+        assertTrue(
             ContextWindowRecoveryPolicy.shouldDeferComposerCommand(
                 ContextWindowFullRecovery.Outcome.ALREADY_CLICKED
             )
