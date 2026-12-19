@@ -1,0 +1,99 @@
+name: Shouter Android CI
+
+concurrency:
+  group: shouter-android-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    branches:
+      - main
+      - "hei-pilot-002/**"
+      - "shouter/**"
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+          cache-read-only: false
+      - name: Run unit tests and assemble pilot APK
+        run: |
+          gradle testDebugUnitTest assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "app/build/outputs/apk/debug/Shouter-Pilot-${GITHUB_RUN_NUMBER}.apk"
+      - name: Verify APK package identity and signing
+        run: |
+          APK="app/build/outputs/apk/debug/Shouter-Pilot-${GITHUB_RUN_NUMBER}.apk"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$AAPT" && test -x "$AAPT"
+          test -n "$APKSIGNER" && test -x "$APKSIGNER"
+          "$AAPT" dump badging "$APK" | grep -F "package: name='org.hei.shouter.pilot'"
+          "$APKSIGNER" verify --verbose "$APK"
+      - name: Upload uniquely named pilot APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shouter-pilot-${{ github.run_number }}
+          path: app/build/outputs/apk/debug/Shouter-Pilot-${{ github.run_number }}.apk
+          if-no-files-found: error
+
+  android_emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+          cache-read-only: false
+      - name: Enable KVM access for Android Emulator
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::This runner does not expose /dev/kvm; hardware-accelerated Android emulation is unavailable."
+            exit 1
+          fi
+          sudo chown "$(id -un)" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Run instrumentation tests on Android Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          disable-linux-hw-accel: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash scripts/run-emulator-tests.sh
+      - name: Upload emulator instrumentation results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shouter-emulator-instrumentation-results
+          path: |
+            app/build/outputs/androidTest-results/connected/
+            app/build/reports/androidTests/connected/
+          if-no-files-found: warn
