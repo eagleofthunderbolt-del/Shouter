@@ -77,6 +77,27 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             }
         }
+        val pluginHeading = TextView(this).apply {
+            text = "App plugins"
+            textSize = 18f
+            setPadding(0, 20, 0, 8)
+        }
+        val gptAndroidPlugin = Switch(this).apply {
+            text = "GPT Android plugin"
+            isChecked = AppPluginRegistry.isEnabled(this@MainActivity, "gpt_android")
+            setOnCheckedChangeListener { _, checked ->
+                AppPluginRegistry.setEnabled(this@MainActivity, "gpt_android", checked)
+                Toast.makeText(this@MainActivity, if (checked) "GPT Android plugin enabled" else "GPT Android plugin disabled", Toast.LENGTH_SHORT).show()
+            }
+        }
+        val gptWebPlugin = Switch(this).apply {
+            text = "GPT Web (Chrome) plugin"
+            isChecked = AppPluginRegistry.isEnabled(this@MainActivity, "gpt_web")
+            setOnCheckedChangeListener { _, checked ->
+                AppPluginRegistry.setEnabled(this@MainActivity, "gpt_web", checked)
+                Toast.makeText(this@MainActivity, if (checked) "GPT Web plugin enabled" else "GPT Web plugin disabled", Toast.LENGTH_SHORT).show()
+            }
+        }
         val batteryButton = Button(this).apply {
             text = "Allow unrestricted battery"
             setOnClickListener { requestBatteryExemption() }
@@ -135,6 +156,9 @@ class MainActivity : Activity() {
             addView(shouterSwitch)
             addView(autoScrollSwitch)
             addView(enable)
+            addView(pluginHeading)
+            addView(gptAndroidPlugin)
+            addView(gptWebPlugin)
             addView(batteryButton)
             addView(samsungNeverSleep)
             addView(testPrompt)
