@@ -131,7 +131,7 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
                 continue
             }
             if (escaped) { escaped = false; continue }
-            if (character == '\\\\') { escaped = true; continue }
+            if (character == '\\') { escaped = true; continue }
             when (character) {
                 '(' -> depth++
                 ')' -> {
