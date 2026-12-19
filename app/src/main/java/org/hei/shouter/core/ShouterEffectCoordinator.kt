@@ -23,6 +23,8 @@ enum class ComposerRequestOutcome {
     SENT,
     /** Android accepted the click/IME action. This is not proof that the chat server accepted the message. */
     SEND_ACTION_DISPATCHED,
+    /** Text insertion succeeded and the origin-scoped Send click is queued on the main looper. */
+    SEND_ACTION_SCHEDULED,
     /** Send was clicked, but the originating composer still contains the draft. */
     SEND_NOT_CONFIRMED,
     ROOT_UNAVAILABLE,
@@ -187,7 +189,8 @@ class ShouterEffectCoordinator(
                 result is ShouterEffectResult.ComposerInsertionRequested &&
                 result.outcome !in setOf(
                     ComposerRequestOutcome.SENT,
-                    ComposerRequestOutcome.SEND_ACTION_DISPATCHED
+                    ComposerRequestOutcome.SEND_ACTION_DISPATCHED,
+                    ComposerRequestOutcome.SEND_ACTION_SCHEDULED
                 )
         if (!retryUntilSendConfirmed) {
             recentCommandEffects[identity] = observedAtMillis

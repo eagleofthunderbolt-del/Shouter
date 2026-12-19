@@ -51,4 +51,42 @@ class ContextWindowRecoveryPolicyTest {
         assertFalse(ContextWindowRecoveryPolicy.canAttempt("com.android.chrome", true, 2))
         assertTrue(ContextWindowRecoveryPolicy.canAttempt("com.android.chrome", true, 1))
     }
+
+    @Test
+    fun commandWaitsWhenVisibleContextWarningCannotBeRecoveredYet() {
+        assertTrue(
+            ContextWindowRecoveryPolicy.shouldDeferComposerCommand(
+                ContextWindowFullRecovery.Outcome.BUTTON_NOT_UNIQUE
+            )
+        )
+        assertTrue(
+            ContextWindowRecoveryPolicy.shouldDeferComposerCommand(
+                ContextWindowFullRecovery.Outcome.ROOT_UNAVAILABLE
+            )
+        )
+        assertTrue(
+            ContextWindowRecoveryPolicy.shouldDeferComposerCommand(
+                ContextWindowFullRecovery.Outcome.CLICK_REJECTED
+            )
+        )
+    }
+
+    @Test
+    fun commandWaitsUntilTheContextWarningDisappearsAfterNewChatClick() {
+        assertFalse(
+            ContextWindowRecoveryPolicy.shouldDeferComposerCommand(
+                ContextWindowFullRecovery.Outcome.NOT_VISIBLE
+            )
+        )
+        assertTrue(
+            ContextWindowRecoveryPolicy.shouldDeferComposerCommand(
+                ContextWindowFullRecovery.Outcome.ALREADY_CLICKED
+            )
+        )
+        assertFalse(
+            ContextWindowRecoveryPolicy.shouldDeferComposerCommand(
+                ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED
+            )
+        )
+    }
 }

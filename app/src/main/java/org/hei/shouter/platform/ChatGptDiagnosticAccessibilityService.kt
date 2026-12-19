@@ -10,6 +10,7 @@ import org.hei.shouter.core.*
 
 /** Text-only command ingress with origin-scoped composer send and Android notification effects. */
 class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
+    @Volatile private var serviceActive = true
     private lateinit var preferences: ShouterRuntimePreferences
     private var autoFollowController: AutoFollowController? = null
     private val screenInspectionHandler = Handler(Looper.getMainLooper())
@@ -44,6 +45,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             textSource = "COMPOSER_TARGET_METADATA",
             bypassDelay = true
         )
+    }, canSend = {
+        serviceActive && ::preferences.isInitialized && preferences.masterEnabled()
     }) }
     private val effectCoordinator by lazy { ShouterEffectCoordinator(
         parser,
@@ -110,9 +113,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         DiagnosticObserverStatus.recordMatchingEvent(packageName)
         val observedAt = System.currentTimeMillis()
         recordAccessibilityText(event, packageName, observedAt)
-        // Context-full recovery is deliberately not attempted on partial accessibility
-        // events. A command must be injected first; the complete periodic snapshot then
-        // detects the resulting context warning and performs New chat + replay.
+        // Partial accessibility events are history-only. Command recognition and
+        // context recovery use the complete periodic window snapshot.
         val result = try {
             recognizeChangedNode(event, packageName, eventType, contentChangeTypes, observedAt)
         } catch (_: RuntimeException) { DiagnosticObserverStatus.recordIgnored(); return }
@@ -209,8 +211,46 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                 // AccessibilityService.windows; the inserter performs all edits against
                 // that window ID and never redirects to the foreground app.
                 val expectedWindowId = key.substringAfterLast(':').toIntOrNull() ?: -1
-                val commandIdentity = pendingCommandIdentityByWindow.remove(key)
+                val commandIdentity = pendingCommandIdentityByWindow[key]
                     ?: pendingCommandIdentity(envelope)
+                val action = (envelope.command as? CommandParseResult.Recognized)?.action
+                val isComposerCommand = action == ShouterAction.INSERT_ACTIVATION_TEXT ||
+                    action == ShouterAction.NOTIFY_BUT_CONTINUE
+                if (isComposerCommand) {
+                    // A context-full notice can appear during the recognition delay.
+                    // Recover first, then execute this command in the fresh conversation.
+                    val recovery = contextWindowRecovery.inspectAndRecover(
+                        envelope.origin.packageName, expectedWindowId
+                    )
+                    if (recovery == ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED) {
+                        pendingCommandIdentityByWindow[key] = commandIdentity
+                        conversationRecorder.startNewConversation(
+                            envelope.origin.packageName, System.currentTimeMillis()
+                        )
+                        lastCommandIdentityByWindow.remove(key)
+                        DiagnosticObserverStatus.recordObservation(
+                            envelope.origin.packageName, envelope.eventType, 0,
+                            System.currentTimeMillis(),
+                            "PRE_INSERT_CONTEXT_RECOVERY: NEW_CHAT_CLICKED; COMMAND_DEFERRED",
+                            textSource = "PRE_INSERT_RECOVERY"
+                        )
+                        schedulePendingCommand(key, CONTEXT_RECOVERY_SETTLE_DELAY_MS)
+                        return@Runnable
+                    }
+                    if (ContextWindowRecoveryPolicy.shouldDeferComposerCommand(recovery)) {
+                        pendingCommandIdentityByWindow[key] = commandIdentity
+                        pendingCommandEnvelopes[key] = envelope
+                        DiagnosticObserverStatus.recordObservation(
+                            envelope.origin.packageName, envelope.eventType, 0,
+                            System.currentTimeMillis(),
+                            "PRE_INSERT_CONTEXT_RECOVERY: $recovery; COMMAND_DEFERRED",
+                            textSource = "PRE_INSERT_RECOVERY"
+                        )
+                        schedulePendingCommand(key, ORIGIN_WINDOW_RETRY_DELAY_MS)
+                        return@Runnable
+                    }
+                }
+                pendingCommandIdentityByWindow.remove(key)
                 pendingCommandEnvelopes.remove(key)
                 if (preferences.masterEnabled()) {
                     composerInserter.targetWindowId = expectedWindowId
@@ -240,7 +280,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                         return@Runnable
                     }
                     val activationNeedsRetry = isActivationCommand &&
-                        !outcome.contains("SEND_ACTION_DISPATCHED") && !outcome.contains("COMPOSER_INSERTION_AND_SEND: SENT")
+                        !outcome.contains("SEND_ACTION_DISPATCHED") && !outcome.contains("SEND_ACTION_SCHEDULED") && !outcome.contains("COMPOSER_INSERTION_AND_SEND: SENT")
                     if (!activationNeedsRetry) {
                         // NotifyButContinue must never repeat its owner notification
                         // merely because its composer send could not be confirmed.
@@ -422,13 +462,28 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         if (text.isEmpty()) return
         val snapshot = text.toString()
         if (snapshot.contains(CONTEXT_WINDOW_FULL_LABEL, ignoreCase = true)) {
-            if (lastActivationEnvelopeByPackage.containsKey(packageName)) {
+            // Do not discard a newly arrived command just because the old
+            // conversation is full. Queue it; schedulePendingCommand will click
+            // New chat first and defer insertion until the fresh conversation settles.
+            val result = processObservedEnvelope(
+                packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0,
+                System.currentTimeMillis(), snapshot,
+                textSource = "PERIODIC_WINDOW_TREE",
+                windowId = windowId
+            )
+            if (result is CommandParseResult.Recognized) {
+                DiagnosticObserverStatus.recordRecognizedCommand(result.action)
+            } else if (lastActivationEnvelopeByPackage.containsKey(packageName)) {
+                // Preserve recovery for a full-context notice that appears after a
+                // previous activation when there is no new command to execute.
                 scheduleContextRecoveryAfterInjection(packageName, windowId, snapshot)
             }
             DiagnosticObserverStatus.recordObservation(
                 packageName, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0,
                 System.currentTimeMillis(),
-                "CONTEXT_WINDOW_FULL_DETECTED_AFTER_INJECTION",
+                if (result is CommandParseResult.Recognized)
+                    "CONTEXT_WINDOW_FULL_DETECTED: COMMAND_QUEUED_FOR_PRE_INSERT_RECOVERY"
+                else "CONTEXT_WINDOW_FULL_DETECTED_AFTER_INJECTION",
                 observedText = snapshot,
                 textSource = "PERIODIC_WINDOW_TREE"
             )
@@ -548,7 +603,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             pendingCommandIdentityByWindow[key] = identity
             pendingCommandEnvelopes[key] = envelope
             schedulePendingCommand(key, COMMAND_EXECUTION_DELAY_MS)
-            "; COMMAND_SCHEDULED: IMMEDIATE"
+            "; COMMAND_SCHEDULED: DELAYED_1000MS"
         } else {
             lastCommandIdentityByWindow[key] = identity
             ""
@@ -602,7 +657,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val MAX_SCREEN_NODES = 3000
-        private const val COMMAND_EXECUTION_DELAY_MS = 0L
+        private const val COMMAND_EXECUTION_DELAY_MS = 1_000L
         private const val WINDOW_FOCUS_SETTLE_DELAY_MS = 100L
         private const val ORIGIN_WINDOW_RETRY_DELAY_MS = 1_000L
         private const val CONTEXT_RECOVERY_SETTLE_DELAY_MS = 1_000L
@@ -614,6 +669,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         return super.onUnbind(intent)
     }
     override fun onDestroy() {
+        serviceActive = false
         autoFollowController?.cancel()
         stopPeriodicScreenInspection()
         DiagnosticObserverStatus.serviceConnected = false

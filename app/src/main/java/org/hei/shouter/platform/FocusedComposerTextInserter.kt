@@ -3,6 +3,8 @@ package org.hei.shouter.platform
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityNodeInfo
 import org.hei.shouter.core.CommandOrigin
 import org.hei.shouter.core.canReuseComposerDraft
@@ -18,16 +20,13 @@ import org.hei.shouter.core.ShouterOriginAwareComposerPort
  */
 internal class FocusedComposerTextInserter(
     private val service: AccessibilityService,
-    private val diagnostic: (String) -> Unit = {}
+    private val diagnostic: (String) -> Unit = {},
+    private val canSend: () -> Boolean = { true }
 ) : ShouterOriginAwareComposerPort {
-    private data class PendingSend(val text: String, val transcriptContainedTextBeforeClick: Boolean)
-    private val pendingSendByPackage = mutableMapOf<String, PendingSend>()
-
     /** Exact Android accessibility window ID captured with the command snapshot. */
     @Volatile var targetWindowId: Int = -1
 
-    private fun targetRoot(packageName: String): AccessibilityNodeInfo? {
-        val expectedId = targetWindowId
+    private fun targetRoot(packageName: String, expectedId: Int = targetWindowId): AccessibilityNodeInfo? {
         if (expectedId < 0) {
             val active = runCatching { service.rootInActiveWindow }.getOrNull()
             if (active?.packageName?.toString() == packageName) return active
@@ -52,8 +51,6 @@ internal class FocusedComposerTextInserter(
     override fun requestTextInsertion(text: String, origin: CommandOrigin): ComposerRequestOutcome {
         var initialRoot: AccessibilityNodeInfo? = null
         val initialEditors = mutableListOf<AccessibilityNodeInfo>()
-        var freshRoot: AccessibilityNodeInfo? = null
-        val freshEditors = mutableListOf<AccessibilityNodeInfo>()
         return try {
             initialRoot = targetRoot(origin.packageName)
                 ?: return ComposerRequestOutcome.ROOT_UNAVAILABLE
@@ -76,21 +73,6 @@ internal class FocusedComposerTextInserter(
             diagnostic("COMPOSER_FOCUS_SKIPPED package=${origin.packageName} reason=KEEP_IME_CLOSED")
 
             val existingText = composerText(target, origin.packageName)
-            val pendingSend = pendingSendByPackage[origin.packageName]
-            if (pendingSend?.text == text) {
-                if (existingText.isNullOrEmpty()) {
-                    if (isSendConfirmedAfterClick(text, origin, pendingSend.transcriptContainedTextBeforeClick)) {
-                        pendingSendByPackage.remove(origin.packageName)
-                        return ComposerRequestOutcome.SEND_ACTION_DISPATCHED
-                    }
-                    return ComposerRequestOutcome.SEND_NOT_CONFIRMED
-                }
-                if (canReuseComposerDraft(existingText, text)) {
-                    // A previous click was dispatched. Do not click again while the
-                    // same draft remains visible, since that could submit twice.
-                    return ComposerRequestOutcome.SEND_NOT_CONFIRMED
-                }
-            }
             if (!existingText.isNullOrEmpty() && !canReuseComposerDraft(existingText, text)) {
                 return ComposerRequestOutcome.COMPOSER_NOT_EMPTY
             }
@@ -105,107 +87,53 @@ internal class FocusedComposerTextInserter(
                 }
             }
 
-            // Reacquire the same originating window after the UI redraw. Do not use
-            // rootInActiveWindow here: it may belong to a completely different app.
-            freshRoot = targetRoot(origin.packageName)
-                ?: return ComposerRequestOutcome.INSERTION_FAILED
-            if (freshRoot.packageName?.toString() != origin.packageName) {
-                return ComposerRequestOutcome.ORIGIN_WINDOW_MISMATCH
-            }
-            collectEditableNodes(freshRoot, origin.packageName, freshEditors)
-            // After ACTION_SET_TEXT, WebView may reorder or replace its editor nodes.
-            // Re-identify our exact draft by value instead of blindly selecting the
-            // current bottommost candidate, which could now be a different field.
-            val matchingDrafts = freshEditors.filter { composerText(it, origin.packageName) == text }
-            if (matchingDrafts.size != 1) {
-                diagnostic("POST_INSERT_DRAFT_MATCHES package=${origin.packageName} count=${matchingDrafts.size} editors=${freshEditors.size}")
-                return if (matchingDrafts.size > 1) ComposerRequestOutcome.AMBIGUOUS_EDITABLE_COMPOSERS
-                    else ComposerRequestOutcome.COMPOSER_TEXT_NOT_CONFIRMED
-            }
-
-            // Search the same fresh tree. A labelled TextView may sit inside the
-            // actual clickable Button, so resolve the nearest clickable ancestor.
-            when (clickFreshSendControl(freshRoot, origin.packageName)) {
-                FreshSendResult.CLICK_DISPATCHED -> {
-                    val alreadyVisible = containsVisibleTranscriptText(initialRoot, text)
-                    if (isSendConfirmedAfterClick(text, origin, alreadyVisible)) {
-                        pendingSendByPackage.remove(origin.packageName)
-                        ComposerRequestOutcome.SEND_ACTION_DISPATCHED
-                    } else {
-                        pendingSendByPackage[origin.packageName] = PendingSend(text, alreadyVisible)
-                        ComposerRequestOutcome.SEND_NOT_CONFIRMED
-                    }
-                }
-                FreshSendResult.AMBIGUOUS -> ComposerRequestOutcome.SEND_CONTROL_AMBIGUOUS
-                FreshSendResult.NOT_FOUND -> ComposerRequestOutcome.SEND_CONTROL_NOT_FOUND
-                FreshSendResult.CLICK_FAILED -> ComposerRequestOutcome.SEND_FAILED
-            }
+            // Return to the service event loop immediately. The delayed continuation
+            // reacquires the originating window and Send control after the UI redraw;
+            // no AccessibilityNodeInfo is retained across the delay.
+            val expectedWindowId = targetWindowId
+            diagnostic("COMPOSER_UPDATE_WAIT_SCHEDULED package=${origin.packageName} delayMs=$COMPOSER_UPDATE_DELAY_MS windowId=$expectedWindowId")
+            Handler(Looper.getMainLooper()).postDelayed({
+                sendFromFreshWindow(text, origin, expectedWindowId)
+            }, COMPOSER_UPDATE_DELAY_MS)
+            ComposerRequestOutcome.SEND_ACTION_SCHEDULED
         } catch (_: RuntimeException) {
             ComposerRequestOutcome.FAILED
         } finally {
             initialEditors.forEach { runCatching { it.recycle() } }
-            freshEditors.forEach { runCatching { it.recycle() } }
             initialRoot?.recycle()
-            freshRoot?.recycle()
         }
     }
 
-    private fun isSendConfirmedAfterClick(
-        text: String,
-        origin: CommandOrigin,
-        transcriptContainedTextBeforeClick: Boolean
-    ): Boolean {
+    /** Runs on the main looper after the composer has had time to redraw. */
+    private fun sendFromFreshWindow(text: String, origin: CommandOrigin, expectedWindowId: Int) {
+        if (!runCatching { canSend() }.getOrDefault(false)) {
+            diagnostic("DELAYED_SEND_RESULT package=${origin.packageName} result=CANCELLED_MASTER_OFF windowId=$expectedWindowId")
+            return
+        }
         var root: AccessibilityNodeInfo? = null
         val editors = mutableListOf<AccessibilityNodeInfo>()
-        return try {
-            val activeRoot = targetRoot(origin.packageName) ?: return false
-            root = activeRoot
-            if (activeRoot.packageName?.toString() != origin.packageName) return false
-            collectEditableNodes(activeRoot, origin.packageName, editors)
-            // The Send click has already been dispatched. Both clients may clear
-            // the composer before exposing the new transcript row, and their
-            // accessibility trees often combine transcript text with action labels.
-            // Treat disappearance of this exact draft from every editable surface
-            // in the same originating window as send confirmation. Never click Send
-            // again while a pending draft remains, to avoid duplicate submissions.
-            val draftStillPresent = editors.any {
-                composerText(it, origin.packageName) == text
+        val result = try {
+            root = targetRoot(origin.packageName, expectedWindowId)
+                ?: return diagnostic("DELAYED_SEND_RESULT package=${origin.packageName} result=ROOT_UNAVAILABLE windowId=$expectedWindowId")
+            if (root.packageName?.toString() != origin.packageName) {
+                return diagnostic("DELAYED_SEND_RESULT package=${origin.packageName} result=ORIGIN_WINDOW_MISMATCH windowId=$expectedWindowId")
             }
-            val transcriptMatch = containsVisibleTranscriptText(activeRoot, text)
-            diagnostic(
-                "SEND_VERIFICATION package=${origin.packageName} draftStillPresent=$draftStillPresent " +
-                    "transcriptMatch=$transcriptMatch editors=${editors.size}"
-            )
-            !draftStillPresent
+            collectEditableNodes(root, origin.packageName, editors)
+            val matchingDrafts = editors.count { composerText(it, origin.packageName) == text }
+            diagnostic("POST_INSERT_DRAFT_MATCHES package=${origin.packageName} count=$matchingDrafts editors=${editors.size}")
+            when (clickFreshSendControl(root, origin.packageName)) {
+                FreshSendResult.CLICK_DISPATCHED -> "SEND_ACTION_DISPATCHED"
+                FreshSendResult.AMBIGUOUS -> "SEND_CONTROL_AMBIGUOUS"
+                FreshSendResult.NOT_FOUND -> "SEND_CONTROL_NOT_FOUND"
+                FreshSendResult.CLICK_FAILED -> "SEND_FAILED"
+            }
         } catch (_: RuntimeException) {
-            false
+            "FAILED"
         } finally {
             editors.forEach { runCatching { it.recycle() } }
             root?.recycle()
         }
-    }
-
-    /** Exact visible transcript match outside editable fields; never logs message text. */
-    private fun containsVisibleTranscriptText(root: AccessibilityNodeInfo, text: String): Boolean {
-        var visited = 0
-        fun walk(node: AccessibilityNodeInfo): Boolean {
-            if (++visited > MAX_NODES) return false
-            return try {
-                if (node.isVisibleToUser && !node.isEditable &&
-                    (node.text?.toString()?.trim() == text || node.contentDescription?.toString()?.trim() == text)
-                ) return true
-                for (index in 0 until node.childCount) {
-                    if (visited >= MAX_NODES) break
-                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
-                    val found = try { walk(child) } finally { child.recycle() }
-                    if (found) return true
-                }
-                false
-            } catch (_: RuntimeException) {
-                false
-            }
-        }
-        return walk(root)
+        diagnostic("DELAYED_SEND_RESULT package=${origin.packageName} result=$result windowId=$expectedWindowId")
     }
 
     /** Logs only accessibility metadata, never composer text or page content. */
@@ -290,16 +218,17 @@ internal class FocusedComposerTextInserter(
         else -> null
     }
 
-    /** The native app should expose one focused or explicitly labelled composer. */
+    /** Native ChatGPT can expose more than one editable node; the lowest one is the composer. */
     private fun selectChatGptEditor(editors: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
-        val focused = editors.filter { runCatching { it.isFocused }.getOrDefault(false) }
-        if (focused.size == 1) return focused.single()
-        if (focused.size > 1) return null
-
-        val hinted = editors.filter(::hasComposerHint)
-        if (hinted.size == 1) return hinted.single()
-        if (hinted.size > 1) return null
-        return editors.singleOrNull()
+        if (editors.size == 1) return editors.single()
+        val positions = editors.mapIndexedNotNull { index, editor ->
+            val bounds = Rect()
+            if (runCatching { editor.getBoundsInScreen(bounds) }.isSuccess && !bounds.isEmpty) {
+                ComposerEditorPosition(index, bounds.bottom, bounds.centerY())
+            } else null
+        }
+        val selectedIndex = ComposerEditorSelectionPolicy.bottommostIndex(positions) ?: return null
+        return editors.getOrNull(selectedIndex)
     }
 
     /**
@@ -444,6 +373,7 @@ internal class FocusedComposerTextInserter(
 
     companion object {
         private const val MAX_NODES = 3000
+        private const val COMPOSER_UPDATE_DELAY_MS = 1_000L
         private const val MAX_DIAGNOSTIC_CANDIDATES = 12
         private const val MAX_ANCESTOR_DEPTH = 4
         private const val CHATGPT_PACKAGE = "com.openai.chatgpt"

@@ -44,6 +44,18 @@ class ShouterCommandParserTest {
         assertEquals("bottom payload", result.payload)
     }
 
+    @Test fun commandRemainsRecognizableWhenContextFullNoticePrecedesIt() {
+        val screen = """
+            Context window full
+            New chat
+            Earlier conversation text
+            //$reactivate
+        """.trimIndent()
+        val result = parser.parseBottommost(screen) as CommandParseResult.Recognized
+        assertEquals(ShouterAction.INSERT_ACTIVATION_TEXT, result.action)
+        assertEquals(reactivate, result.commandToken)
+    }
+
     @Test fun recognizesRequiredStandaloneActivationLine() {
         assertEquals(
             CommandParseResult.Recognized(ShouterAction.INSERT_ACTIVATION_TEXT, reactivate, "Finished.", null),
