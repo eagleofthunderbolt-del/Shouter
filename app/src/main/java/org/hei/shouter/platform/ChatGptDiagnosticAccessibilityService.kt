@@ -234,6 +234,18 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                         schedulePendingCommand(key, CONTEXT_RECOVERY_SETTLE_DELAY_MS)
                         return@Runnable
                     }
+                    if (ContextWindowRecoveryPolicy.shouldDeferComposerCommand(recovery)) {
+                        pendingCommandIdentityByWindow[key] = commandIdentity
+                        pendingCommandEnvelopes[key] = envelope
+                        DiagnosticObserverStatus.recordObservation(
+                            envelope.origin.packageName, envelope.eventType, 0,
+                            System.currentTimeMillis(),
+                            "PRE_INSERT_CONTEXT_RECOVERY: $recovery; COMMAND_DEFERRED",
+                            textSource = "PRE_INSERT_RECOVERY"
+                        )
+                        schedulePendingCommand(key, ORIGIN_WINDOW_RETRY_DELAY_MS)
+                        return@Runnable
+                    }
                 }
                 pendingCommandIdentityByWindow.remove(key)
                 pendingCommandEnvelopes.remove(key)
