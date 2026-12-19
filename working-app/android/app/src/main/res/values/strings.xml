@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Shouter</string>
+    <string name="accessibility_description">Reads Shouter commands in supported AI apps and sends activation messages.</string>
+</resources>
