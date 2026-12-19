@@ -18,7 +18,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
     private val pendingCommandIdentityByWindow = mutableMapOf<String, String>()
     private val pendingCommandRunnables = mutableMapOf<String, Runnable>()
     private val pendingCommandEnvelopes = mutableMapOf<String, CommandEnvelope>()
-    private val lastActivationEnvelopeByPackage = mutableMapOf<String, CommandEnvelope>()
+    private val lastActivationEnvelopeByWindow = mutableMapOf<String, CommandEnvelope>()
     private val contextRecoveryInProgress = mutableSetOf<String>()
     private var pendingCommandGeneration = 0L
     private val contextWindowRecovery by lazy { ContextWindowFullRecovery(this) }
@@ -149,7 +149,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
             // Invalidate callbacks already posted for context recovery as well as
             // pending command sends. Turning Master back on must not revive stale work.
             pendingCommandGeneration++
-            lastActivationEnvelopeByPackage.clear()
+            lastActivationEnvelopeByWindow.clear()
         }
         if (reason != null) {
             pendingCommandEnvelopes.values.forEach { envelope ->
@@ -221,7 +221,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                     }
                     if ((envelope.command as? CommandParseResult.Recognized)?.action == ShouterAction.INSERT_ACTIVATION_TEXT ||
                         (envelope.command as? CommandParseResult.Recognized)?.action == ShouterAction.NOTIFY_BUT_CONTINUE) {
-                        lastActivationEnvelopeByPackage[envelope.origin.packageName] = envelope
+                        lastActivationEnvelopeByWindow[key] = envelope
                     }
                     val isActivationCommand =
                         (envelope.command as? CommandParseResult.Recognized)?.action == ShouterAction.INSERT_ACTIVATION_TEXT
@@ -271,7 +271,8 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         snapshot: String
     ) {
         val targetPackage = packageName ?: return
-        if (!contextRecoveryInProgress.add(targetPackage)) return
+        val recoveryKey = "$targetPackage:$observedWindowId"
+        if (!contextRecoveryInProgress.add(recoveryKey)) return
         val scheduledGeneration = pendingCommandGeneration
         screenInspectionHandler.postDelayed({
             try {
@@ -284,26 +285,15 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                     )
                     return@postDelayed
                 }
-                val envelope = lastActivationEnvelopeByPackage[targetPackage] ?: return@postDelayed
-                val recoveryRoot = try { rootInActiveWindow } catch (_: RuntimeException) { null }
-                val activePackage = try { recoveryRoot?.packageName?.toString() } catch (_: RuntimeException) { null }
-                val windowId = try { recoveryRoot?.windowId } catch (_: RuntimeException) { null } ?: observedWindowId
-                recoveryRoot?.let(::releaseSourceNode)
-                if (activePackage != targetPackage) {
-                    DiagnosticObserverStatus.recordObservation(
-                        targetPackage, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, 0,
-                        System.currentTimeMillis(),
-                        "CONTEXT_RECOVERY_HELD: ORIGIN_APP_NOT_ACTIVE",
-                        observedText = snapshot,
-                        textSource = "POST_INJECTION_RECOVERY"
-                    )
-                    return@postDelayed
-                }
+                // Recovery must remain attached to the exact window that emitted
+                // the command. Never substitute whichever window is currently active.
+                val envelope = lastActivationEnvelopeByWindow[recoveryKey] ?: return@postDelayed
+                val windowId = observedWindowId
                 val outcome = contextWindowRecovery.inspectAndRecover(targetPackage, windowId)
                 if (outcome == ContextWindowFullRecovery.Outcome.NEW_CHAT_CLICKED) {
-                    lastCommandIdentityByWindow.clear()
+                    lastCommandIdentityByWindow.remove(recoveryKey)
                     conversationRecorder.startNewConversation(targetPackage, System.currentTimeMillis())
-                    val replayKey = "$targetPackage:$windowId"
+                    val replayKey = recoveryKey
                     // Replay only the activation request. In particular, do not repeat
                     // NotifyButContinue's notification when starting the fresh conversation.
                     val replay = envelope.copy(
@@ -329,7 +319,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
                     textSource = "POST_INJECTION_RECOVERY"
                 )
             } finally {
-                contextRecoveryInProgress.remove(targetPackage)
+                contextRecoveryInProgress.remove(recoveryKey)
             }
         }, POST_INJECTION_CONTEXT_CHECK_DELAY_MS)
     }
@@ -440,7 +430,7 @@ class ChatGptDiagnosticAccessibilityService : AccessibilityService() {
         if (text.isEmpty()) return
         val snapshot = text.toString()
         if (snapshot.contains(CONTEXT_WINDOW_FULL_LABEL, ignoreCase = true)) {
-            if (lastActivationEnvelopeByPackage.containsKey(packageName)) {
+            if (lastActivationEnvelopeByWindow.containsKey("$packageName:$windowId")) {
                 scheduleContextRecoveryAfterInjection(packageName, windowId, snapshot)
             }
             DiagnosticObserverStatus.recordObservation(
