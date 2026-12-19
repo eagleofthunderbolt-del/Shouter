@@ -20,7 +20,8 @@ import org.hei.shouter.core.ShouterOriginAwareComposerPort
  */
 internal class FocusedComposerTextInserter(
     private val service: AccessibilityService,
-    private val diagnostic: (String) -> Unit = {}
+    private val diagnostic: (String) -> Unit = {},
+    private val canSend: () -> Boolean = { true }
 ) : ShouterOriginAwareComposerPort {
     /** Exact Android accessibility window ID captured with the command snapshot. */
     @Volatile var targetWindowId: Int = -1
@@ -105,6 +106,10 @@ internal class FocusedComposerTextInserter(
 
     /** Runs on the main looper after the composer has had time to redraw. */
     private fun sendFromFreshWindow(text: String, origin: CommandOrigin, expectedWindowId: Int) {
+        if (!runCatching { canSend() }.getOrDefault(false)) {
+            diagnostic("DELAYED_SEND_RESULT package=${origin.packageName} result=CANCELLED_MASTER_OFF windowId=$expectedWindowId")
+            return
+        }
         var root: AccessibilityNodeInfo? = null
         val editors = mutableListOf<AccessibilityNodeInfo>()
         val result = try {
