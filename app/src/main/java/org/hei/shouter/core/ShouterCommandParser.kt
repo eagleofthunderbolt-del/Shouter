@@ -36,7 +36,7 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
         val lines = response.split('\n')
         val active = collectActiveCommandLines(lines).lastOrNull()
             ?: return CommandParseResult.NoCommand
-        return parseSelectedLine(lines, active)
+        return parseSelectedLine(lines, active, requireTerminal = false)
     }
 
     /** Parses one assistant response. Any prose after a command invalidates it. */
@@ -47,11 +47,11 @@ class ShouterCommandParser(definitions: List<CommandDefinition>) {
         if (activeLines.size > 1) {
             return CommandParseResult.Rejected("Message contains multiple active command lines")
         }
-        return parseSelectedLine(lines, activeLines.single())
+        return parseSelectedLine(lines, activeLines.single(), requireTerminal = true)
     }
 
-    private fun parseSelectedLine(lines: List<String>, active: ActiveCommandLine): CommandParseResult {
-        if (lines.drop(active.index + 1).any { it.isNotBlank() }) {
+    private fun parseSelectedLine(lines: List<String>, active: ActiveCommandLine, requireTerminal: Boolean): CommandParseResult {
+        if (requireTerminal && lines.drop(active.index + 1).any { it.isNotBlank() }) {
             return CommandParseResult.Rejected("Command must be the final non-whitespace content")
         }
         val commandText = active.text.removePrefix("//").trimEnd()
