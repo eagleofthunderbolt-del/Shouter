@@ -7,6 +7,7 @@ import android.os.Looper
 import android.content.Context
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import java.util.concurrent.atomic.AtomicLong
 
 enum class ActivationResult {
     SENT,
@@ -122,25 +123,25 @@ abstract class AccessibilityAppProfile(
             ShouterDiagnostics.record(context, "FAILURE", "Accessibility service unavailable after injection; Send was not clicked")
             return ActivationResult.FAILED
         }
-        if (packageName == "com.android.chrome" || packageName == "mark.via.gp") {
-            // Keep the composer tree captured when the command was detected.
+        if (packageName == "com.android.chrome") {
+            // A newer command supersedes a pending Chrome check. The latest
+            // command starts immediately instead of waiting behind old retries.
+            val operationId = ChromeSendOperationGate.begin()
+            ShouterDiagnostics.record(context, "QUEUE", "Chrome Send operation started without queue wait")
+            scheduleChromeSendCheck(service, context, windowId, activationText, operationId)
+            return ActivationResult.PENDING
+        }
+        if (packageName == "mark.via.gp") {
             val originatingRoot = AccessibilityNodeInfo.obtain(root)
             BrowserSendQueue.enqueue(context, packageName) { onComplete ->
                 val releaseOrigin = {
                     originatingRoot.recycle()
                     onComplete()
                 }
-                if (packageName == "com.android.chrome") {
-                    scheduleChromeSendCheck(
-                        service, context, windowId, originatingRoot, activationText,
-                        onComplete = releaseOrigin
-                    )
-                } else {
-                    scheduleViaSendCheck(
-                        context, windowId, originatingRoot, activationText,
-                        onComplete = releaseOrigin
-                    )
-                }
+                scheduleViaSendCheck(
+                    context, windowId, originatingRoot, activationText,
+                    onComplete = releaseOrigin
+                )
             }
             return ActivationResult.PENDING
         }
@@ -193,21 +194,22 @@ abstract class AccessibilityAppProfile(
         service: AccessibilityService,
         context: Context,
         windowId: Int,
-        originatingRoot: AccessibilityNodeInfo,
         activationText: String,
-        attempt: Int = 1,
-        onComplete: () -> Unit
+        operationId: Long,
+        attempt: Int = 1
     ) {
         val delay = if (attempt == 1) CHROME_SEND_DELAY_MS else CHROME_SEND_RETRY_DELAY_MS
         Handler(Looper.getMainLooper()).postDelayed({
-            var rescheduled = false
             try {
+                if (!ChromeSendOperationGate.isCurrent(operationId)) {
+                    ShouterDiagnostics.record(context, "QUEUE", "Chrome Send attempt superseded by a newer command; stale attempt ignored")
+                    return@postDelayed
+                }
                 val freshRoot = acquireChromeWindowRoot(service, windowId)
                 if (freshRoot == null) {
                     if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
                         ShouterDiagnostics.record(context, "RETRY", "Chrome window unavailable on Send check $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
-                        rescheduled = true
-                        scheduleChromeSendCheck(service, context, windowId, originatingRoot, activationText, attempt + 1, onComplete)
+                        scheduleChromeSendCheck(service, context, windowId, activationText, operationId, attempt + 1)
                     } else {
                         ShouterDiagnostics.record(context, "FAILURE", "Chrome window unavailable after $attempt Send checks; no control clicked")
                     }
@@ -241,8 +243,7 @@ abstract class AccessibilityAppProfile(
                 if (send == null) {
                     if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
                         ShouterDiagnostics.record(context, "RETRY", "Chrome Send control not identified on refresh $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
-                        rescheduled = true
-                        scheduleChromeSendCheck(service, context, windowId, originatingRoot, activationText, attempt + 1, onComplete)
+                        scheduleChromeSendCheck(service, context, windowId, activationText, operationId, attempt + 1)
                     } else {
                         ShouterDiagnostics.record(context, "FAILURE", "Chrome Send control not uniquely identified after $attempt refreshes; no control clicked")
                     }
@@ -260,8 +261,6 @@ abstract class AccessibilityAppProfile(
                 }
             } catch (_: RuntimeException) {
                 ShouterDiagnostics.record(context, "FAILURE", "Chrome Send check failed while refreshing its accessibility window; no unrelated control clicked")
-            } finally {
-                if (!rescheduled) onComplete()
             }
         }, delay)
     }
@@ -873,9 +872,21 @@ abstract class AccessibilityAppProfile(
 }
 
 /**
- * Keeps Send operations sequential within each browser, but never lets one
- * browser block the other. A slow or failed Via check therefore cannot delay
- * Chrome, and Chrome retries cannot hold Via's queue.
+ * Chrome's composer is shared by all pending commands. A new command replaces
+ * the pending Send attempt for that composer, so stale callbacks cannot click
+ * Send after a newer command has taken ownership.
+ */
+private object ChromeSendOperationGate {
+    private val generation = AtomicLong(0)
+
+    fun begin(): Long = generation.incrementAndGet()
+
+    fun isCurrent(operationId: Long): Boolean = generation.get() == operationId
+}
+
+/**
+ * Keeps Via Browser Send operations sequential. Chrome has its own latest-command
+ * gate and does not wait behind earlier delayed checks or retries.
  */
 private object BrowserSendQueue {
     private data class PendingSend(
@@ -898,7 +909,7 @@ private object BrowserSendQueue {
         start: ((() -> Unit) -> Unit)
     ) {
         handler.post {
-            if (packageName != "com.android.chrome" && packageName != "mark.via.gp") {
+            if (packageName != "mark.via.gp") {
                 ShouterDiagnostics.record(context, "FAILURE", "Unsupported browser Send queue target: $packageName")
                 return@post
             }
