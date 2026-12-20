@@ -291,7 +291,7 @@ abstract class AccessibilityAppProfile(
                         )
                         retryScheduled = true
                         verifyChromeComposerAfterSend(
-                            service, context, windowId, originatingRoot, attempt + 1
+                            service, context, windowId, verificationRoot, attempt + 1
                         )
                     } else {
                         ShouterDiagnostics.record(
@@ -312,7 +312,7 @@ abstract class AccessibilityAppProfile(
                             )
                             retryScheduled = true
                             verifyChromeComposerAfterSend(
-                                service, context, windowId, originatingRoot, attempt + 1
+                                service, context, windowId, verificationRoot, attempt + 1
                             )
                         } else {
                             ShouterDiagnostics.record(
@@ -343,7 +343,7 @@ abstract class AccessibilityAppProfile(
                 if (attempt < MAX_CHROME_SEND_VERIFY_ATTEMPTS) {
                     retryScheduled = true
                     verifyChromeComposerAfterSend(
-                        service, context, windowId, originatingRoot, attempt + 1
+                        service, context, windowId, verificationRoot, attempt + 1
                     )
                 } else {
                     ShouterDiagnostics.record(
@@ -352,7 +352,7 @@ abstract class AccessibilityAppProfile(
                     )
                 }
             } finally {
-                if (!retryScheduled) verificationRoot.recycle()
+                verificationRoot.recycle()
             }
         }, if (attempt == 1) CHROME_SEND_VERIFY_DELAY_MS else CHROME_SEND_VERIFY_RETRY_DELAY_MS)
     }
