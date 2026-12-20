@@ -62,15 +62,7 @@ abstract class AccessibilityAppProfile(
             )
         }
         val inserted = try {
-            val accepted = input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
-            if (accepted && packageName == "mark.via.gp") {
-                // ACTION_SET_TEXT returning true means the action was accepted,
-                // not necessarily that the WebView composer now contains text.
-                try { input.refresh() } catch (_: RuntimeException) { false }
-                input.text?.toString()?.contains(activationText) == true
-            } else {
-                accepted
-            }
+            input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
         } finally {
             input.recycle()
         }
