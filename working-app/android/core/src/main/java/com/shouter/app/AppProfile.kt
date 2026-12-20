@@ -325,12 +325,6 @@ abstract class AccessibilityAppProfile(
     }
 
     /**
-     * ChatGPT Web in Chrome can expose its Send icon without an accessibility
-     * label. As a Chrome-only fallback, identify one clickable control that
-     * occupies the Send-button-sized area immediately to the right of the
-     * composer and is vertically aligned with it. Ambiguous rows are rejected.
-     */
-    /**
      * Browser fallback: after verifying the exact injected text, inspect only
      * clickable controls in the composer's right-side action area. Select the
      * lowest control first, then the rightmost when controls share a row.
