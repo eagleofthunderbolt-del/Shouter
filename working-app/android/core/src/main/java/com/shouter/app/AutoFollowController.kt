@@ -26,7 +26,7 @@ class AutoFollowController(
     private var pendingTick: Runnable? = null
     private var lastGenerationSignalAt = 0L
     private var lastGenerationPackage: String? = null
-    private var lastBrowserScrollAt = 0L
+    private var lastBrowserContentAt = 0L
     private var lastBrowserEventLogAt = 0L
 
     private fun isAutoScrollEnabled(): Boolean =
@@ -36,16 +36,12 @@ class AutoFollowController(
     fun onAccessibilityEvent(packageName: String?, eventType: Int?) {
         if (!isAutoScrollEnabled() || packageName == null || packageName !in ALLOWED_PACKAGES) return
 
-        // Browser response updates can arrive as content or text changes.
-        // View-scroll events are also accepted, but throttling prevents our
-        // own gesture from creating a rapid feedback loop.
+        // Browser content changes start or refresh a short periodic-follow window.
+        // Ignore scroll events so our own gestures cannot keep the loop alive.
         if (packageName in BROWSER_PACKAGES) {
-            if (eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
-                eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED &&
-                eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED
-            ) return
+            if (eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
             val now = SystemClock.uptimeMillis()
-            if (now - lastBrowserScrollAt < BROWSER_MIN_SCROLL_INTERVAL_MS) return
+            lastBrowserContentAt = now
             if (now - lastBrowserEventLogAt >= BROWSER_EVENT_LOG_INTERVAL_MS) {
                 ShouterDiagnostics.record(
                     service, "SCROLL",
@@ -65,7 +61,7 @@ class AutoFollowController(
         requestedPackage = null
         lastGenerationSignalAt = 0L
         lastGenerationPackage = null
-        lastBrowserScrollAt = 0L
+        lastBrowserContentAt = 0L
         lastBrowserEventLogAt = 0L
     }
 
@@ -88,7 +84,11 @@ class AutoFollowController(
         val now = SystemClock.uptimeMillis()
         val root = obtainLargestAppWindow(packageName)
         if (root == null) {
-            retryDuringGenerationGrace(packageName, now)
+            if (packageName in BROWSER_PACKAGES && isBrowserContentRecentlyActive(now)) {
+                postTick(BROWSER_SCROLL_INTERVAL_MS)
+            } else {
+                retryDuringGenerationGrace(packageName, now)
+            }
             return
         }
 
@@ -140,10 +140,14 @@ class AutoFollowController(
         }
 
         if (isBrowser) {
-            // Browser following is event-driven: one swipe per content update.
-            // Do not run a polling loop or require a visible Stop button.
-            if (scrolled) lastBrowserScrollAt = SystemClock.uptimeMillis()
-            requestedPackage = null
+            // Follow periodically while Chromium is still reporting conversation
+            // content changes. A short quiet window stops scrolling after output
+            // settles, without depending on a Stop-generating control.
+            if (isBrowserContentRecentlyActive(SystemClock.uptimeMillis())) {
+                postTick(BROWSER_SCROLL_INTERVAL_MS)
+            } else {
+                requestedPackage = null
+            }
             return
         }
 
@@ -203,6 +207,9 @@ class AutoFollowController(
             false
         }
     }
+
+    private fun isBrowserContentRecentlyActive(now: Long): Boolean =
+        lastBrowserContentAt > 0L && now - lastBrowserContentAt <= BROWSER_CONTENT_GRACE_MS
 
     private fun retryDuringGenerationGrace(packageName: String, now: Long) {
         if (isGenerationRecentlyActive(packageName, now)) {
@@ -331,7 +338,8 @@ class AutoFollowController(
 
     private companion object {
         const val FOLLOW_INTERVAL_MS = 200L
-        const val BROWSER_MIN_SCROLL_INTERVAL_MS = 350L
+        const val BROWSER_SCROLL_INTERVAL_MS = 1_000L
+        const val BROWSER_CONTENT_GRACE_MS = 2_500L
         const val BROWSER_EVENT_LOG_INTERVAL_MS = 3_000L
         const val CHROME_SWIPE_DURATION_MS = 220L
         const val CHROME_SWIPE_START_FRACTION = 0.78f
