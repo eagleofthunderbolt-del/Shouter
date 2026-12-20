@@ -126,7 +126,7 @@ class ShouterAccessibilityService : AccessibilityService() {
                     recordAction("Context recovery failed during retry")
                 }
                 ActivationResult.PENDING -> {
-                    ShouterDiagnostics.record(this, "ACTION", "Recovery activation inserted; Chrome Send check scheduled")
+                    ShouterDiagnostics.record(this, "ACTION", "Recovery activation inserted; browser Send check scheduled")
                     recordAction("Context recovery waiting for Chrome Send check")
                 }
             }
@@ -214,7 +214,7 @@ class ShouterAccessibilityService : AccessibilityService() {
                 recordAction("Command detected, but activation could not be sent · ${command.id}")
             }
             ActivationResult.PENDING -> {
-                ShouterDiagnostics.record(this, "ACTION", "Chrome Send identification scheduled; waiting for refreshed accessibility tree · ${command.id}")
+                ShouterDiagnostics.record(this, "ACTION", "Browser Send identification scheduled; waiting for refreshed accessibility tree · ${command.id}")
                 recordAction("Waiting for Chrome Send control · ${command.id}")
             }
         }
