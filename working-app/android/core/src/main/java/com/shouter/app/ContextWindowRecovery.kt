@@ -144,19 +144,30 @@ object ContextWindowRecovery {
     ): NewChatSearchResult {
         val matches = linkedMapOf<String, NewChatCandidate>()
         walk(root) { node ->
-            val labels = listOfNotNull(node.text?.toString(), node.contentDescription?.toString(), node.viewIdResourceName)
-                .map { it.trim().lowercase(Locale.ROOT) }
-            if (labels.any {
-                it.contains("new chat") || it.contains("new conversation") ||
-                    it.endsWith("/new_chat") || it.endsWith(":id/new_chat")
-            }) {
+            val textLabels = listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
+                .map { it.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ") }
+            val resourceId = node.viewIdResourceName.orEmpty().lowercase(Locale.ROOT)
+            // Do not match the context-limit paragraph, which contains the words
+            // "start a new chat". Only an exact button label or explicit ID qualifies.
+            val matchedLabel = textLabels.firstOrNull {
+                it == "new chat" || it == "new conversation"
+            } ?: when {
+                resourceId.substringAfterLast('/') == "new_chat" -> "resourceId:new_chat"
+                resourceId.substringAfterLast('/') == "new_conversation" -> "resourceId:new_conversation"
+                else -> null
+            }
+            if (matchedLabel != null) {
                 var current: AccessibilityNodeInfo? = AccessibilityNodeInfo.obtain(node)
                 var depth = 0
                 while (current != null && depth <= 8) {
                     if (current.isVisibleToUser && current.isEnabled && current.isClickable) {
                         val bounds = Rect()
                         current.getBoundsInScreen(bounds)
-                        if (!bounds.isEmpty) {
+                        // A clickable ancestor containing the notice text is the
+                        // surrounding context card, not the compact New Chat button.
+                        val wrapsNotice = !noticeBounds.isEmpty &&
+                            bounds.contains(noticeBounds.centerX(), noticeBounds.centerY())
+                        if (!bounds.isEmpty && !wrapsNotice) {
                             val boundsKey = bounds.flattenToString()
                             if (!matches.containsKey(boundsKey)) {
                                 val dx = maxOf(0, maxOf(noticeBounds.left - bounds.right, bounds.left - noticeBounds.right))
@@ -165,8 +176,8 @@ object ContextWindowRecovery {
                                 matches[boundsKey] = NewChatCandidate(
                                     AccessibilityNodeInfo.obtain(current),
                                     distance,
-                                    labels.joinToString("|"),
-                                    node.viewIdResourceName.orEmpty()
+                                    matchedLabel,
+                                    resourceId
                                 )
                             }
                         }
