@@ -101,7 +101,6 @@ abstract class AccessibilityAppProfile(
             BrowserSendQueue.enqueue(context, packageName) { onComplete ->
                 val releaseOrigin = {
                     originatingRoot.recycle()
-                    originatingWindowCopy?.recycle()
                     onComplete()
                 }
                 if (packageName == "com.android.chrome") {
