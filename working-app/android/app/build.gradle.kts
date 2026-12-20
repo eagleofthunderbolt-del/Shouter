@@ -6,18 +6,27 @@ plugins {
 val releaseStoreFile = System.getenv("SHOUTER_KEYSTORE_FILE")
 val releaseStorePassword = System.getenv("SHOUTER_KEYSTORE_PASSWORD")
 val releaseKeyAlias = System.getenv("SHOUTER_KEY_ALIAS")
-val releaseKeyPassword = System.getenv("SHOUTER_KEY_PASSWORD") ?: releaseStorePassword
+val shouterVersionName = System.getenv("SHOUTER_VERSION_NAME") ?: "1.0.3"
+val shouterVersionCode = System.getenv("SHOUTER_VERSION_CODE")?.toIntOrNull() ?: 7
+
+val releaseKeyPassword = System.getenv("SHOUTER_KEY_PASSWORD")
+    ?.takeIf { it.isNotBlank() }
+    ?: releaseStorePassword
 
 android {
     namespace = "com.shouter.app"
     compileSdk = 35
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     defaultConfig {
-        applicationId = "com.shouter.pluginhost"
+        applicationId = "com.shouter.app"
         minSdk = 26
-        targetSdk = 32
-        versionCode = 1
-        versionName = "1.0.0"
+        targetSdk = 33
+        versionCode = shouterVersionCode
+        versionName = shouterVersionName
     }
 
     signingConfigs {
@@ -47,6 +56,7 @@ android {
 }
 
 dependencies {
+    implementation("androidx.core:core:1.13.1")
     implementation(project(":core"))
     implementation(project(":plugin-gpt-android"))
     implementation(project(":plugin-gpt-web"))

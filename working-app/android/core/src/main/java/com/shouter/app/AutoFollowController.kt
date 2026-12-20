@@ -1,6 +1,8 @@
 package com.shouter.app
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
@@ -83,24 +85,21 @@ class AutoFollowController(
             return
         }
 
-        // Prefer the largest scrollable surface, which is normally the transcript,
-        // rather than a nested sidebar or a small panel.
+        // Prefer the largest scrollable surface, normally the conversation
+        // transcript, rather than a nested sidebar or a small panel.
         val orderedTargets = scan.scrollTargets.sortedByDescending(::visibleArea)
         var scrolled = false
         orderedTargets.forEach { target ->
             try {
                 if (!scrolled && target.isVisibleToUser && target.isEnabled) {
-                    // Chrome's accessibility scroll step was too small in device
-                    // testing. Apply two forward steps per tick there; keep the
-                    // native ChatGPT app's existing single-step behavior unchanged.
-                    val steps = if (packageName == CHROME_PACKAGE) {
-                        CHROME_SCROLL_ACTIONS_PER_TICK
+                    scrolled = if (packageName == CHROME_PACKAGE) {
+                        // Chrome's ACTION_SCROLL_FORWARD moved too little on the
+                        // tablet. A bounded upward swipe moves the page by a
+                        // predictable portion of the visible transcript instead.
+                        dispatchChromeScroll(target) ||
+                            target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
                     } else {
-                        1
-                    }
-                    for (step in 0 until steps) {
-                        if (!target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) break
-                        scrolled = true
+                        target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
                     }
                 }
             } catch (_: RuntimeException) {
@@ -110,9 +109,44 @@ class AutoFollowController(
             }
         }
 
-        // Reacquire the window and scroll target on the next tick, even if this
-        // snapshot temporarily misses them.
-        postTick(FOLLOW_INTERVAL_MS)
+        // Reacquire the window and scroll target on the next tick.
+        val delay = if (packageName == CHROME_PACKAGE) {
+            CHROME_FOLLOW_INTERVAL_MS
+        } else {
+            FOLLOW_INTERVAL_MS
+        }
+        postTick(delay)
+    }
+
+    private fun dispatchChromeScroll(target: AccessibilityNodeInfo): Boolean {
+        return try {
+            val bounds = Rect()
+            target.getBoundsInScreen(bounds)
+            val height = bounds.height()
+            if (height < MIN_CHROME_SCROLL_HEIGHT || bounds.width() < MIN_CHROME_SCROLL_WIDTH) {
+                return false
+            }
+
+            val x = bounds.exactCenterX()
+            val startY = bounds.top + height * CHROME_SWIPE_START_FRACTION
+            val endY = bounds.top + height * CHROME_SWIPE_END_FRACTION
+            val path = Path().apply {
+                moveTo(x, startY)
+                lineTo(x, endY)
+            }
+            val gesture = GestureDescription.Builder()
+                .addStroke(
+                    GestureDescription.StrokeDescription(
+                        path,
+                        0L,
+                        CHROME_SWIPE_DURATION_MS
+                    )
+                )
+                .build()
+            service.dispatchGesture(gesture, null, handler)
+        } catch (_: RuntimeException) {
+            false
+        }
     }
 
     private fun retryDuringGenerationGrace(packageName: String, now: Long) {
@@ -234,7 +268,12 @@ class AutoFollowController(
 
     private companion object {
         const val FOLLOW_INTERVAL_MS = 200L
-        const val CHROME_SCROLL_ACTIONS_PER_TICK = 2
+        const val CHROME_FOLLOW_INTERVAL_MS = 300L
+        const val CHROME_SWIPE_DURATION_MS = 220L
+        const val CHROME_SWIPE_START_FRACTION = 0.78f
+        const val CHROME_SWIPE_END_FRACTION = 0.22f
+        const val MIN_CHROME_SCROLL_HEIGHT = 300
+        const val MIN_CHROME_SCROLL_WIDTH = 120
         const val GENERATION_END_GRACE_MS = 2_000L
         const val MAX_NODES = 2500
         const val CHROME_PACKAGE = "com.android.chrome"
