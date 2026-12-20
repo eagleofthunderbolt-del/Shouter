@@ -72,18 +72,39 @@ object ContextWindowRecovery {
     fun isContextLimitMessageVisible(root: AccessibilityNodeInfo): Boolean =
         findContextLimitMessage(root) != null
 
-    /** True only when the new conversation shows ChatGPT's continuation banner. */
+    /**
+     * The browser may expose the continuation banner as several adjacent
+     * accessibility nodes rather than one node containing the whole sentence.
+     * Join visible labels before matching so a split banner is still detected.
+     */
     fun isContinuationChat(root: AccessibilityNodeInfo): Boolean {
-        var found = false
+        val visibleText = mutableListOf<String>()
         walk(root) { node ->
-            if (found || !node.isVisibleToUser) return@walk
-            val visibleText = listOfNotNull(
-                node.text?.toString(),
-                node.contentDescription?.toString()
-            ).joinToString(" ").lowercase(Locale.ROOT)
-            if (visibleText.contains("continued from your past chat")) found = true
+            if (!node.isVisibleToUser) return@walk
+            listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .forEach(visibleText::add)
         }
-        return found
+        val normalized = visibleText.joinToString(" ")
+            .lowercase(Locale.ROOT)
+            .replace(Regex("\\s+"), " ")
+        return normalized.contains("continued from your past chat")
+    }
+
+    /** Short diagnostic snapshot of visible labels related to continuation. */
+    fun continuationTextDiagnostics(root: AccessibilityNodeInfo): String {
+        val fragments = mutableListOf<String>()
+        walk(root) { node ->
+            if (!node.isVisibleToUser) return@walk
+            listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
+                .map { it.trim() }
+                .filter {
+                    it.isNotEmpty() && Regex("continued|continuation|past chat|continue from", RegexOption.IGNORE_CASE).containsMatchIn(it)
+                }
+                .forEach(fragments::add)
+        }
+        return fragments.distinct().joinToString(" | ").take(300).ifEmpty { "no continuation-related accessibility text exposed" }
     }
 
     private data class ContextLimitNotice(val reason: String, val bounds: Rect)
