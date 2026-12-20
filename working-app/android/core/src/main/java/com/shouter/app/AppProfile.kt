@@ -96,8 +96,7 @@ abstract class AccessibilityAppProfile(
             return ActivationResult.FAILED
         }
         if (packageName == "com.android.chrome" || packageName == "mark.via.gp") {
-            // Keep a handle to the originating browser window. Split-screen focus
-            // changes can temporarily remove that window from service.windows.
+            // Keep the composer tree captured when the command was detected.
             val originatingRoot = AccessibilityNodeInfo.obtain(root)
             BrowserSendQueue.enqueue(context, packageName) { onComplete ->
                 val releaseOrigin = {
@@ -591,78 +590,6 @@ abstract class AccessibilityAppProfile(
             return null
         }
         return matches.single()
-    }
-
-    /**
-     * Via Browser Send must stay attached to the exact window that received
-     * the command. Do not substitute another window from the same package.
-     */
-    private fun acquireViaBrowserWindowRoot(
-        service: AccessibilityService,
-        expectedWindowId: Int,
-        originatingRoot: AccessibilityNodeInfo,
-        originatingWindow: AccessibilityWindowInfo?
-    ): AccessibilityNodeInfo? {
-        // Ask the retained window for a fresh root first. This requests the
-        // current tree for the same Via window instead of refreshing an old root.
-        try {
-            val windowRoot = originatingWindow?.root
-            if (windowRoot != null) {
-                if (windowRoot.packageName?.toString() == packageName) return windowRoot
-                windowRoot.recycle()
-            }
-        } catch (_: RuntimeException) {
-            // Continue with the retained node and current-window fallbacks.
-        }
-        // Try the captured originating root before consulting service.windows.
-        // A split-screen focus change can hide it from the current window list.
-        var retained: AccessibilityNodeInfo? = null
-        try {
-            retained = AccessibilityNodeInfo.obtain(originatingRoot)
-            if (retained.refresh() && retained.packageName?.toString() == packageName) {
-                val result = retained
-                retained = null
-                return result
-            }
-        } catch (_: RuntimeException) {
-            // Fall back to the current window list below.
-        } finally {
-            retained?.recycle()
-        }
-        return try {
-            var fallback: AccessibilityNodeInfo? = null
-            var fallbackArea = -1L
-            for (window in service.windows) {
-                var root: AccessibilityNodeInfo? = null
-                try {
-                    root = window.root ?: continue
-                    if (root.packageName?.toString() != packageName) continue
-
-                    if (window.id == expectedWindowId) {
-                        val result = root
-                        root = null
-                        fallback?.recycle()
-                        return result
-                    }
-
-                    val bounds = android.graphics.Rect()
-                    window.getBoundsInScreen(bounds)
-                    val area = bounds.width().toLong() * bounds.height().toLong()
-                    if (area > fallbackArea) {
-                        fallback?.recycle()
-                        fallback = root
-                        root = null
-                        fallbackArea = area
-                    }
-                } finally {
-                    root?.recycle()
-                    window.recycle()
-                }
-            }
-            fallback
-        } catch (_: RuntimeException) {
-            null
-        }
     }
 
     /**
