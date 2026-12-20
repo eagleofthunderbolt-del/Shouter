@@ -517,12 +517,12 @@ class AutoFollowController(
 
     private companion object {
         const val FOLLOW_INTERVAL_MS = 200L
-        const val BROWSER_SCROLL_INTERVAL_MS = 250L
-        const val MEDIUM_BROWSER_SCROLL_INTERVAL_MS = 250L
-        const val FAST_BROWSER_SCROLL_INTERVAL_MS = 250L
+        const val BROWSER_SCROLL_INTERVAL_MS = 100L
+        const val MEDIUM_BROWSER_SCROLL_INTERVAL_MS = 70L
+        const val FAST_BROWSER_SCROLL_INTERVAL_MS = 50L
         const val MEDIUM_GROWTH_CHARS_PER_SECOND = 220.0
         const val FAST_GROWTH_CHARS_PER_SECOND = 450.0
-        const val MAX_CATCH_UP_ACTIONS = 1
+        const val MAX_CATCH_UP_ACTIONS = 4
         const val BROWSER_CONTENT_GRACE_MS = 2_500L
         const val BROWSER_EVENT_LOG_INTERVAL_MS = 3_000L
         const val BROWSER_FOLLOW_LOG_INTERVAL_MS = 3_000L
