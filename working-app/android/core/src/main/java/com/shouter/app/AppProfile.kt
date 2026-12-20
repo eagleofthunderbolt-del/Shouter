@@ -545,9 +545,9 @@ abstract class AccessibilityAppProfile(
      * by unrelated WebView controls with the same label.
      */
     private fun findViaComposerSendControl(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        val composer = findNode(root) {
-            it.isEditable && it.isEnabled && it.isVisibleToUser
-        } ?: return null
+        // Use the same composer selection as Via injection. The first editable
+        // node may be browser chrome (for example, the address bar).
+        val composer = findLowestEditableNode(root) ?: return null
         val composerBounds = android.graphics.Rect()
         try {
             composer.getBoundsInScreen(composerBounds)
