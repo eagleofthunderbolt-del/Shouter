@@ -38,11 +38,22 @@ jobs:
           gradle-version: "8.9"
       - name: Run Android unit tests
         run: gradle -p working-app/android :app:testDebugUnitTest
-      - name: Build debug APK
-        run: gradle -p working-app/android :app:assembleDebug
-      - name: Upload debug APK
+      - name: Restore persistent Shouter signing key
+        env:
+          SHOUTER_KEYSTORE_BASE64: ${{ secrets.SHOUTER_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$SHOUTER_KEYSTORE_BASE64"
+          printf '%s' "$SHOUTER_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/shouter-release.jks"
+          test -s "$RUNNER_TEMP/shouter-release.jks"
+      - name: Build signed release APK
+        env:
+          SHOUTER_KEYSTORE_FILE: ${{ runner.temp }}/shouter-release.jks
+          SHOUTER_KEYSTORE_PASSWORD: ${{ secrets.SHOUTER_KEYSTORE_PASSWORD }}
+          SHOUTER_KEY_ALIAS: ${{ secrets.SHOUTER_KEY_ALIAS }}
+        run: gradle -p working-app/android :app:assembleRelease
+      - name: Upload signed release APK
         uses: actions/upload-artifact@v4
         with:
-          name: shouter-plugin-app-debug-apk
-          path: working-app/android/app/build/outputs/apk/debug/app-debug.apk
+          name: shouter-release-apk
+          path: working-app/android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
