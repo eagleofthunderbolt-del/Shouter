@@ -227,6 +227,6 @@ class AutoFollowController(
         const val FOLLOW_INTERVAL_MS = 400L
         const val GENERATION_END_GRACE_MS = 2_000L
         const val MAX_NODES = 2500
-        val ALLOWED_PACKAGES = setOf("com.openai.chatgpt", "com.android.chrome")
+        val ALLOWED_PACKAGES = setOf("com.openai.chatgpt", "com.android.chrome", "mark.via.gp")
     }
 }
