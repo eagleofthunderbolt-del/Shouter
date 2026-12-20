@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import java.util.Locale
@@ -25,13 +26,23 @@ class AutoFollowController(
     private var pendingTick: Runnable? = null
     private var lastGenerationSignalAt = 0L
     private var lastGenerationPackage: String? = null
+    private var lastBrowserScrollAt = 0L
 
     private fun isAutoScrollEnabled(): Boolean =
         service.getSharedPreferences(ShouterState.PREFS, android.content.Context.MODE_PRIVATE)
             .getBoolean(ShouterState.AUTO_SCROLL_ENABLED, true)
 
-    fun onAccessibilityEvent(packageName: String?) {
+    fun onAccessibilityEvent(packageName: String?, eventType: Int?) {
         if (!isAutoScrollEnabled() || packageName == null || packageName !in ALLOWED_PACKAGES) return
+
+        // Browser pages announce streamed response updates as window-content
+        // changes. Ignore scroll and window events so our own swipe cannot
+        // recursively trigger another swipe.
+        if (packageName in BROWSER_PACKAGES) {
+            if (eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
+            if (SystemClock.uptimeMillis() - lastBrowserScrollAt < BROWSER_MIN_SCROLL_INTERVAL_MS) return
+        }
+
         requestedPackage = packageName
         if (pendingTick == null) postTick(0L)
     }
@@ -42,6 +53,7 @@ class AutoFollowController(
         requestedPackage = null
         lastGenerationSignalAt = 0L
         lastGenerationPackage = null
+        lastBrowserScrollAt = 0L
     }
 
     private fun postTick(delayMillis: Long) {
@@ -67,8 +79,9 @@ class AutoFollowController(
             return
         }
 
+        val isBrowser = packageName in BROWSER_PACKAGES
         val scan = try {
-            scanWindow(root)
+            scanWindow(root, useRootAsBrowserTarget = isBrowser)
         } finally {
             root.recycle()
         }
@@ -77,7 +90,7 @@ class AutoFollowController(
             lastGenerationSignalAt = now
             lastGenerationPackage = packageName
         }
-        if (!isGenerationRecentlyActive(packageName, now)) {
+        if (!isBrowser && !isGenerationRecentlyActive(packageName, now)) {
             scan.scrollTargets.forEach(::release)
             requestedPackage = null
             lastGenerationSignalAt = 0L
@@ -87,7 +100,11 @@ class AutoFollowController(
 
         // Prefer the largest scrollable surface, normally the conversation
         // transcript, rather than a nested sidebar or a small panel.
-        val orderedTargets = scan.scrollTargets.sortedByDescending(::visibleArea)
+        val orderedTargets = if (isBrowser) {
+            scan.scrollTargets
+        } else {
+            scan.scrollTargets.sortedByDescending(::visibleArea)
+        }
         var scrolled = false
         orderedTargets.forEach { target ->
             try {
@@ -109,13 +126,16 @@ class AutoFollowController(
             }
         }
 
-        // Reacquire the window and scroll target on the next tick.
-        val delay = if (packageName in BROWSER_PACKAGES) {
-            CHROME_FOLLOW_INTERVAL_MS
-        } else {
-            FOLLOW_INTERVAL_MS
+        if (isBrowser) {
+            // Browser following is event-driven: one swipe per content update.
+            // Do not run a polling loop or require a visible Stop button.
+            if (scrolled) lastBrowserScrollAt = SystemClock.uptimeMillis()
+            requestedPackage = null
+            return
         }
-        postTick(delay)
+
+        // Native ChatGPT keeps its existing generation-gated polling behavior.
+        postTick(FOLLOW_INTERVAL_MS)
     }
 
     private fun dispatchBrowserScroll(target: AccessibilityNodeInfo): Boolean {
@@ -198,7 +218,10 @@ class AutoFollowController(
         val scrollTargets: MutableList<AccessibilityNodeInfo>
     )
 
-    private fun scanWindow(root: AccessibilityNodeInfo): WindowScan {
+    private fun scanWindow(
+        root: AccessibilityNodeInfo,
+        useRootAsBrowserTarget: Boolean = false
+    ): WindowScan {
         var generating = false
         var visited = 0
         val targets = mutableListOf<AccessibilityNodeInfo>()
@@ -219,7 +242,7 @@ class AutoFollowController(
                 ) {
                     generating = true
                 }
-                if (node.isScrollable && node.isVisibleToUser && node.isEnabled) {
+                if (!useRootAsBrowserTarget && node.isScrollable && node.isVisibleToUser && node.isEnabled) {
                     targets += AccessibilityNodeInfo.obtain(node)
                 }
                 for (index in 0 until node.childCount) {
@@ -233,6 +256,11 @@ class AutoFollowController(
         }
 
         visit(root)
+        if (useRootAsBrowserTarget && root.isVisibleToUser && root.isEnabled && visibleArea(root) > 0L) {
+            // Swipe within the app window itself. Browser accessibility trees
+            // often expose nested scrollable nodes that are not the transcript.
+            targets += AccessibilityNodeInfo.obtain(root)
+        }
         return WindowScan(generating, targets)
     }
 
@@ -268,7 +296,7 @@ class AutoFollowController(
 
     private companion object {
         const val FOLLOW_INTERVAL_MS = 200L
-        const val CHROME_FOLLOW_INTERVAL_MS = 300L
+        const val BROWSER_MIN_SCROLL_INTERVAL_MS = 350L
         const val CHROME_SWIPE_DURATION_MS = 220L
         const val CHROME_SWIPE_START_FRACTION = 0.78f
         const val CHROME_SWIPE_END_FRACTION = 0.22f
