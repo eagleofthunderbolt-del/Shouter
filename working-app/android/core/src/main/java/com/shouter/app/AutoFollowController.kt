@@ -1,6 +1,8 @@
 package com.shouter.app
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
@@ -198,6 +200,7 @@ class AutoFollowController(
         var acceptedCount = 0
         var selectedTarget = 0
         var latestTextTop = 0
+        var viewportSwipeDispatched = false
         try {
             if (latestText != null && viewports.isNotEmpty()) {
                 val textBounds = Rect()
@@ -246,12 +249,10 @@ class AutoFollowController(
                         for (index in startIndex until viewports.size) {
                             val target = viewports[index]
                             try {
-                                if (target.isVisibleToUser && target.isEnabled) {
-                                    lastOwnScrollAt[packageName] = SystemClock.uptimeMillis()
-                                }
                                 if (target.isVisibleToUser && target.isEnabled &&
                                     target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
                                 ) {
+                                    lastOwnScrollAt[packageName] = SystemClock.uptimeMillis()
                                     acceptedCount++
                                     selectedTarget = index
                                     acceptedThisStep = true
@@ -259,6 +260,20 @@ class AutoFollowController(
                                 }
                             } catch (_: RuntimeException) {
                                 // A browser can replace virtual nodes during a scroll.
+                            }
+                        }
+
+                        // Some WebViews expose no scrollable AccessibilityNodeInfo at all.
+                        // In that case, scroll the visible conversation viewport with a
+                        // real accessibility swipe, then verify movement on the next scan.
+                        if (!acceptedThisStep && acceptedCount == 0) {
+                            val gestureIndex = findGestureViewportIndex(viewports)
+                            if (gestureIndex >= 0 && dispatchBrowserSwipe(viewports[gestureIndex])) {
+                                lastOwnScrollAt[packageName] = SystemClock.uptimeMillis()
+                                acceptedCount = 1
+                                selectedTarget = gestureIndex
+                                viewportSwipeDispatched = true
+                                acceptedThisStep = true
                             }
                         }
                         if (!acceptedThisStep) break
@@ -282,10 +297,10 @@ class AutoFollowController(
             }
 
             if (attempted && now - (lastBrowserFollowLogAt[packageName] ?: 0L) >= BROWSER_FOLLOW_LOG_INTERVAL_MS) {
-                val outcome = if (acceptedCount > 0) {
-                    "scroll action accepted x${acceptedCount}; checking actual movement"
-                } else {
-                    "no scrollable conversation ancestor accepted the action"
+                val outcome = when {
+                    viewportSwipeDispatched -> "conversation viewport swipe dispatched; checking actual movement"
+                    acceptedCount > 0 -> "scroll action accepted x${acceptedCount}; checking actual movement"
+                    else -> "no scrollable ancestor or usable conversation viewport found"
                 }
                 ShouterDiagnostics.record(service, "SCROLL", "Browser follow · ${packageName} · ${outcome}")
                 lastBrowserFollowLogAt[packageName] = now
@@ -298,6 +313,63 @@ class AutoFollowController(
             scan.scrollTargets.forEach(::release)
         }
         return acceptedCount > 0
+    }
+
+    /**
+     * Pick the nearest ancestor that represents a substantial visible viewport.
+     * Small text wrappers are deliberately excluded so the fallback cannot swipe
+     * inside an individual paragraph or button.
+     */
+    private fun findGestureViewportIndex(viewports: List<AccessibilityNodeInfo>): Int {
+        val metrics = service.resources.displayMetrics
+        val minimumWidth = (metrics.widthPixels * MIN_GESTURE_VIEWPORT_WIDTH_FRACTION).toInt()
+        val minimumHeight = (metrics.heightPixels * MIN_GESTURE_VIEWPORT_HEIGHT_FRACTION).toInt()
+        for (index in viewports.indices) {
+            val viewport = viewports[index]
+            if (!viewport.isVisibleToUser || !viewport.isEnabled) continue
+            val bounds = Rect()
+            try {
+                viewport.getBoundsInScreen(bounds)
+                if (bounds.width() >= minimumWidth && bounds.height() >= minimumHeight) {
+                    return index
+                }
+            } catch (_: RuntimeException) {
+                // Ignore stale ancestors and continue toward the window root.
+            }
+        }
+        return -1
+    }
+
+    /**
+     * WebView accessibility trees sometimes report no scrollable ancestor.
+     * A short upward swipe over the conversation viewport is the supported
+     * fallback; actual movement is never assumed and is checked on the next scan.
+     */
+    private fun dispatchBrowserSwipe(viewport: AccessibilityNodeInfo): Boolean {
+        return try {
+            if (!viewport.isVisibleToUser || !viewport.isEnabled) return false
+            val bounds = Rect()
+            viewport.getBoundsInScreen(bounds)
+            val metrics = service.resources.displayMetrics
+            bounds.intersect(0, 0, metrics.widthPixels, metrics.heightPixels)
+            if (bounds.width() < MIN_GESTURE_VIEWPORT_WIDTH_PX ||
+                bounds.height() < MIN_GESTURE_VIEWPORT_HEIGHT_PX
+            ) return false
+
+            val x = bounds.centerX().toFloat()
+            val startY = (bounds.bottom - bounds.height() * GESTURE_START_FRACTION).toFloat()
+            val endY = (bounds.top + bounds.height() * GESTURE_END_FRACTION).toFloat()
+            val path = Path().apply {
+                moveTo(x, startY)
+                lineTo(x, endY)
+            }
+            val gesture = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, GESTURE_DURATION_MS))
+                .build()
+            service.dispatchGesture(gesture, null, null)
+        } catch (_: RuntimeException) {
+            false
+        }
     }
 
     private fun verifyPreviousBrowserScroll(scan: WindowScan, packageName: String) {
@@ -538,9 +610,9 @@ class AutoFollowController(
 
     private companion object {
         const val FOLLOW_INTERVAL_MS = 200L
-        const val BROWSER_SCROLL_INTERVAL_MS = 100L
-        const val MEDIUM_BROWSER_SCROLL_INTERVAL_MS = 70L
-        const val FAST_BROWSER_SCROLL_INTERVAL_MS = 50L
+        const val BROWSER_SCROLL_INTERVAL_MS = 180L
+        const val MEDIUM_BROWSER_SCROLL_INTERVAL_MS = 150L
+        const val FAST_BROWSER_SCROLL_INTERVAL_MS = 120L
         const val MEDIUM_GROWTH_CHARS_PER_SECOND = 220.0
         const val FAST_GROWTH_CHARS_PER_SECOND = 450.0
         const val MAX_CATCH_UP_ACTIONS = 4
@@ -551,6 +623,13 @@ class AutoFollowController(
         const val BROWSER_FOLLOW_LOG_INTERVAL_MS = 3_000L
         const val BROWSER_BOTTOM_EDGE_MARGIN_PX = 12
         const val MIN_VERIFIED_SCROLL_PX = 8
+        const val MIN_GESTURE_VIEWPORT_WIDTH_PX = 300
+        const val MIN_GESTURE_VIEWPORT_HEIGHT_PX = 300
+        const val MIN_GESTURE_VIEWPORT_WIDTH_FRACTION = 0.55f
+        const val MIN_GESTURE_VIEWPORT_HEIGHT_FRACTION = 0.35f
+        const val GESTURE_START_FRACTION = 0.78f
+        const val GESTURE_END_FRACTION = 0.22f
+        const val GESTURE_DURATION_MS = 140L
         const val MIN_RESPONSE_TEXT_CHARS = 24
         const val BOTTOM_DISCLAIMER_LABEL = "chatgpt can make mistakes. check important info."
         const val GENERATION_END_GRACE_MS = 2_000L
