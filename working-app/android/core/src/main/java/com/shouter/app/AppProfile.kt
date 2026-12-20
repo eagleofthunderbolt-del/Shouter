@@ -178,6 +178,7 @@ abstract class AccessibilityAppProfile(
                     return@postDelayed
                 }
 
+                // Context-limit recovery owns this screen; its microphone must never be treated as Send.
                 val contextLimitVisible = ContextWindowRecovery.isContextLimitMessageVisible(freshRoot)
                 if (contextLimitVisible) {
                     ShouterDiagnostics.record(
