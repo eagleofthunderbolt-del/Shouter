@@ -19,16 +19,16 @@ object ContextWindowRecovery {
     ): Boolean {
         if (packageName != "com.openai.chatgpt" && packageName != "com.android.chrome" && packageName != "mark.via.gp") return false
         val key = "$packageName:$windowId"
-        val reason = findContextLimitMessage(root)
-        if (reason == null) {
+        val notice = findContextLimitMessage(root)
+        if (notice == null) {
             handledWindows.remove(key)
             lastReportedState.remove(key)
             return false
         }
         if (key in handledWindows) return true
 
-        reportOnce(service, key, "detected:$reason", "Context-limit message detected ($reason) in $packageName")
-        val result = findNewChatControl(root)
+        reportOnce(service, key, "detected:${notice.reason}", "Context-limit message detected (${notice.reason}) in $packageName")
+        val result = findNewChatControl(root, notice.bounds)
         if (result.control == null) {
             reportOnce(
                 service,
@@ -77,13 +77,15 @@ object ContextWindowRecovery {
         return found
     }
 
-    private fun findContextLimitMessage(root: AccessibilityNodeInfo): String? {
-        var reason: String? = null
+    private data class ContextLimitNotice(val reason: String, val bounds: Rect)
+
+    private fun findContextLimitMessage(root: AccessibilityNodeInfo): ContextLimitNotice? {
+        var notice: ContextLimitNotice? = null
         walk(root) { node ->
-            if (reason != null || !node.isVisibleToUser) return@walk
+            if (notice != null || !node.isVisibleToUser) return@walk
             val text = listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
                 .joinToString(" ").lowercase(Locale.ROOT).replace(Regex("\\s+"), " ").trim()
-            reason = when {
+            val reason = when {
                 text.contains("this conversation is too long") -> "conversation-too-long"
                 text.contains("maximum length") && text.contains("conversation") -> "maximum-conversation-length"
                 text.contains("reached the maximum") && text.contains("conversation") -> "maximum-reached"
@@ -93,14 +95,31 @@ object ContextWindowRecovery {
                 text.contains("new chat to continue") && (text.contains("maximum") || text.contains("too long")) -> "new-chat-required"
                 else -> null
             }
+            if (reason != null) {
+                val bounds = Rect()
+                node.getBoundsInScreen(bounds)
+                notice = ContextLimitNotice(reason, bounds)
+            }
         }
-        return reason
+        return notice
     }
 
-    private data class NewChatSearchResult(val control: AccessibilityNodeInfo?, val candidateCount: Int)
+    private data class NewChatCandidate(
+        val node: AccessibilityNodeInfo,
+        val distanceFromNotice: Long
+    )
 
-    private fun findNewChatControl(root: AccessibilityNodeInfo): NewChatSearchResult {
-        val matches = linkedMapOf<String, AccessibilityNodeInfo>()
+    /**
+     * Browsers can expose several "New chat" controls at once (for example,
+     * a navigation control and an action inside the context-limit message).
+     * Resolve each label to its nearest clickable ancestor, then prefer the
+     * control physically closest to the visible context-limit notice.
+     */
+    private fun findNewChatControl(
+        root: AccessibilityNodeInfo,
+        noticeBounds: Rect
+    ): NewChatSearchResult {
+        val matches = linkedMapOf<String, NewChatCandidate>()
         walk(root) { node ->
             val labels = listOfNotNull(node.text?.toString(), node.contentDescription?.toString(), node.viewIdResourceName)
                 .map { it.trim().lowercase(Locale.ROOT) }
@@ -114,8 +133,18 @@ object ContextWindowRecovery {
                     if (current.isVisibleToUser && current.isEnabled && current.isClickable) {
                         val bounds = Rect()
                         current.getBoundsInScreen(bounds)
-                        val boundsKey = bounds.flattenToString()
-                        if (!matches.containsKey(boundsKey)) matches[boundsKey] = AccessibilityNodeInfo.obtain(current)
+                        if (!bounds.isEmpty) {
+                            val boundsKey = bounds.flattenToString()
+                            if (!matches.containsKey(boundsKey)) {
+                                val dx = maxOf(0, maxOf(noticeBounds.left - bounds.right, bounds.left - noticeBounds.right))
+                                val dy = maxOf(0, maxOf(noticeBounds.top - bounds.bottom, bounds.top - noticeBounds.bottom))
+                                val distance = dx.toLong() * dx + dy.toLong() * dy
+                                matches[boundsKey] = NewChatCandidate(
+                                    AccessibilityNodeInfo.obtain(current),
+                                    distance
+                                )
+                            }
+                        }
                         current.recycle()
                         current = null
                     } else {
@@ -128,12 +157,27 @@ object ContextWindowRecovery {
                 current?.recycle()
             }
         }
-        if (matches.size != 1) {
-            val count = matches.size
-            matches.values.forEach { it.recycle() }
-            return NewChatSearchResult(null, count)
+
+        if (matches.isEmpty()) return NewChatSearchResult(null, 0)
+        if (noticeBounds.isEmpty) {
+            if (matches.size != 1) {
+                matches.values.forEach { it.node.recycle() }
+                return NewChatSearchResult(null, matches.size)
+            }
+            return NewChatSearchResult(matches.values.single().node, 1)
         }
-        return NewChatSearchResult(matches.values.single(), 1)
+        val ranked = matches.values.sortedBy { it.distanceFromNotice }
+        val best = ranked.first()
+        val secondDistance = ranked.getOrNull(1)?.distanceFromNotice
+        if (secondDistance != null && best.distanceFromNotice == secondDistance) {
+            matches.values.forEach { it.node.recycle() }
+            return NewChatSearchResult(null, matches.size)
+        }
+
+        matches.values.forEach { candidate ->
+            if (candidate !== best) candidate.node.recycle()
+        }
+        return NewChatSearchResult(best.node, matches.size)
     }
 
     private fun walk(root: AccessibilityNodeInfo, visit: (AccessibilityNodeInfo) -> Unit) {
