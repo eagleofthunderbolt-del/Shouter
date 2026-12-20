@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import java.util.Locale
@@ -11,7 +12,8 @@ import java.util.Locale
 /**
  * Keeps the active ChatGPT conversation following newly generated content.
  * It only scrolls while a visible Stop-generation control proves that a
- * response is still being generated.
+ * response is still being generated, with a short grace period for transient
+ * accessibility-tree or window changes.
  */
 class AutoFollowController(
     private val service: AccessibilityService
@@ -19,6 +21,7 @@ class AutoFollowController(
     private val handler = Handler(Looper.getMainLooper())
     private var requestedPackage: String? = null
     private var pendingTick: Runnable? = null
+    private var lastGenerationSignalAt = 0L
 
     private fun isAutoScrollEnabled(): Boolean =
         service.getSharedPreferences(ShouterState.PREFS, android.content.Context.MODE_PRIVATE)
@@ -34,6 +37,7 @@ class AutoFollowController(
         pendingTick?.let(handler::removeCallbacks)
         pendingTick = null
         requestedPackage = null
+        lastGenerationSignalAt = 0L
     }
 
     private fun postTick(delayMillis: Long) {
@@ -48,12 +52,14 @@ class AutoFollowController(
 
     private fun followOneStep() {
         if (!isAutoScrollEnabled()) {
-            requestedPackage = null
+            cancel()
             return
         }
         val packageName = requestedPackage ?: return
-        val root = obtainLargestAppWindow(packageName) ?: run {
-            requestedPackage = null
+        val now = SystemClock.uptimeMillis()
+        val root = obtainLargestAppWindow(packageName)
+        if (root == null) {
+            retryDuringGenerationGrace(now)
             return
         }
 
@@ -63,9 +69,11 @@ class AutoFollowController(
             root.recycle()
         }
 
-        if (!scan.generating) {
+        if (scan.generating) lastGenerationSignalAt = now
+        if (!isGenerationRecentlyActive(now)) {
             scan.scrollTargets.forEach(::release)
             requestedPackage = null
+            lastGenerationSignalAt = 0L
             return
         }
 
@@ -86,8 +94,24 @@ class AutoFollowController(
                 release(target)
             }
         }
+
+        // Reacquire the window and scroll target on the next tick, even if this
+        // snapshot temporarily misses them.
         postTick(FOLLOW_INTERVAL_MS)
     }
+
+    private fun retryDuringGenerationGrace(now: Long) {
+        if (isGenerationRecentlyActive(now)) {
+            postTick(FOLLOW_INTERVAL_MS)
+        } else {
+            requestedPackage = null
+            lastGenerationSignalAt = 0L
+        }
+    }
+
+    private fun isGenerationRecentlyActive(now: Long): Boolean =
+        lastGenerationSignalAt > 0L &&
+            now - lastGenerationSignalAt <= GENERATION_END_GRACE_MS
 
     private fun obtainLargestAppWindow(packageName: String): AccessibilityNodeInfo? {
         var selectedRoot: AccessibilityNodeInfo? = null
@@ -114,7 +138,7 @@ class AutoFollowController(
                 }
             }
         } catch (_: RuntimeException) {
-            // The next accessibility event retries if the window list is unavailable.
+            // The next tick retries if the window list is temporarily unavailable.
         }
         return selectedRoot
     }
@@ -193,7 +217,8 @@ class AutoFollowController(
     }
 
     private companion object {
-        const val FOLLOW_INTERVAL_MS = 600L
+        const val FOLLOW_INTERVAL_MS = 400L
+        const val GENERATION_END_GRACE_MS = 2_000L
         const val MAX_NODES = 2500
         val ALLOWED_PACKAGES = setOf("com.openai.chatgpt", "com.android.chrome")
     }
