@@ -191,7 +191,7 @@ class AutoFollowController(
                     }
                     val actionsToCatchUp = minOf(
                         MAX_CATCH_UP_ACTIONS.toLong(),
-                        maxOf(pagesBehind, growthBoost.toLong())
+                        maxOf(pagesBehind.toLong(), growthBoost.toLong())
                     ).coerceAtLeast(1).toInt()
 
                     for (step in 0 until actionsToCatchUp) {
