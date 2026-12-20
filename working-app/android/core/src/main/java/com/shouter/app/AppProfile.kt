@@ -74,6 +74,10 @@ abstract class AccessibilityAppProfile(
             scheduleChromeSendCheck(service, context, windowId)
             return ActivationResult.PENDING
         }
+        if (packageName == "mark.via.gp") {
+            scheduleViaSendCheck(service, context, windowId)
+            return ActivationResult.PENDING
+        }
 
         val freshRoot = acquireExactWindowRoot(service, windowId)
         if (freshRoot == null) {
@@ -162,6 +166,63 @@ abstract class AccessibilityAppProfile(
                 )
             }
         }, delay)
+    }
+
+    /**
+     * Via Browser exposes ChatGPT's composer Send action as an android.widget.Button
+     * with contentDescription="send". Its accessibility tree can update after text
+     * injection, so refresh the originating window up to three times.
+     */
+    private fun scheduleViaSendCheck(
+        service: AccessibilityService,
+        context: Context,
+        windowId: Int,
+        attempt: Int = 1
+    ) {
+        val delay = if (attempt == 1) CHROME_SEND_DELAY_MS else CHROME_SEND_RETRY_DELAY_MS
+        Handler(Looper.getMainLooper()).postDelayed({
+            val freshRoot = acquireExactWindowRoot(service, windowId)
+            if (freshRoot == null) {
+                if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
+                    ShouterDiagnostics.record(context, "RETRY", "Via Browser window unavailable on Send check $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
+                    scheduleViaSendCheck(service, context, windowId, attempt + 1)
+                } else {
+                    ShouterDiagnostics.record(context, "FAILURE", "Via Browser window unavailable after $attempt Send checks; no control clicked")
+                }
+                return@postDelayed
+            }
+
+            val send = try {
+                ShouterUiInspector.capture(context, freshRoot, packageName, windowId, force = true)
+                findUniqueSendControl(freshRoot, ::hasViaSendButton, requireVisible = false)
+            } finally {
+                freshRoot.recycle()
+            }
+
+            if (send == null) {
+                if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
+                    ShouterDiagnostics.record(context, "RETRY", "Via Browser Send button not identified on refresh $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
+                    scheduleViaSendCheck(service, context, windowId, attempt + 1)
+                } else {
+                    ShouterDiagnostics.record(context, "FAILURE", "Via Browser Send button not uniquely identified after $attempt refreshes; no control clicked")
+                }
+            } else {
+                val clicked = try { send.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+                finally { send.recycle() }
+                ShouterDiagnostics.record(
+                    context,
+                    if (clicked) "ACTION" else "FAILURE",
+                    "Via Browser explicit Send click " + if (clicked) "accepted by Android UI" else "rejected by Android UI"
+                )
+            }
+        }, delay)
+    }
+
+    private fun hasViaSendButton(node: AccessibilityNodeInfo): Boolean {
+        if (node.className?.toString() != "android.widget.Button") return false
+        if (!node.isClickable || !node.isEnabled) return false
+        return node.contentDescription?.toString()?.trim()?.equals("send", ignoreCase = true) == true ||
+            node.text?.toString()?.trim()?.equals("send", ignoreCase = true) == true
     }
 
     /**
