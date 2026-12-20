@@ -101,8 +101,9 @@ class ShouterAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * After GPT rejects the activation because the conversation is full,
-     * open a new chat, wait three seconds, then repeat the same activation.
+     * After GPT rejects an activation because the conversation is full,
+     * open a new chat, wait three seconds, then use the current Injection text
+     * saved in Shouter's UI. sendActivation reads that preference at call time.
      * The normal command and Send path remains unchanged.
      */
     private fun scheduleContextRecovery(profile: AppProfile, windowId: Int) {
