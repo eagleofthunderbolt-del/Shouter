@@ -179,25 +179,47 @@ class AutoFollowController(
                     1
                 }
 
-                if (overflowPx > 0) {
-                    attempted = true
-                    val viewportHeight = viewportBounds.height().coerceAtLeast(1)
-                    val pagesBehind = ((overflowPx + viewportHeight - 1) / viewportHeight)
-                        .coerceAtLeast(1)
-                    val growthBoost = when {
-                        growthCharsPerSecond >= FAST_GROWTH_CHARS_PER_SECOND -> 3
-                        growthCharsPerSecond >= MEDIUM_GROWTH_CHARS_PER_SECOND -> 2
-                        else -> 1
-                    }
-                    val actionsToCatchUp = minOf(
-                        MAX_CATCH_UP_ACTIONS.toLong(),
-                        maxOf(pagesBehind.toLong(), growthBoost.toLong())
-                    ).coerceAtLeast(1).toInt()
+                // Browser accessibility text bounds often describe only the visible
+                // fragment, so overflow can remain zero while new response content
+                // is being appended below the viewport. Always request at least one
+                // forward scroll during an active content-change window.
+                attempted = true
+                val viewportHeight = viewportBounds.height().coerceAtLeast(1)
+                val pagesBehind = if (boundsAvailable) {
+                    ((overflowPx + viewportHeight - 1) / viewportHeight).coerceAtLeast(1)
+                } else {
+                    1
+                }
+                val growthBoost = when {
+                    growthCharsPerSecond >= FAST_GROWTH_CHARS_PER_SECOND -> 3
+                    growthCharsPerSecond >= MEDIUM_GROWTH_CHARS_PER_SECOND -> 2
+                    else -> 1
+                }
+                val actionsToCatchUp = minOf(
+                    MAX_CATCH_UP_ACTIONS.toLong(),
+                    maxOf(pagesBehind.toLong(), growthBoost.toLong())
+                ).coerceAtLeast(1).toInt()
 
-                    for (step in 0 until actionsToCatchUp) {
-                        if (!viewport.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) break
-                        acceptedCount++
-                    }
+                for (step in 0 until actionsToCatchUp) {
+                    if (!viewport.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) break
+                    acceptedCount++
+                }
+
+                // Some browsers expose a nested scrollable node as the response
+                // viewport. If that node rejects the action, try the other visible
+                // scroll containers before giving up.
+                if (acceptedCount == 0) {
+                    scan.scrollTargets
+                        .asSequence()
+                        .filter { it.isVisibleToUser && it.isEnabled }
+                        .sortedByDescending(::visibleArea)
+                        .forEach { target ->
+                            if (acceptedCount == 0 &&
+                                target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                            ) {
+                                acceptedCount++
+                            }
+                        }
                 }
             } else {
                 // Fallback only when the browser exposes no identifiable response text.
