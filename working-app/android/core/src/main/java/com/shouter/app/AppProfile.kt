@@ -37,10 +37,10 @@ abstract class AccessibilityAppProfile(
         context: Context,
         windowId: Int
     ): ActivationResult {
-        // Chrome can expose both its address bar and the page composer as editable
-        // nodes. Choose the lowest visible editable node only for Chrome; preserve
-        // the established selection path for the native app and Via Browser.
-        val input = if (packageName == "com.android.chrome") {
+        // Chrome and Via can expose browser chrome (such as the address bar)
+        // as well as the page composer. Their composer is the lowest visible
+        // editable node. Keep the established selector for native ChatGPT.
+        val input = if (packageName == "com.android.chrome" || packageName == "mark.via.gp") {
             findLowestEditableNode(root)
         } else {
             findNode(root) { it.isEditable && it.isEnabled && it.isVisibleToUser }
@@ -51,21 +51,38 @@ abstract class AccessibilityAppProfile(
         }
         ShouterDiagnostics.record(context, "INSPECTION", "Editable composer node found")
 
+        val activationText = context.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
+            .getString(ShouterState.ACTIVATION_TEXT, ShouterState.DEFAULT_ACTIVATION_TEXT)
+            ?.takeIf { it.isNotBlank() } ?: ShouterState.DEFAULT_ACTIVATION_TEXT
         val arguments = Bundle().apply {
             putCharSequence(
                 AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                context.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
-                    .getString(ShouterState.ACTIVATION_TEXT, ShouterState.DEFAULT_ACTIVATION_TEXT)
-                    ?.takeIf { it.isNotBlank() } ?: ShouterState.DEFAULT_ACTIVATION_TEXT
+                activationText
             )
         }
         val inserted = try {
-            input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
+            val accepted = input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
+            if (accepted && packageName == "mark.via.gp") {
+                // ACTION_SET_TEXT returning true means the action was accepted,
+                // not necessarily that the WebView composer now contains text.
+                try { input.refresh() } catch (_: RuntimeException) { false }
+                input.text?.toString()?.contains(activationText) == true
+            } else {
+                accepted
+            }
         } finally {
             input.recycle()
         }
         if (!inserted) {
-            ShouterDiagnostics.record(context, "FAILURE", "Composer rejected ACTION_SET_TEXT")
+            ShouterDiagnostics.record(
+                context,
+                "FAILURE",
+                if (packageName == "mark.via.gp") {
+                    "Via Browser composer text was not verified after ACTION_SET_TEXT"
+                } else {
+                    "Composer rejected ACTION_SET_TEXT"
+                }
+            )
             return ActivationResult.FAILED
         }
         ShouterDiagnostics.record(context, "ACTION", "Activation text inserted into composer")
