@@ -492,7 +492,7 @@ abstract class AccessibilityAppProfile(
 
                 val send = try {
                     ShouterUiInspector.capture(context, freshRoot, packageName, windowId, force = true)
-                    findUniqueSendControl(freshRoot, ::hasViaSendButton, requireVisible = false)
+                    findViaComposerSendControl(freshRoot)
                 } finally {
                     freshRoot.recycle()
                 }
@@ -522,11 +522,57 @@ abstract class AccessibilityAppProfile(
         }, delay)
     }
 
-    private fun hasViaSendButton(node: AccessibilityNodeInfo): Boolean {
-        if (node.className?.toString() != "android.widget.Button") return false
-        if (!node.isClickable || !node.isEnabled) return false
-        return node.contentDescription?.toString()?.trim()?.equals("send", ignoreCase = true) == true ||
-            node.text?.toString()?.trim()?.equals("send", ignoreCase = true) == true
+    /**
+     * Match Via's explicit Send button by its observed position beside the
+     * editable composer. Avoid whole-tree uniqueness, which can be defeated
+     * by unrelated WebView controls with the same label.
+     */
+    private fun findViaComposerSendControl(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val composer = findNode(root) {
+            it.isEditable && it.isEnabled && it.isVisibleToUser
+        } ?: return null
+        val composerBounds = android.graphics.Rect()
+        try {
+            composer.getBoundsInScreen(composerBounds)
+        } finally {
+            composer.recycle()
+        }
+        if (composerBounds.isEmpty) return null
+
+        val matches = mutableListOf<AccessibilityNodeInfo>()
+        var visited = 0
+        fun visit(node: AccessibilityNodeInfo) {
+            if (++visited > MAX_NODES) return
+            try {
+                val label = node.contentDescription?.toString()?.trim()?.equals("send", ignoreCase = true) == true ||
+                    node.text?.toString()?.trim()?.equals("send", ignoreCase = true) == true
+                if (node.className?.toString() == "android.widget.Button" &&
+                    node.isClickable && node.isEnabled && label) {
+                    val bounds = android.graphics.Rect()
+                    node.getBoundsInScreen(bounds)
+                    val verticalOverlap = minOf(composerBounds.bottom, bounds.bottom) -
+                        maxOf(composerBounds.top, bounds.top)
+                    val minHeight = minOf(composerBounds.height(), bounds.height())
+                    if (!bounds.isEmpty && bounds.left >= composerBounds.right - 8 &&
+                        verticalOverlap > 0 && verticalOverlap * 2 >= minHeight) {
+                        matches.add(AccessibilityNodeInfo.obtain(node))
+                    }
+                }
+                for (index in 0 until node.childCount) {
+                    if (visited >= MAX_NODES) break
+                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
+                    try { visit(child) } finally { child.recycle() }
+                }
+            } catch (_: RuntimeException) {
+                // WebView accessibility nodes may be replaced during traversal.
+            }
+        }
+        visit(root)
+        if (matches.size != 1) {
+            matches.forEach { it.recycle() }
+            return null
+        }
+        return matches.single()
     }
 
     /**
