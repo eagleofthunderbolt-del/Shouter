@@ -78,11 +78,24 @@ abstract class AccessibilityAppProfile(
             return ActivationResult.FAILED
         }
         if (packageName == "com.android.chrome" || packageName == "mark.via.gp") {
+            // Keep a handle to the originating browser window. Split-screen focus
+            // changes can temporarily remove that window from service.windows.
+            val originatingRoot = AccessibilityNodeInfo.obtain(root)
             BrowserSendQueue.enqueue(context, packageName) { onComplete ->
+                val releaseOrigin = {
+                    originatingRoot.recycle()
+                    onComplete()
+                }
                 if (packageName == "com.android.chrome") {
-                    scheduleChromeSendCheck(service, context, windowId, onComplete = onComplete)
+                    scheduleChromeSendCheck(
+                        service, context, windowId, originatingRoot,
+                        onComplete = releaseOrigin
+                    )
                 } else {
-                    scheduleViaSendCheck(service, context, windowId, onComplete = onComplete)
+                    scheduleViaSendCheck(
+                        service, context, windowId, originatingRoot,
+                        onComplete = releaseOrigin
+                    )
                 }
             }
             return ActivationResult.PENDING
@@ -136,6 +149,7 @@ abstract class AccessibilityAppProfile(
         service: AccessibilityService,
         context: Context,
         windowId: Int,
+        originatingRoot: AccessibilityNodeInfo,
         attempt: Int = 1,
         onComplete: () -> Unit
     ) {
@@ -143,12 +157,12 @@ abstract class AccessibilityAppProfile(
         Handler(Looper.getMainLooper()).postDelayed({
             var rescheduled = false
             try {
-                val freshRoot = acquireChromeWindowRoot(service, windowId)
+                val freshRoot = acquireChromeWindowRoot(service, windowId, originatingRoot)
                 if (freshRoot == null) {
                     if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
                         ShouterDiagnostics.record(context, "RETRY", "Chrome window unavailable on Send check $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
                         rescheduled = true
-                        scheduleChromeSendCheck(service, context, windowId, attempt + 1, onComplete)
+                        scheduleChromeSendCheck(service, context, windowId, originatingRoot, attempt + 1, onComplete)
                     } else {
                         ShouterDiagnostics.record(context, "FAILURE", "Chrome window unavailable after $attempt Send checks; no control clicked")
                     }
@@ -234,8 +248,25 @@ abstract class AccessibilityAppProfile(
      */
     private fun acquireChromeWindowRoot(
         service: AccessibilityService,
-        expectedWindowId: Int
+        expectedWindowId: Int,
+        originatingRoot: AccessibilityNodeInfo
     ): AccessibilityNodeInfo? {
+        // First refresh the exact root captured when this command was injected.
+        // This remains tied to the originating window even if split-screen focus
+        // changes make that window temporarily disappear from service.windows.
+        var retained: AccessibilityNodeInfo? = null
+        try {
+            retained = AccessibilityNodeInfo.obtain(originatingRoot)
+            if (retained.refresh() && retained.packageName?.toString() == packageName) {
+                val result = retained
+                retained = null
+                return result
+            }
+        } catch (_: RuntimeException) {
+            // Fall back to the current window list below.
+        } finally {
+            retained?.recycle()
+        }
         return try {
             var fallback: AccessibilityNodeInfo? = null
             var fallbackArea = -1L
@@ -281,6 +312,7 @@ abstract class AccessibilityAppProfile(
         service: AccessibilityService,
         context: Context,
         windowId: Int,
+        originatingRoot: AccessibilityNodeInfo,
         attempt: Int = 1,
         onComplete: () -> Unit
     ) {
@@ -288,12 +320,12 @@ abstract class AccessibilityAppProfile(
         Handler(Looper.getMainLooper()).postDelayed({
             var rescheduled = false
             try {
-                val freshRoot = acquireViaBrowserWindowRoot(service, windowId)
+                val freshRoot = acquireViaBrowserWindowRoot(service, windowId, originatingRoot)
                 if (freshRoot == null) {
                     if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
                         ShouterDiagnostics.record(context, "RETRY", "Via Browser window unavailable on Send check $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
                         rescheduled = true
-                        scheduleViaSendCheck(service, context, windowId, attempt + 1, onComplete)
+                        scheduleViaSendCheck(service, context, windowId, originatingRoot, attempt + 1, onComplete)
                     } else {
                         ShouterDiagnostics.record(context, "FAILURE", "Via Browser window unavailable after $attempt Send checks; no control clicked")
                     }
@@ -346,8 +378,24 @@ abstract class AccessibilityAppProfile(
      */
     private fun acquireViaBrowserWindowRoot(
         service: AccessibilityService,
-        expectedWindowId: Int
+        expectedWindowId: Int,
+        originatingRoot: AccessibilityNodeInfo
     ): AccessibilityNodeInfo? {
+        // Try the captured originating window before consulting service.windows.
+        // A split-screen focus change can hide it from the current window list.
+        var retained: AccessibilityNodeInfo? = null
+        try {
+            retained = AccessibilityNodeInfo.obtain(originatingRoot)
+            if (retained.refresh() && retained.packageName?.toString() == packageName) {
+                val result = retained
+                retained = null
+                return result
+            }
+        } catch (_: RuntimeException) {
+            // Fall back to the current window list below.
+        } finally {
+            retained?.recycle()
+        }
         return try {
             var fallback: AccessibilityNodeInfo? = null
             var fallbackArea = -1L
