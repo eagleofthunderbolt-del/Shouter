@@ -9,6 +9,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -22,6 +23,11 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.content.FileProvider
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
@@ -36,6 +42,7 @@ class MainActivity : Activity() {
     private lateinit var detailView: TextView
     private lateinit var diagnosticsView: TextView
     private val handler = Handler(Looper.getMainLooper())
+    @Volatile private var updateCheckRunning = false
     private val refresh = object : Runnable {
         override fun run() {
             renderStatus()
@@ -202,6 +209,10 @@ class MainActivity : Activity() {
                 ).show()
             }
         }
+        val checkUpdatesButton = Button(this).apply {
+            text = "Check for updates"
+            setOnClickListener { checkForUpdates() }
+        }
         val refreshButton = Button(this).apply {
             text = "Refresh status"
             setOnClickListener { renderStatus() }
@@ -236,11 +247,158 @@ class MainActivity : Activity() {
             addView(viaInspection)
             addView(clearDiagnostics)
             addView(clearDeduplication)
+            addView(checkUpdatesButton)
             addView(refreshButton)
             addView(TextView(this@MainActivity).apply { text = "Recent diagnostics"; textSize = 18f; setPadding(0, 20, 0, 8) })
             addView(diagnosticsView)
         }
         setContentView(ScrollView(this).apply { addView(content) })
+    }
+
+
+    private fun checkForUpdates() {
+        if (updateCheckRunning) return
+        updateCheckRunning = true
+        Toast.makeText(this, "Checking for Shouter updates...", Toast.LENGTH_SHORT).show()
+        Thread {
+            try {
+                val api = URL("https://api.github.com/repos/eagleofthunderbolt-del/Shouter/releases/latest")
+                val connection = (api.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15000
+                    readTimeout = 20000
+                    requestMethod = "GET"
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "Shouter-Android-Updater")
+                }
+                val release = try {
+                    if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                        throw IllegalStateException("GitHub returned HTTP ${connection.responseCode}")
+                    }
+                    JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                } finally {
+                    connection.disconnect()
+                }
+
+                val releaseVersion = release.optString("tag_name").removePrefix("v").trim()
+                if (releaseVersion.isBlank() || compareVersions(releaseVersion, BuildConfig.VERSION_NAME) <= 0) {
+                    runOnUiThread {
+                        Toast.makeText(this, "Shouter is up to date.", Toast.LENGTH_LONG).show()
+                    }
+                    return@Thread
+                }
+
+                val assets = release.optJSONArray("assets")
+                    ?: throw IllegalStateException("The latest release has no APK assets.")
+                var apkUrl: String? = null
+                for (index in 0 until assets.length()) {
+                    val asset = assets.getJSONObject(index)
+                    if (asset.optString("name") == "Shouter.apk") {
+                        apkUrl = asset.optString("browser_download_url")
+                        break
+                    }
+                }
+                val downloadUrl = apkUrl
+                    ?: throw IllegalStateException("The latest release does not contain Shouter.apk.")
+                if (!downloadUrl.startsWith("https://github.com/")) {
+                    throw IllegalStateException("The release APK URL is not a trusted GitHub download.")
+                }
+
+                val apkFile = File(cacheDir, "shouter-update.apk")
+                val apkConnection = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15000
+                    readTimeout = 60000
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", "Shouter-Android-Updater")
+                }
+                try {
+                    if (apkConnection.responseCode != HttpURLConnection.HTTP_OK) {
+                        throw IllegalStateException("APK download failed: HTTP ${apkConnection.responseCode}")
+                    }
+                    apkConnection.inputStream.use { input ->
+                        apkFile.outputStream().use { output -> input.copyTo(output) }
+                    }
+                } finally {
+                    apkConnection.disconnect()
+                }
+
+                val archive = packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+                    ?: throw IllegalStateException("Downloaded file is not a valid Android APK.")
+                if (archive.packageName != packageName) {
+                    throw IllegalStateException("Downloaded APK is not a Shouter update.")
+                }
+                @Suppress("DEPRECATION")
+                val downloadedVersionCode = archive.versionCode.toLong()
+                @Suppress("DEPRECATION")
+                val installedVersionCode = packageManager.getPackageInfo(packageName, 0).versionCode.toLong()
+                if (downloadedVersionCode <= installedVersionCode) {
+                    throw IllegalStateException("Release APK version code is not newer than the installed app.")
+                }
+
+                runOnUiThread {
+                    AlertDialog.Builder(this)
+                        .setTitle("Shouter update available")
+                        .setMessage("Version $releaseVersion is available. The APK was downloaded and checked. Install it now?")
+                        .setPositiveButton("Install") { _, _ -> installDownloadedUpdate() }
+                        .setNegativeButton("Later", null)
+                        .show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    Toast.makeText(
+                        this,
+                        "Update check failed: ${error.message ?: "unknown error"}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            } finally {
+                updateCheckRunning = false
+            }
+        }.start()
+    }
+
+    private fun compareVersions(first: String, second: String): Int {
+        val left = first.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+        val right = second.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+        for (index in 0 until maxOf(left.size, right.size)) {
+            val a = left.getOrElse(index) { 0 }
+            val b = right.getOrElse(index) { 0 }
+            if (a != b) return a.compareTo(b)
+        }
+        return 0
+    }
+
+    private fun installDownloadedUpdate() {
+        val apkFile = File(cacheDir, "shouter-update.apk")
+        if (!apkFile.isFile || apkFile.length() == 0L) {
+            Toast.makeText(this, "No downloaded update is available. Check again.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            AlertDialog.Builder(this)
+                .setTitle("Allow Shouter to install updates")
+                .setMessage("Android requires permission to install updates downloaded by Shouter. Enable Allow from this source, then return and tap Check for updates again.")
+                .setPositiveButton("Open settings") { _, _ ->
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+        try {
+            val apkUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apkFile)
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(installIntent)
+        } catch (error: Exception) {
+            Toast.makeText(this, "Could not open Android installer: ${error.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun requestBatteryExemption() {
