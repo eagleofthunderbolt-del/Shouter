@@ -18,8 +18,8 @@ android {
         applicationId = "com.shouter.app"
         minSdk = 26
         targetSdk = 33
-        versionCode = 4
-        versionName = "1.0.0"
+        versionCode = 5
+        versionName = "1.0.1"
     }
 
     signingConfigs {
@@ -49,6 +49,7 @@ android {
 }
 
 dependencies {
+    implementation("androidx.core:core:1.13.1")
     implementation(project(":core"))
     implementation(project(":plugin-gpt-android"))
     implementation(project(":plugin-gpt-web"))
