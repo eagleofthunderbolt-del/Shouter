@@ -60,17 +60,20 @@ jobs:
           SHOUTER_KEYSTORE_PASSWORD: ${{ secrets.SHOUTER_KEYSTORE_PASSWORD }}
           SHOUTER_KEY_ALIAS: ${{ secrets.SHOUTER_KEY_ALIAS }}
           SHOUTER_KEY_PASSWORD: ${{ secrets.SHOUTER_KEY_PASSWORD }}
-          SHOUTER_VERSION_NAME: "1.0.5"
-          SHOUTER_VERSION_CODE: "1000005"
+          SHOUTER_VERSION_NAME: "1.0.6"
+          SHOUTER_VERSION_CODE: "1000006"
         run: gradle -p working-app/android :app:assembleRelease
-      - name: Verify release APK signature
+      - name: Verify release APK signatures and package structure
         run: |
           APK="working-app/android/app/build/outputs/apk/release/app-release.apk"
           test -s "$APK"
-          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)/apksigner" verify --verbose "$APK"
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
+          unzip -Z1 "$APK" | grep -Eq '^META-INF/[^/]+\.(RSA|DSA|EC)$' || (echo "Missing legacy v1 signature entry" && exit 1)
+          unzip -t "$APK" >/dev/null
       - name: Upload signed release APK
         uses: actions/upload-artifact@v4
         with:
-          name: shouter-official-signed-release-apk
+          name: shouter-official-1.0.6-dual-signed
           path: working-app/android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
