@@ -634,7 +634,7 @@ private object BrowserSendQueue {
     ) {
         handler.post {
             if (running) {
-                ShouterDiagnostics.record(context, "QUEUE", "$" + "packageName Send queued behind another browser operation")
+                ShouterDiagnostics.record(context, "QUEUE", "$packageName Send queued behind another browser operation")
             }
             pending.addLast(PendingSend(context.applicationContext, packageName, start))
             startNext()
@@ -645,14 +645,14 @@ private object BrowserSendQueue {
         if (running) return
         val next = pending.pollFirst() ?: return
         running = true
-        ShouterDiagnostics.record(next.context, "QUEUE", "$" + "{next.packageName} Send operation started")
+        ShouterDiagnostics.record(next.context, "QUEUE", "${next.packageName} Send operation started")
 
         var completed = false
         val complete = {
             if (!completed) {
                 completed = true
                 handler.post {
-                    ShouterDiagnostics.record(next.context, "QUEUE", "$" + "{next.packageName} Send operation finished")
+                    ShouterDiagnostics.record(next.context, "QUEUE", "${next.packageName} Send operation finished")
                     running = false
                     startNext()
                 }
@@ -662,7 +662,7 @@ private object BrowserSendQueue {
         try {
             next.start(complete)
         } catch (_: RuntimeException) {
-            ShouterDiagnostics.record(next.context, "FAILURE", "$" + "{next.packageName} Send operation crashed; next queued operation will continue")
+            ShouterDiagnostics.record(next.context, "FAILURE", "${next.packageName} Send operation crashed; next queued operation will continue")
             complete()
         }
     }
