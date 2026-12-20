@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <item name="master_switch" type="id" />
-    <item name="auto_follow_group" type="id" />
-    <item name="auto_follow_on" type="id" />
-    <item name="auto_follow_off" type="id" />
-    <item name="copy_diagnostics_button" type="id" />
-    <item name="clear_history_button" type="id" />
-</resources>

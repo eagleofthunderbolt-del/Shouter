@@ -3,6 +3,7 @@ name: Plugin app validation
 on:
   push:
     branches:
+      - main
       - plugin-base/isolated-app-shell
     paths:
       - "working-app/**"
