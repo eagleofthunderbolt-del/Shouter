@@ -39,7 +39,7 @@ class ShouterAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val now = System.currentTimeMillis()
         val packageName = event?.packageName?.toString()
-        if (isShouterEnabled()) autoFollow.onAccessibilityEvent(packageName, event?.eventType) else autoFollow.cancel()
+        if (isShouterEnabled()) autoFollow.onAccessibilityEvent(event) else autoFollow.cancel()
         status.edit()
             .putLong(ShouterState.LAST_SCAN, now)
             .putLong(ShouterState.SCAN_COUNT, status.getLong(ShouterState.SCAN_COUNT, 0L) + 1L)
