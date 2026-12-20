@@ -39,6 +39,11 @@ object ContextWindowRecovery {
             return true
         }
 
+        ShouterDiagnostics.record(
+            service,
+            "CONTEXT",
+            "New Chat candidate selected in $packageName; candidates=${result.candidateCount}; ${result.selectionDetails}"
+        )
         val clicked = try {
             result.control.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         } catch (_: RuntimeException) {
@@ -110,13 +115,22 @@ object ContextWindowRecovery {
 
     private data class NewChatSearchResult(
         val control: AccessibilityNodeInfo?,
-        val candidateCount: Int
+        val candidateCount: Int,
+        val selectionDetails: String = "no candidate selected"
     )
 
     private data class NewChatCandidate(
         val node: AccessibilityNodeInfo,
-        val distanceFromNotice: Long
+        val distanceFromNotice: Long,
+        val matchedLabel: String,
+        val matchedResourceId: String
     )
+
+    private fun nodeDetails(node: AccessibilityNodeInfo): String {
+        val bounds = Rect()
+        node.getBoundsInScreen(bounds)
+        return "text=${node.text}; description=${node.contentDescription}; resourceId=${node.viewIdResourceName}; class=${node.className}; bounds=${bounds.flattenToString()}; clickable=${node.isClickable}; enabled=${node.isEnabled}; visible=${node.isVisibleToUser}"
+    }
 
     /**
      * Browsers can expose several "New chat" controls at once (for example,
@@ -150,7 +164,9 @@ object ContextWindowRecovery {
                                 val distance = dx.toLong() * dx + dy.toLong() * dy
                                 matches[boundsKey] = NewChatCandidate(
                                     AccessibilityNodeInfo.obtain(current),
-                                    distance
+                                    distance,
+                                    labels.joinToString("|"),
+                                    node.viewIdResourceName.orEmpty()
                                 )
                             }
                         }
@@ -173,7 +189,12 @@ object ContextWindowRecovery {
                 matches.values.forEach { it.node.recycle() }
                 return NewChatSearchResult(null, matches.size)
             }
-            return NewChatSearchResult(matches.values.single().node, 1)
+            val best = matches.values.single()
+            return NewChatSearchResult(
+                best.node,
+                1,
+                "matchedLabel=${best.matchedLabel}; matchedResourceId=${best.matchedResourceId}; clickableAncestor={${nodeDetails(best.node)}}; distanceFromNotice=${best.distanceFromNotice}; noticeBounds=${noticeBounds.flattenToString()}"
+            )
         }
         val ranked = matches.values.sortedBy { it.distanceFromNotice }
         val best = ranked.first()
@@ -186,7 +207,11 @@ object ContextWindowRecovery {
         matches.values.forEach { candidate ->
             if (candidate !== best) candidate.node.recycle()
         }
-        return NewChatSearchResult(best.node, matches.size)
+        return NewChatSearchResult(
+            best.node,
+            matches.size,
+            "matchedLabel=${best.matchedLabel}; matchedResourceId=${best.matchedResourceId}; clickableAncestor={${nodeDetails(best.node)}}; distanceFromNotice=${best.distanceFromNotice}; noticeBounds=${noticeBounds.flattenToString()}"
+        )
     }
 
     private fun walk(root: AccessibilityNodeInfo, visit: (AccessibilityNodeInfo) -> Unit) {
