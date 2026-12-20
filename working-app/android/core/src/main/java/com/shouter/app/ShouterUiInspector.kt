@@ -13,7 +13,7 @@ object ShouterUiInspector {
     private const val MAX_VISITED = 2500
     private const val MAX_ROWS = 120
     private const val MAX_WINDOWS = 8
-    private const val MIN_CAPTURE_INTERVAL_MS = 500L
+    private const val MIN_CAPTURE_INTERVAL_MS = 1_000L
     private const val WINDOW_REPORT_MAX_AGE_MS = 10_000L
 
     private data class WindowReport(
