@@ -236,9 +236,9 @@ class AutoFollowController(
                         else -> 1
                     }
                     val actionsToCatchUp = minOf(
-                        MAX_CATCH_UP_ACTIONS.toLong(),
+                        MAX_CATCH_UP_ACTIONS,
                         maxOf(pagesBehind, growthBoost)
-                    ).coerceAtLeast(1).toInt()
+                    ).coerceAtLeast(1)
 
                     for (step in 0 until actionsToCatchUp) {
                         if (!viewport.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) break
@@ -248,7 +248,6 @@ class AutoFollowController(
                         pendingBrowserScrollPackage = packageName
                         pendingBrowserScrollAt = now
                         pendingBrowserTextBottom = textBounds.bottom
-                        pendingBrowserScrollY = currentScrollY
                     }
                 }
             } else {
