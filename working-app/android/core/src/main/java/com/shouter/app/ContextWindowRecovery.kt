@@ -63,6 +63,10 @@ object ContextWindowRecovery {
         ShouterDiagnostics.record(service, "CONTEXT", message)
     }
 
+    /** True when a context-limit notice is visible in the supplied target window. */
+    fun isContextLimitMessageVisible(root: AccessibilityNodeInfo): Boolean =
+        findContextLimitMessage(root) != null
+
     /** True only when the new conversation shows ChatGPT's continuation banner. */
     fun isContinuationChat(root: AccessibilityNodeInfo): Boolean {
         var found = false
