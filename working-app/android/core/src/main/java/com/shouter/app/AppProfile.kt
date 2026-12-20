@@ -137,7 +137,7 @@ abstract class AccessibilityAppProfile(
                     )
                 } else {
                     scheduleViaSendCheck(
-                        context, windowId, originatingRoot,
+                        context, windowId, originatingRoot, activationText,
                         onComplete = releaseOrigin
                     )
                 }
@@ -227,7 +227,7 @@ abstract class AccessibilityAppProfile(
 
                 val send = try {
                     ShouterUiInspector.capture(context, freshRoot, packageName, windowId, force = true)
-                    findChromeComposerRowSendControl(freshRoot)?.also {
+                    findChromeComposerRowSendControl(freshRoot, activationText, context)?.also {
                         ShouterDiagnostics.record(
                             context,
                             "INSPECTION",
@@ -332,17 +332,32 @@ abstract class AccessibilityAppProfile(
      * composer and is vertically aligned with it. Ambiguous rows are rejected.
      */
     private fun findChromeComposerRowSendControl(
-        root: AccessibilityNodeInfo
+        root: AccessibilityNodeInfo,
+        expectedText: String,
+        context: Context
     ): AccessibilityNodeInfo? {
         val input = findLowestEditableNode(root) ?: return null
         val inputBounds = android.graphics.Rect()
-        val composerHasText = try {
-            input.text?.toString()?.isNotBlank() == true
+        val actualText = try {
+            input.text?.toString().orEmpty()
         } finally {
             input.getBoundsInScreen(inputBounds)
             input.recycle()
         }
         if (!composerHasText) return null
+        if (actualText != expectedText) {
+            ShouterDiagnostics.record(
+                context,
+                "INSPECTION",
+                "Chrome composer text length ${actualText.length}; expected ${expectedText.length}; exact match=false; Send withheld"
+            )
+            return null
+        }
+        ShouterDiagnostics.record(
+            context,
+            "INSPECTION",
+            "Chrome composer text length ${actualText.length}; exact injected text verified"
+        )
         val rowHeight = inputBounds.height()
         if (inputBounds.isEmpty || rowHeight <= 0) return null
 
@@ -506,6 +521,7 @@ abstract class AccessibilityAppProfile(
         context: Context,
         windowId: Int,
         originatingRoot: AccessibilityNodeInfo,
+        expectedText: String,
         onComplete: () -> Unit
     ) {
         Handler(Looper.getMainLooper()).postDelayed({
@@ -526,7 +542,7 @@ abstract class AccessibilityAppProfile(
                 }
 
                 ShouterUiInspector.capture(context, originatingRoot, packageName, windowId, force = true)
-                val send = findViaComposerSendControl(originatingRoot)
+                val send = findViaComposerSendControl(originatingRoot, expectedText, context)
                 if (send == null) {
                     ShouterDiagnostics.record(
                         context,
@@ -563,16 +579,34 @@ abstract class AccessibilityAppProfile(
      * editable composer. Avoid whole-tree uniqueness, which can be defeated
      * by unrelated WebView controls with the same label.
      */
-    private fun findViaComposerSendControl(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    private fun findViaComposerSendControl(
+        root: AccessibilityNodeInfo,
+        expectedText: String,
+        context: Context
+    ): AccessibilityNodeInfo? {
         // Use the same composer selection as Via injection. The first editable
         // node may be browser chrome (for example, the address bar).
         val composer = findLowestEditableNode(root) ?: return null
         val composerBounds = android.graphics.Rect()
-        try {
+        val actualText = try {
             composer.getBoundsInScreen(composerBounds)
+            composer.text?.toString().orEmpty()
         } finally {
             composer.recycle()
         }
+        if (actualText != expectedText) {
+            ShouterDiagnostics.record(
+                context,
+                "INSPECTION",
+                "Via composer text length ${actualText.length}; expected ${expectedText.length}; exact match=false; Send withheld"
+            )
+            return null
+        }
+        ShouterDiagnostics.record(
+            context,
+            "INSPECTION",
+            "Via composer text length ${actualText.length}; exact injected text verified"
+        )
         if (composerBounds.isEmpty) return null
 
         val matches = mutableListOf<AccessibilityNodeInfo>()
