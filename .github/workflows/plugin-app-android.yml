@@ -60,8 +60,8 @@ jobs:
           SHOUTER_KEYSTORE_PASSWORD: ${{ secrets.SHOUTER_KEYSTORE_PASSWORD }}
           SHOUTER_KEY_ALIAS: ${{ secrets.SHOUTER_KEY_ALIAS }}
           SHOUTER_KEY_PASSWORD: ${{ secrets.SHOUTER_KEY_PASSWORD }}
-          SHOUTER_VERSION_NAME: "1.0.5"
-          SHOUTER_VERSION_CODE: "1000005"
+          SHOUTER_VERSION_NAME: "1.0.6"
+          SHOUTER_VERSION_CODE: "1000006"
         run: gradle -p working-app/android :app:assembleRelease
       - name: Verify release APK signature
         run: |
