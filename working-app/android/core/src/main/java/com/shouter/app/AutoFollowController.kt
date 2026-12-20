@@ -170,16 +170,15 @@ class AutoFollowController(
                     attempted = true
                     // If the previous reveal request was accepted but did not bring
                     // the latest text into view, use its actual scrollable ancestor.
-                    val revealWasAlreadyTried =
-                        lastShowOnScreenAcceptedAt > 0L &&
-                            now - lastShowOnScreenAcceptedAt >= SHOW_ON_SCREEN_RETRY_MS
-
+                    val revealWasAlreadyTried = lastShowOnScreenAcceptedAt > 0L
                     if (revealWasAlreadyTried) {
-                        usedScrollFallback = true
-                        actionAccepted = viewport.performAction(
-                            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-                        )
-                        lastShowOnScreenAcceptedAt = 0L
+                        if (now - lastShowOnScreenAcceptedAt >= SHOW_ON_SCREEN_RETRY_MS) {
+                            usedScrollFallback = true
+                            actionAccepted = viewport.performAction(
+                                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                            )
+                            lastShowOnScreenAcceptedAt = 0L
+                        }
                     } else {
                         actionAccepted = latestText.performAction(
                             AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id
