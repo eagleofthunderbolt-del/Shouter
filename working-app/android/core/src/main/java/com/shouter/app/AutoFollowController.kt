@@ -22,13 +22,11 @@ class AutoFollowController(
     private var pendingTick: Runnable? = null
     private var lastGenerationSignalAt = 0L
     private var lastGenerationPackage: String? = null
-    private var lastBrowserContentAt = 0L
-    private var lastBrowserEventLogAt = 0L
-    private var lastResponseSamplePackage: String? = null
-    private var lastResponseSampleLength = 0
-    private var lastResponseSampleAt = 0L
-    private var smoothedGrowthCharsPerSecond = 0.0
-    private var lastBrowserFollowLogAt = 0L
+    private val pendingBrowserTicks = mutableMapOf<String, Runnable>()
+    private val lastBrowserContentAtByPackage = mutableMapOf<String, Long>()
+    private val lastBrowserEventLogAtByPackage = mutableMapOf<String, Long>()
+    private val responseGrowthByPackage = mutableMapOf<String, ResponseGrowthSample>()
+    private val lastBrowserFollowLogAtByPackage = mutableMapOf<String, Long>()
 
     private fun isAutoScrollEnabled(): Boolean =
         service.getSharedPreferences(ShouterState.PREFS, android.content.Context.MODE_PRIVATE)
@@ -42,14 +40,17 @@ class AutoFollowController(
         if (packageName in BROWSER_PACKAGES) {
             if (eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
             val now = SystemClock.uptimeMillis()
-            lastBrowserContentAt = now
-            if (now - lastBrowserEventLogAt >= BROWSER_EVENT_LOG_INTERVAL_MS) {
+            lastBrowserContentAtByPackage[packageName] = now
+            val lastLogAt = lastBrowserEventLogAtByPackage[packageName] ?: 0L
+            if (now - lastLogAt >= BROWSER_EVENT_LOG_INTERVAL_MS) {
                 ShouterDiagnostics.record(
                     service, "SCROLL",
                     "Browser response content changed · " + packageName + " · eventType=" + eventType
                 )
-                lastBrowserEventLogAt = now
+                lastBrowserEventLogAtByPackage[packageName] = now
             }
+            scheduleBrowserTick(packageName, 0L)
+            return
         }
 
         requestedPackage = packageName
@@ -60,15 +61,14 @@ class AutoFollowController(
         pendingTick?.let(handler::removeCallbacks)
         pendingTick = null
         requestedPackage = null
+        pendingBrowserTicks.values.forEach(handler::removeCallbacks)
+        pendingBrowserTicks.clear()
         lastGenerationSignalAt = 0L
         lastGenerationPackage = null
-        lastBrowserContentAt = 0L
-        lastBrowserEventLogAt = 0L
-        lastResponseSamplePackage = null
-        lastResponseSampleLength = 0
-        lastResponseSampleAt = 0L
-        smoothedGrowthCharsPerSecond = 0.0
-        lastBrowserFollowLogAt = 0L
+        lastBrowserContentAtByPackage.clear()
+        lastBrowserEventLogAtByPackage.clear()
+        responseGrowthByPackage.clear()
+        lastBrowserFollowLogAtByPackage.clear()
     }
 
     private fun postTick(delayMillis: Long) {
@@ -98,9 +98,8 @@ class AutoFollowController(
             return
         }
 
-        val isBrowser = packageName in BROWSER_PACKAGES
         val scan = try {
-            scanWindow(root, isBrowser)
+            scanWindow(root, false)
         } finally {
             root.recycle()
         }
@@ -108,18 +107,6 @@ class AutoFollowController(
         if (scan.generating) {
             lastGenerationSignalAt = now
             lastGenerationPackage = packageName
-        }
-
-        if (isBrowser) {
-            val growthRate = updateResponseGrowth(packageName, scan.latestResponseTextLength, now)
-            val scrollAccepted = followLatestBrowserText(scan, packageName, now, growthRate)
-            if (isBrowserContentRecentlyActive(SystemClock.uptimeMillis())) {
-                postTick(browserFollowInterval(growthRate, scrollAccepted))
-            } else {
-                requestedPackage = null
-                resetResponseGrowth()
-            }
-            return
         }
 
         if (!isGenerationRecentlyActive(packageName, now)) {
@@ -145,6 +132,60 @@ class AutoFollowController(
             }
         }
         postTick(FOLLOW_INTERVAL_MS)
+    }
+
+    private data class ResponseGrowthSample(
+        var length: Int,
+        var at: Long,
+        var smoothedRate: Double
+    )
+
+    /** Each browser gets its own follow loop so split-screen events cannot starve one another. */
+    private fun scheduleBrowserTick(packageName: String, delayMillis: Long) {
+        if (pendingBrowserTicks.containsKey(packageName)) return
+        val task = Runnable {
+            pendingBrowserTicks.remove(packageName)
+            followBrowserOneStep(packageName)
+        }
+        pendingBrowserTicks[packageName] = task
+        handler.postDelayed(task, delayMillis)
+    }
+
+    private fun followBrowserOneStep(packageName: String) {
+        if (!isAutoScrollEnabled()) {
+            cancel()
+            return
+        }
+        val now = SystemClock.uptimeMillis()
+        val root = obtainLargestAppWindow(packageName)
+        if (root == null) {
+            if (isBrowserContentRecentlyActive(packageName, now)) {
+                scheduleBrowserTick(packageName, BROWSER_SCROLL_INTERVAL_MS)
+            } else {
+                clearBrowserState(packageName)
+            }
+            return
+        }
+
+        val scan = try {
+            scanWindow(root, true)
+        } finally {
+            root.recycle()
+        }
+        val growthRate = updateResponseGrowth(packageName, scan.latestResponseTextLength, now)
+        val scrollAccepted = followLatestBrowserText(scan, packageName, now, growthRate)
+        if (isBrowserContentRecentlyActive(packageName, SystemClock.uptimeMillis())) {
+            scheduleBrowserTick(packageName, browserFollowInterval(growthRate, scrollAccepted))
+        } else {
+            clearBrowserState(packageName)
+            scan.scrollTargets.forEach(::release)
+        }
+    }
+
+    private fun clearBrowserState(packageName: String) {
+        responseGrowthByPackage.remove(packageName)
+        lastBrowserContentAtByPackage.remove(packageName)
+        lastBrowserFollowLogAtByPackage.remove(packageName)
     }
 
     /**
@@ -232,14 +273,15 @@ class AutoFollowController(
                 }
             }
 
-            if (attempted && now - lastBrowserFollowLogAt >= BROWSER_FOLLOW_LOG_INTERVAL_MS) {
+            val lastLogAt = lastBrowserFollowLogAtByPackage[packageName] ?: 0L
+            if (attempted && now - lastLogAt >= BROWSER_FOLLOW_LOG_INTERVAL_MS) {
                 val outcome = if (acceptedCount > 0) {
                     "catch-up scroll accepted x$acceptedCount · growth≈${growthCharsPerSecond.toInt()} chars/s"
                 } else {
                     "catch-up scroll was not accepted · growth≈${growthCharsPerSecond.toInt()} chars/s"
                 }
                 ShouterDiagnostics.record(service, "SCROLL", "Browser follow · $packageName · $outcome")
-                lastBrowserFollowLogAt = now
+                lastBrowserFollowLogAtByPackage[packageName] = now
             }
         } catch (_: RuntimeException) {
             // The browser may replace virtual nodes while the response is streaming.
@@ -252,28 +294,24 @@ class AutoFollowController(
     }
 
     private fun updateResponseGrowth(packageName: String, currentLength: Int, now: Long): Double {
-        if (lastResponseSamplePackage != packageName || lastResponseSampleAt == 0L ||
-            currentLength < lastResponseSampleLength
-        ) {
-            lastResponseSamplePackage = packageName
-            lastResponseSampleLength = currentLength
-            lastResponseSampleAt = now
-            smoothedGrowthCharsPerSecond = 0.0
+        val sample = responseGrowthByPackage[packageName]
+        if (sample == null || now <= sample.at || currentLength < sample.length) {
+            responseGrowthByPackage[packageName] = ResponseGrowthSample(currentLength, now, 0.0)
             return 0.0
         }
 
-        val elapsed = (now - lastResponseSampleAt).coerceAtLeast(1L)
-        val addedCharacters = (currentLength - lastResponseSampleLength).coerceAtLeast(0)
+        val elapsed = (now - sample.at).coerceAtLeast(1L)
+        val addedCharacters = (currentLength - sample.length).coerceAtLeast(0)
         val measuredRate = addedCharacters * 1000.0 / elapsed
-        smoothedGrowthCharsPerSecond = if (addedCharacters > 0) {
-            if (smoothedGrowthCharsPerSecond == 0.0) measuredRate
-            else (smoothedGrowthCharsPerSecond * 0.65) + (measuredRate * 0.35)
+        sample.smoothedRate = if (addedCharacters > 0) {
+            if (sample.smoothedRate == 0.0) measuredRate
+            else (sample.smoothedRate * 0.65) + (measuredRate * 0.35)
         } else {
-            smoothedGrowthCharsPerSecond * 0.8
+            sample.smoothedRate * 0.8
         }
-        lastResponseSampleLength = currentLength
-        lastResponseSampleAt = now
-        return smoothedGrowthCharsPerSecond
+        sample.length = currentLength
+        sample.at = now
+        return sample.smoothedRate
     }
 
     private fun browserFollowInterval(growthCharsPerSecond: Double, scrollAccepted: Boolean): Long =
@@ -283,15 +321,10 @@ class AutoFollowController(
             else -> BROWSER_SCROLL_INTERVAL_MS
         }
 
-    private fun resetResponseGrowth() {
-        lastResponseSamplePackage = null
-        lastResponseSampleLength = 0
-        lastResponseSampleAt = 0L
-        smoothedGrowthCharsPerSecond = 0.0
+    private fun isBrowserContentRecentlyActive(packageName: String, now: Long): Boolean {
+        val lastContentAt = lastBrowserContentAtByPackage[packageName] ?: 0L
+        return lastContentAt > 0L && now - lastContentAt <= BROWSER_CONTENT_GRACE_MS
     }
-
-    private fun isBrowserContentRecentlyActive(now: Long): Boolean =
-        lastBrowserContentAt > 0L && now - lastBrowserContentAt <= BROWSER_CONTENT_GRACE_MS
 
     private fun retryDuringGenerationGrace(packageName: String, now: Long) {
         if (isGenerationRecentlyActive(packageName, now)) {
