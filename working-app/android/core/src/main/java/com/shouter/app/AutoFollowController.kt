@@ -191,7 +191,11 @@ class AutoFollowController(
                     1
                 }
 
-                if (!boundsAvailable || overflowPx >= -BROWSER_BOTTOM_EDGE_MARGIN_PX) {
+                // Text bounds are frequently clipped to the WebView viewport. In that
+                // case overflow alone hides the need to scroll; text growth is also a trigger.
+                if (!boundsAvailable || overflowPx >= -BROWSER_BOTTOM_EDGE_MARGIN_PX ||
+                    growthCharsPerSecond > 0.0
+                ) {
                     attempted = true
                     val viewportHeight = viewportBounds.height().coerceAtLeast(1)
                     val pagesBehind = ((overflowPx.coerceAtLeast(1) + viewportHeight - 1) / viewportHeight)
@@ -394,6 +398,7 @@ class AutoFollowController(
         var visited = 0
         val targets = mutableListOf<AccessibilityNodeInfo>()
         val scrollablePath = mutableListOf<AccessibilityNodeInfo>()
+        val nodePath = mutableListOf<AccessibilityNodeInfo>()
         var latestResponseNode: AccessibilityNodeInfo? = null
         var latestTextViewports = mutableListOf<AccessibilityNodeInfo>()
         var latestResponseTextLength = 0
@@ -402,7 +407,10 @@ class AutoFollowController(
             if (visited >= MAX_NODES) return
             visited++
             var addedToScrollablePath = false
+            var addedToNodePath = false
             try {
+                nodePath += AccessibilityNodeInfo.obtain(node)
+                addedToNodePath = true
                 val text = node.text?.toString()?.trim().orEmpty()
                 val label = listOfNotNull(
                     text.takeIf { it.isNotBlank() },
@@ -422,15 +430,14 @@ class AutoFollowController(
                     addedToScrollablePath = true
                 }
 
-                if (browser && scrollablePath.isNotEmpty() &&
-                    isLatestResponseTextCandidate(node, text, label, buttonLike)
-                ) {
+                if (browser && isLatestResponseTextCandidate(node, text, label, buttonLike)) {
                     latestResponseNode?.let(::release)
                     latestTextViewports.forEach(::release)
                     latestResponseNode = AccessibilityNodeInfo.obtain(node)
                     latestResponseTextLength = text.length
-                    // Preserve nearest-to-outer order for targeted scrolling and fallback.
-                    latestTextViewports = scrollablePath.asReversed()
+                    // Keep every ancestor, nearest first. Browser accessibility trees
+                    // often fail to mark the actual WebView conversation container as scrollable.
+                    latestTextViewports = nodePath.dropLast(1).asReversed()
                         .map { AccessibilityNodeInfo.obtain(it) }
                         .toMutableList()
                 }
@@ -445,6 +452,9 @@ class AutoFollowController(
             } finally {
                 if (addedToScrollablePath) {
                     scrollablePath.removeAt(scrollablePath.lastIndex).let(::release)
+                }
+                if (addedToNodePath) {
+                    nodePath.removeAt(nodePath.lastIndex).let(::release)
                 }
             }
         }
@@ -466,7 +476,7 @@ class AutoFollowController(
         label: String,
         buttonLike: Boolean
     ): Boolean {
-        if (text.isBlank() || node.isEditable || buttonLike) return false
+        if (text.length < MIN_RESPONSE_TEXT_CHARS || node.isEditable || buttonLike) return false
         if (label.contains(BOTTOM_DISCLAIMER_LABEL)) return false
         if (label == "stop" || label.contains("stop generating") ||
             label.contains("regenerate") || label == "copy" ||
@@ -518,6 +528,7 @@ class AutoFollowController(
         const val BROWSER_FOLLOW_LOG_INTERVAL_MS = 3_000L
         const val BROWSER_BOTTOM_EDGE_MARGIN_PX = 12
         const val MIN_VERIFIED_SCROLL_PX = 8
+        const val MIN_RESPONSE_TEXT_CHARS = 24
         const val BOTTOM_DISCLAIMER_LABEL = "chatgpt can make mistakes. check important info."
         const val GENERATION_END_GRACE_MS = 2_000L
         const val MAX_NODES = 2500
