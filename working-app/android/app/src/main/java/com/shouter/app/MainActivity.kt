@@ -78,7 +78,7 @@ class MainActivity : Activity() {
             }
         }
         val activationTextHeading = TextView(this).apply {
-            text = "Injection text"
+            text = "Injection text (also used for context recovery)"
             textSize = 18f
             setPadding(0, 20, 0, 8)
         }
