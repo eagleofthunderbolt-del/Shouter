@@ -198,6 +198,9 @@ abstract class AccessibilityAppProfile(
                         if (clicked) "ACTION" else "FAILURE",
                         "Chrome explicit Send click " + if (clicked) "accepted by Android UI" else "rejected by Android UI"
                     )
+                    if (clicked) {
+                        verifyChromeComposerAfterSend(service, context, windowId, originatingRoot)
+                    }
                 }
             } catch (_: RuntimeException) {
                 ShouterDiagnostics.record(context, "FAILURE", "Chrome Send check failed while refreshing its accessibility window; no unrelated control clicked")
@@ -205,6 +208,68 @@ abstract class AccessibilityAppProfile(
                 if (!rescheduled) onComplete()
             }
         }, delay)
+    }
+
+    /**
+     * Observe the Chrome composer after a successful Android click. This is
+     * diagnostic only: it never clicks again or changes the composer.
+     */
+    private fun verifyChromeComposerAfterSend(
+        service: AccessibilityService,
+        context: Context,
+        windowId: Int,
+        originatingRoot: AccessibilityNodeInfo
+    ) {
+        val verificationRoot = AccessibilityNodeInfo.obtain(originatingRoot)
+        Handler(Looper.getMainLooper()).postDelayed({
+            try {
+                val freshRoot = acquireChromeWindowRoot(service, windowId, verificationRoot)
+                if (freshRoot == null) {
+                    ShouterDiagnostics.record(
+                        context,
+                        "INSPECTION",
+                        "Chrome post-Send check: window unavailable; submission not confirmed"
+                    )
+                    return@postDelayed
+                }
+
+                try {
+                    val composer = findLowestEditableNode(freshRoot)
+                    if (composer == null) {
+                        ShouterDiagnostics.record(
+                            context,
+                            "INSPECTION",
+                            "Chrome post-Send check: composer unavailable; submission not confirmed"
+                        )
+                    } else {
+                        val stillContainsText = try {
+                            composer.text?.toString()?.isNotBlank() == true
+                        } finally {
+                            composer.recycle()
+                        }
+                        ShouterDiagnostics.record(
+                            context,
+                            "INSPECTION",
+                            if (stillContainsText) {
+                                "Chrome post-Send check: composer still contains text; submission not confirmed"
+                            } else {
+                                "Chrome post-Send check: composer is empty after Send click; submission likely occurred"
+                            }
+                        )
+                    }
+                } finally {
+                    freshRoot.recycle()
+                }
+            } catch (_: RuntimeException) {
+                ShouterDiagnostics.record(
+                    context,
+                    "INSPECTION",
+                    "Chrome post-Send check failed; submission not confirmed"
+                )
+            } finally {
+                verificationRoot.recycle()
+            }
+        }, CHROME_SEND_VERIFY_DELAY_MS)
     }
 
     /**
@@ -746,6 +811,7 @@ abstract class AccessibilityAppProfile(
         const val MAX_NODES = 3000
         const val CHROME_SEND_DELAY_MS = 2_000L
         const val CHROME_SEND_RETRY_DELAY_MS = 1_000L
+        const val CHROME_SEND_VERIFY_DELAY_MS = 700L
         const val MAX_CHROME_SEND_ATTEMPTS = 3
         const val MAX_ANCESTOR_DEPTH = 4
         val SEND_LABELS = setOf("send", "send message", "send prompt", "submit")
