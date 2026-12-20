@@ -151,6 +151,14 @@ class ShouterAccessibilityService : AccessibilityService() {
         }
 
         if (!ContextWindowRecovery.isContinuationChat(root)) {
+            if (retry == 0) {
+                ShouterDiagnostics.record(
+                    this,
+                    "CONTEXT",
+                    "Continuation check did not match; visible banner text: " +
+                        ContextWindowRecovery.continuationTextDiagnostics(root)
+                )
+            }
             root.recycle()
             retryContextRecovery(profile, windowId, retry, "Waiting for 'Continued from your past chat' banner")
             return
