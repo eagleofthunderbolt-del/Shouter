@@ -72,7 +72,7 @@ class MainActivity : Activity() {
 
         val title = makeText("Shouter", 30f, uiTextColor, true)
         val subtitle = makeText(
-            "Command monitoring for your AI chats",
+            "Monitors supported AI chats for Shouter commands",
             15f,
             uiMutedColor
         )
