@@ -104,6 +104,11 @@ object ContextWindowRecovery {
         return notice
     }
 
+    private data class NewChatSearchResult(
+        val control: AccessibilityNodeInfo?,
+        val candidateCount: Int
+    )
+
     private data class NewChatCandidate(
         val node: AccessibilityNodeInfo,
         val distanceFromNotice: Long
