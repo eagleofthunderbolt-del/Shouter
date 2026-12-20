@@ -49,7 +49,7 @@ object ContextWindowRecovery {
 
         if (clicked) {
             handledWindows.add(key)
-            ShouterDiagnostics.record(service, "CONTEXT", "New Chat click accepted in $packageName; recovery timer started")
+            ShouterDiagnostics.record(service, "CONTEXT", "New Chat accessibility click action accepted in $packageName; awaiting visible confirmation")
             onNewChatClicked()
         } else {
             reportOnce(service, key, "click-rejected", "New Chat click was rejected in $packageName; will retry")
