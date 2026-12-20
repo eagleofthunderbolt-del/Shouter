@@ -171,14 +171,13 @@ abstract class AccessibilityAppProfile(
 
                 val send = try {
                     ShouterUiInspector.capture(context, freshRoot, packageName, windowId, force = true)
-                    findUniqueSendControl(freshRoot, ::hasChromeSendLabel, requireVisible = false)
-                        ?: findChromeComposerRowSendControl(freshRoot)?.also {
-                            ShouterDiagnostics.record(
-                                context,
-                                "INSPECTION",
-                                "Chrome composer-row Send control identified"
-                            )
-                        }
+                    findChromeComposerRowSendControl(freshRoot)?.also {
+                        ShouterDiagnostics.record(
+                            context,
+                            "INSPECTION",
+                            "Chrome composer contains text; rightmost composer-row button selected"
+                        )
+                    }
                 } finally {
                     freshRoot.recycle()
                 }
@@ -219,11 +218,13 @@ abstract class AccessibilityAppProfile(
     ): AccessibilityNodeInfo? {
         val input = findLowestEditableNode(root) ?: return null
         val inputBounds = android.graphics.Rect()
-        try {
-            input.getBoundsInScreen(inputBounds)
+        val composerHasText = try {
+            input.text?.toString()?.isNotBlank() == true
         } finally {
+            input.getBoundsInScreen(inputBounds)
             input.recycle()
         }
+        if (!composerHasText) return null
         val rowHeight = inputBounds.height()
         if (inputBounds.isEmpty || rowHeight <= 0) return null
 
@@ -233,16 +234,16 @@ abstract class AccessibilityAppProfile(
         val minCenterX = inputBounds.right - (rowHeight * 0.45f).toInt()
         val maxLeft = inputBounds.right + rowHeight * 2
 
-        // The composer row has two action controls: microphone and Send.
-        // Require both, then select the rightmost. If the layout differs,
-        // fail closed rather than guessing at another clickable element.
+        // The composer row places Send to the right of the microphone.
+        // After confirming the composer still contains text, choose the
+        // rightmost visible, enabled, button-sized control aligned with it.
         val candidates = linkedMapOf<String, AccessibilityNodeInfo>()
         var visited = 0
 
         fun visit(node: AccessibilityNodeInfo) {
             if (++visited > MAX_NODES) return
             try {
-                if (node.isClickable && node.isEnabled) {
+                if (node.isClickable && node.isEnabled && node.isVisibleToUser) {
                     val bounds = android.graphics.Rect()
                     node.getBoundsInScreen(bounds)
                     val buttonSized =
@@ -275,7 +276,7 @@ abstract class AccessibilityAppProfile(
         }
 
         visit(root)
-        if (visited > MAX_NODES || candidates.size != 2) {
+        if (visited > MAX_NODES || candidates.isEmpty()) {
             candidates.values.forEach { it.recycle() }
             return null
         }
