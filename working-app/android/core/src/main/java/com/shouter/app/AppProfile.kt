@@ -233,6 +233,9 @@ abstract class AccessibilityAppProfile(
         val minCenterX = inputBounds.right - (rowHeight * 0.45f).toInt()
         val maxLeft = inputBounds.right + rowHeight * 2
 
+        // The composer row has two action controls: microphone and Send.
+        // Require both, then select the rightmost. If the layout differs,
+        // fail closed rather than guessing at another clickable element.
         val candidates = linkedMapOf<String, AccessibilityNodeInfo>()
         var visited = 0
 
@@ -247,14 +250,13 @@ abstract class AccessibilityAppProfile(
                         bounds.height() in minButtonSize..maxButtonSize
                     val alignedWithComposer =
                         kotlin.math.abs(bounds.centerY() - inputBounds.centerY()) <= maxCenterOffset
-                    val inSendArea =
+                    val inActionArea =
                         bounds.centerX() >= minCenterX &&
                         bounds.left <= maxLeft &&
                         bounds.right >= inputBounds.right - rowHeight
 
-                    if (!bounds.isEmpty && buttonSized && alignedWithComposer && inSendArea) {
-                        // Clickable wrappers for the same visual control can share
-                        // identical bounds. Count that physical control only once.
+                    if (!bounds.isEmpty && buttonSized && alignedWithComposer && inActionArea) {
+                        // Deduplicate accessibility wrappers for the same visual button.
                         val key = bounds.flattenToString()
                         if (!candidates.containsKey(key)) {
                             candidates[key] = AccessibilityNodeInfo.obtain(node)
@@ -273,11 +275,22 @@ abstract class AccessibilityAppProfile(
         }
 
         visit(root)
-        if (visited > MAX_NODES || candidates.size != 1) {
+        if (visited > MAX_NODES || candidates.size != 2) {
             candidates.values.forEach { it.recycle() }
             return null
         }
-        return candidates.values.single()
+
+        val rightmost = candidates.values.maxByOrNull { node ->
+            val bounds = android.graphics.Rect()
+            node.getBoundsInScreen(bounds)
+            bounds.right
+        } ?: run {
+            candidates.values.forEach { it.recycle() }
+            return null
+        }
+        val send = AccessibilityNodeInfo.obtain(rightmost)
+        candidates.values.forEach { it.recycle() }
+        return send
     }
 
     /**
