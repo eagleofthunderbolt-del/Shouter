@@ -99,9 +99,6 @@ abstract class AccessibilityAppProfile(
             // Keep a handle to the originating browser window. Split-screen focus
             // changes can temporarily remove that window from service.windows.
             val originatingRoot = AccessibilityNodeInfo.obtain(root)
-            val originatingWindowCopy = if (packageName == "mark.via.gp") {
-                try { originatingWindow?.let(AccessibilityWindowInfo::obtain) } catch (_: RuntimeException) { null }
-            } else null
             BrowserSendQueue.enqueue(context, packageName) { onComplete ->
                 val releaseOrigin = {
                     originatingRoot.recycle()
@@ -115,7 +112,7 @@ abstract class AccessibilityAppProfile(
                     )
                 } else {
                     scheduleViaSendCheck(
-                        service, context, windowId, originatingRoot, originatingWindowCopy,
+                        context, windowId, originatingRoot,
                         onComplete = releaseOrigin
                     )
                 }
@@ -484,65 +481,63 @@ abstract class AccessibilityAppProfile(
     }
 
     /**
-     * Via Browser exposes ChatGPT's composer Send action as an android.widget.Button
-     * with contentDescription="send". Its accessibility tree can update after text
-     * injection, so refresh the originating window up to three times.
+     * Via Send uses the composer tree captured at injection time.
+     * Refresh that same node, find the adjacent Send button, and click once.
      */
     private fun scheduleViaSendCheck(
-        service: AccessibilityService,
         context: Context,
         windowId: Int,
         originatingRoot: AccessibilityNodeInfo,
-        originatingWindow: AccessibilityWindowInfo?,
-        attempt: Int = 1,
         onComplete: () -> Unit
     ) {
-        val delay = if (attempt == 1) CHROME_SEND_DELAY_MS else CHROME_SEND_RETRY_DELAY_MS
         Handler(Looper.getMainLooper()).postDelayed({
-            var rescheduled = false
             try {
-                val freshRoot = acquireViaBrowserWindowRoot(service, windowId, originatingRoot, originatingWindow)
-                if (freshRoot == null) {
-                    if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
-                        ShouterDiagnostics.record(context, "RETRY", "Via Browser window unavailable on Send check $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
-                        rescheduled = true
-                        scheduleViaSendCheck(service, context, windowId, originatingRoot, originatingWindow, attempt + 1, onComplete)
-                    } else {
-                        ShouterDiagnostics.record(context, "FAILURE", "Via Browser window unavailable after $attempt Send checks; no control clicked")
-                    }
+                val refreshed = try {
+                    originatingRoot.refresh() &&
+                        originatingRoot.packageName?.toString() == packageName
+                } catch (_: RuntimeException) {
+                    false
+                }
+                if (!refreshed) {
+                    ShouterDiagnostics.record(
+                        context,
+                        "FAILURE",
+                        "Via Browser composer unavailable; Send was not clicked"
+                    )
                     return@postDelayed
                 }
 
-                val send = try {
-                    ShouterUiInspector.capture(context, freshRoot, packageName, windowId, force = true)
-                    findViaComposerSendControl(freshRoot)
-                } finally {
-                    freshRoot.recycle()
-                }
-
+                ShouterUiInspector.capture(context, originatingRoot, packageName, windowId, force = true)
+                val send = findViaComposerSendControl(originatingRoot)
                 if (send == null) {
-                    if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
-                        ShouterDiagnostics.record(context, "RETRY", "Via Browser Send button not identified on refresh $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
-                        rescheduled = true
-                        scheduleViaSendCheck(service, context, windowId, originatingRoot, originatingWindow, attempt + 1, onComplete)
-                    } else {
-                        ShouterDiagnostics.record(context, "FAILURE", "Via Browser Send button not uniquely identified after $attempt refreshes; no control clicked")
-                    }
+                    ShouterDiagnostics.record(
+                        context,
+                        "FAILURE",
+                        "Via Browser Send button beside composer not found; no control clicked"
+                    )
                 } else {
-                    val clicked = try { send.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
-                    finally { send.recycle() }
+                    val clicked = try {
+                        send.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    } finally {
+                        send.recycle()
+                    }
                     ShouterDiagnostics.record(
                         context,
                         if (clicked) "ACTION" else "FAILURE",
-                        "Via Browser explicit Send click " + if (clicked) "accepted by Android UI" else "rejected by Android UI"
+                        "Via Browser explicit Send click " +
+                            if (clicked) "accepted by Android UI" else "rejected by Android UI"
                     )
                 }
             } catch (_: RuntimeException) {
-                ShouterDiagnostics.record(context, "FAILURE", "Via Browser Send check failed while refreshing its accessibility window; no unrelated control clicked")
+                ShouterDiagnostics.record(
+                    context,
+                    "FAILURE",
+                    "Via Browser Send attempt failed; no unrelated control clicked"
+                )
             } finally {
-                if (!rescheduled) onComplete()
+                onComplete()
             }
-        }, delay)
+        }, CHROME_SEND_DELAY_MS)
     }
 
     /**
