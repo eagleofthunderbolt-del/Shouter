@@ -93,7 +93,7 @@ abstract class AccessibilityAppProfile(
                     )
                 } else {
                     scheduleViaSendCheck(
-                        context, originatingRoot,
+                        service, context, windowId, originatingRoot,
                         onComplete = releaseOrigin
                     )
                 }
@@ -467,7 +467,9 @@ abstract class AccessibilityAppProfile(
      * injection, so refresh the originating window up to three times.
      */
     private fun scheduleViaSendCheck(
+        service: AccessibilityService,
         context: Context,
+        windowId: Int,
         originatingRoot: AccessibilityNodeInfo,
         attempt: Int = 1,
         onComplete: () -> Unit
@@ -476,32 +478,32 @@ abstract class AccessibilityAppProfile(
         Handler(Looper.getMainLooper()).postDelayed({
             var rescheduled = false
             try {
-                val freshRoot = acquireViaBrowserWindowRoot(originatingRoot)
+                val freshRoot = acquireViaBrowserWindowRoot(service, windowId, originatingRoot)
                 if (freshRoot == null) {
                     if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
-                        ShouterDiagnostics.record(context, "RETRY", "Original Via Browser window unavailable on Send check $attempt/$MAX_CHROME_SEND_ATTEMPTS; retrying original window")
+                        ShouterDiagnostics.record(context, "RETRY", "Via Browser window unavailable on Send check $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
                         rescheduled = true
-                        scheduleViaSendCheck(context, originatingRoot, attempt + 1, onComplete)
+                        scheduleViaSendCheck(service, context, windowId, originatingRoot, attempt + 1, onComplete)
                     } else {
-                        ShouterDiagnostics.record(context, "FAILURE", "Original Via Browser window unavailable after $attempt Send checks; no control clicked")
+                        ShouterDiagnostics.record(context, "FAILURE", "Via Browser window unavailable after $attempt Send checks; no control clicked")
                     }
                     return@postDelayed
                 }
 
                 val send = try {
-                    ShouterUiInspector.capture(context, freshRoot, packageName, freshRoot.windowId, force = true)
-                    findViaComposerSendControl(freshRoot)
+                    ShouterUiInspector.capture(context, freshRoot, packageName, windowId, force = true)
+                    findUniqueSendControl(freshRoot, ::hasViaSendButton, requireVisible = false)
                 } finally {
                     freshRoot.recycle()
                 }
 
                 if (send == null) {
                     if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
-                        ShouterDiagnostics.record(context, "RETRY", "Via Browser composer text or same-row Send button unavailable on check $attempt/$MAX_CHROME_SEND_ATTEMPTS; retrying original window")
+                        ShouterDiagnostics.record(context, "RETRY", "Via Browser Send button not identified on refresh $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
                         rescheduled = true
-                        scheduleViaSendCheck(context, originatingRoot, attempt + 1, onComplete)
+                        scheduleViaSendCheck(service, context, windowId, originatingRoot, attempt + 1, onComplete)
                     } else {
-                        ShouterDiagnostics.record(context, "FAILURE", "Via Browser composer text or same-row Send button unavailable after $attempt checks; no control clicked")
+                        ShouterDiagnostics.record(context, "FAILURE", "Via Browser Send button not uniquely identified after $attempt refreshes; no control clicked")
                     }
                 } else {
                     val clicked = try { send.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
@@ -509,73 +511,15 @@ abstract class AccessibilityAppProfile(
                     ShouterDiagnostics.record(
                         context,
                         if (clicked) "ACTION" else "FAILURE",
-                        "Via Browser composer-row Send click " + if (clicked) "accepted by Android UI" else "rejected by Android UI"
+                        "Via Browser explicit Send click " + if (clicked) "accepted by Android UI" else "rejected by Android UI"
                     )
                 }
             } catch (_: RuntimeException) {
-                ShouterDiagnostics.record(context, "FAILURE", "Via Browser Send check failed on the original window; no other window was selected")
+                ShouterDiagnostics.record(context, "FAILURE", "Via Browser Send check failed while refreshing its accessibility window; no unrelated control clicked")
             } finally {
                 if (!rescheduled) onComplete()
             }
         }, delay)
-    }
-
-    /**
-     * Via Browser's inspected layout places the editable composer and its
-     * labelled Send button in the same immediate parent row. Only return that
-     * row's Send button, and only while the composer still contains text.
-     */
-    private fun findViaComposerSendControl(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        val input = findNode(root) {
-            it.isEditable && it.isEnabled && it.isVisibleToUser
-        } ?: return null
-
-        val hasText = try {
-            input.text?.toString()?.isNotBlank() == true
-        } catch (_: RuntimeException) {
-            false
-        }
-        if (!hasText) {
-            input.recycle()
-            return null
-        }
-
-        val row = try {
-            input.parent
-        } catch (_: RuntimeException) {
-            null
-        } finally {
-            input.recycle()
-        } ?: return null
-
-        val candidates = linkedMapOf<String, AccessibilityNodeInfo>()
-        try {
-            for (index in 0 until row.childCount) {
-                val child = try { row.getChild(index) } catch (_: RuntimeException) { null } ?: continue
-                try {
-                    if (hasViaSendButton(child)) {
-                        val bounds = android.graphics.Rect()
-                        child.getBoundsInScreen(bounds)
-                        if (!bounds.isEmpty) {
-                            val key = sendNodeIdentity(child)
-                            if (!candidates.containsKey(key)) {
-                                candidates[key] = AccessibilityNodeInfo.obtain(child)
-                            }
-                        }
-                    }
-                } finally {
-                    child.recycle()
-                }
-            }
-        } finally {
-            row.recycle()
-        }
-
-        if (candidates.size != 1) {
-            candidates.values.forEach { it.recycle() }
-            return null
-        }
-        return candidates.values.single()
     }
 
     private fun hasViaSendButton(node: AccessibilityNodeInfo): Boolean {
@@ -590,8 +534,12 @@ abstract class AccessibilityAppProfile(
      * the command. Do not substitute another window from the same package.
      */
     private fun acquireViaBrowserWindowRoot(
+        service: AccessibilityService,
+        expectedWindowId: Int,
         originatingRoot: AccessibilityNodeInfo
     ): AccessibilityNodeInfo? {
+        // Try the captured originating window before consulting service.windows.
+        // A split-screen focus change can hide it from the current window list.
         var retained: AccessibilityNodeInfo? = null
         try {
             retained = AccessibilityNodeInfo.obtain(originatingRoot)
@@ -601,11 +549,44 @@ abstract class AccessibilityAppProfile(
                 return result
             }
         } catch (_: RuntimeException) {
-            // The original window is unavailable. Fail closed; do not use another.
+            // Fall back to the current window list below.
         } finally {
             retained?.recycle()
         }
-        return null
+        return try {
+            var fallback: AccessibilityNodeInfo? = null
+            var fallbackArea = -1L
+            for (window in service.windows) {
+                var root: AccessibilityNodeInfo? = null
+                try {
+                    root = window.root ?: continue
+                    if (root.packageName?.toString() != packageName) continue
+
+                    if (window.id == expectedWindowId) {
+                        val result = root
+                        root = null
+                        fallback?.recycle()
+                        return result
+                    }
+
+                    val bounds = android.graphics.Rect()
+                    window.getBoundsInScreen(bounds)
+                    val area = bounds.width().toLong() * bounds.height().toLong()
+                    if (area > fallbackArea) {
+                        fallback?.recycle()
+                        fallback = root
+                        root = null
+                        fallbackArea = area
+                    }
+                } finally {
+                    root?.recycle()
+                    window.recycle()
+                }
+            }
+            fallback
+        } catch (_: RuntimeException) {
+            null
+        }
     }
 
     /**
