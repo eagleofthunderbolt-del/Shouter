@@ -344,7 +344,6 @@ abstract class AccessibilityAppProfile(
             input.getBoundsInScreen(inputBounds)
             input.recycle()
         }
-        if (!composerHasText) return null
         if (actualText != expectedText) {
             ShouterDiagnostics.record(
                 context,
