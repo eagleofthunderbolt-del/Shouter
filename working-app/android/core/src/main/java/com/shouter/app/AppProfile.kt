@@ -613,6 +613,7 @@ abstract class AccessibilityAppProfile(
 
 /**
  * Serializes delayed browser Send workflows across Chrome and Via Browser.
+ * This process-wide queue coordinates the separate profile instances.
  * Each operation keeps its target package and window ID; the next browser
  * is not checked until the current operation has sent or exhausted retries.
  */
