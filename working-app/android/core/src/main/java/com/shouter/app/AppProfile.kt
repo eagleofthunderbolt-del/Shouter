@@ -17,7 +17,7 @@ enum class ActivationResult {
 interface AppProfile {
     val packageName: String
     fun findCommands(root: AccessibilityNodeInfo): List<ShouterCommand>
-    fun sendActivation(root: AccessibilityNodeInfo, context: Context, windowId: Int): ActivationResult
+    fun sendActivation(root: AccessibilityNodeInfo, context: Context, windowId: Int, originatingWindow: AccessibilityWindowInfo? = null): ActivationResult
 }
 
 abstract class AccessibilityAppProfile(
@@ -35,7 +35,8 @@ abstract class AccessibilityAppProfile(
     override fun sendActivation(
         root: AccessibilityNodeInfo,
         context: Context,
-        windowId: Int
+        windowId: Int,
+        originatingWindow: AccessibilityWindowInfo?
     ): ActivationResult {
         // Chrome and Via can expose browser chrome (such as the address bar)
         // as well as the page composer. Their composer is the lowest visible
@@ -98,9 +99,13 @@ abstract class AccessibilityAppProfile(
             // Keep a handle to the originating browser window. Split-screen focus
             // changes can temporarily remove that window from service.windows.
             val originatingRoot = AccessibilityNodeInfo.obtain(root)
+            val originatingWindowCopy = if (packageName == "mark.via.gp") {
+                try { originatingWindow?.let(AccessibilityWindowInfo::obtain) } catch (_: RuntimeException) { null }
+            } else null
             BrowserSendQueue.enqueue(context, packageName) { onComplete ->
                 val releaseOrigin = {
                     originatingRoot.recycle()
+                    originatingWindowCopy?.recycle()
                     onComplete()
                 }
                 if (packageName == "com.android.chrome") {
@@ -110,7 +115,7 @@ abstract class AccessibilityAppProfile(
                     )
                 } else {
                     scheduleViaSendCheck(
-                        service, context, windowId, originatingRoot,
+                        service, context, windowId, originatingRoot, originatingWindowCopy,
                         onComplete = releaseOrigin
                     )
                 }
@@ -488,6 +493,7 @@ abstract class AccessibilityAppProfile(
         context: Context,
         windowId: Int,
         originatingRoot: AccessibilityNodeInfo,
+        originatingWindow: AccessibilityWindowInfo?,
         attempt: Int = 1,
         onComplete: () -> Unit
     ) {
@@ -495,12 +501,12 @@ abstract class AccessibilityAppProfile(
         Handler(Looper.getMainLooper()).postDelayed({
             var rescheduled = false
             try {
-                val freshRoot = acquireViaBrowserWindowRoot(service, windowId, originatingRoot)
+                val freshRoot = acquireViaBrowserWindowRoot(service, windowId, originatingRoot, originatingWindow)
                 if (freshRoot == null) {
                     if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
                         ShouterDiagnostics.record(context, "RETRY", "Via Browser window unavailable on Send check $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
                         rescheduled = true
-                        scheduleViaSendCheck(service, context, windowId, originatingRoot, attempt + 1, onComplete)
+                        scheduleViaSendCheck(service, context, windowId, originatingRoot, originatingWindow, attempt + 1, onComplete)
                     } else {
                         ShouterDiagnostics.record(context, "FAILURE", "Via Browser window unavailable after $attempt Send checks; no control clicked")
                     }
@@ -599,9 +605,21 @@ abstract class AccessibilityAppProfile(
     private fun acquireViaBrowserWindowRoot(
         service: AccessibilityService,
         expectedWindowId: Int,
-        originatingRoot: AccessibilityNodeInfo
+        originatingRoot: AccessibilityNodeInfo,
+        originatingWindow: AccessibilityWindowInfo?
     ): AccessibilityNodeInfo? {
-        // Try the captured originating window before consulting service.windows.
+        // Ask the retained window for a fresh root first. This requests the
+        // current tree for the same Via window instead of refreshing an old root.
+        try {
+            val windowRoot = originatingWindow?.root
+            if (windowRoot != null) {
+                if (windowRoot.packageName?.toString() == packageName) return windowRoot
+                windowRoot.recycle()
+            }
+        } catch (_: RuntimeException) {
+            // Continue with the retained node and current-window fallbacks.
+        }
+        // Try the captured originating root before consulting service.windows.
         // A split-screen focus change can hide it from the current window list.
         var retained: AccessibilityNodeInfo? = null
         try {
