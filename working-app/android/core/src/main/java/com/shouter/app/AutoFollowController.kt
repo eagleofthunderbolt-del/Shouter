@@ -276,7 +276,7 @@ class AutoFollowController(
         useRootAsBrowserTarget: Boolean = false
     ): WindowScan {
         var generating = false
-        var composerTop = Int.MAX_VALUE
+        var composerTop = Int.MIN_VALUE
         var disclaimerBottom: Int? = null
         var visited = 0
         val targets = mutableListOf<AccessibilityNodeInfo>()
@@ -294,7 +294,7 @@ class AutoFollowController(
                     val bounds = Rect()
                     node.getBoundsInScreen(bounds)
                     if (node.isEditable && bounds.height() > 0) {
-                        composerTop = minOf(composerTop, bounds.top)
+                        composerTop = maxOf(composerTop, bounds.top)
                     }
                     if (label.contains(BOTTOM_DISCLAIMER_LABEL)) {
                         disclaimerBottom = bounds.bottom
@@ -327,7 +327,7 @@ class AutoFollowController(
             targets += AccessibilityNodeInfo.obtain(root)
         }
         val bottomDisclaimerAboveComposer =
-            disclaimerBottom != null && composerTop != Int.MAX_VALUE &&
+            disclaimerBottom != null && composerTop != Int.MIN_VALUE &&
                 disclaimerBottom!! <= composerTop
         return WindowScan(generating, bottomDisclaimerAboveComposer, targets)
     }
