@@ -6,6 +6,9 @@ plugins {
 val releaseStoreFile = System.getenv("SHOUTER_KEYSTORE_FILE")
 val releaseStorePassword = System.getenv("SHOUTER_KEYSTORE_PASSWORD")
 val releaseKeyAlias = System.getenv("SHOUTER_KEY_ALIAS")
+val shouterVersionName = System.getenv("SHOUTER_VERSION_NAME") ?: "1.0.1"
+val shouterVersionCode = System.getenv("SHOUTER_VERSION_CODE")?.toIntOrNull() ?: 5
+
 val releaseKeyPassword = System.getenv("SHOUTER_KEY_PASSWORD")
     ?.takeIf { it.isNotBlank() }
     ?: releaseStorePassword
@@ -18,8 +21,8 @@ android {
         applicationId = "com.shouter.app"
         minSdk = 26
         targetSdk = 33
-        versionCode = 5
-        versionName = "1.0.1"
+        versionCode = shouterVersionCode
+        versionName = shouterVersionName
     }
 
     signingConfigs {
