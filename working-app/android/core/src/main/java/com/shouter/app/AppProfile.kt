@@ -7,6 +7,7 @@ import android.os.Looper
 import android.content.Context
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import java.util.concurrent.atomic.AtomicLong
 
 enum class ActivationResult {
     SENT,
@@ -122,25 +123,25 @@ abstract class AccessibilityAppProfile(
             ShouterDiagnostics.record(context, "FAILURE", "Accessibility service unavailable after injection; Send was not clicked")
             return ActivationResult.FAILED
         }
-        if (packageName == "com.android.chrome" || packageName == "mark.via.gp") {
-            // Keep the composer tree captured when the command was detected.
+        if (packageName == "com.android.chrome") {
+            // A newer command supersedes a pending Chrome check. The latest
+            // command starts immediately instead of waiting behind old retries.
+            val operationId = ChromeSendOperationGate.begin()
+            ShouterDiagnostics.record(context, "QUEUE", "Chrome Send operation started without queue wait")
+            scheduleChromeSendCheck(service, context, windowId, activationText, operationId)
+            return ActivationResult.PENDING
+        }
+        if (packageName == "mark.via.gp") {
             val originatingRoot = AccessibilityNodeInfo.obtain(root)
             BrowserSendQueue.enqueue(context, packageName) { onComplete ->
                 val releaseOrigin = {
                     originatingRoot.recycle()
                     onComplete()
                 }
-                if (packageName == "com.android.chrome") {
-                    scheduleChromeSendCheck(
-                        service, context, windowId, originatingRoot,
-                        onComplete = releaseOrigin
-                    )
-                } else {
-                    scheduleViaSendCheck(
-                        context, windowId, originatingRoot,
-                        onComplete = releaseOrigin
-                    )
-                }
+                scheduleViaSendCheck(
+                    context, windowId, originatingRoot, activationText,
+                    onComplete = releaseOrigin
+                )
             }
             return ActivationResult.PENDING
         }
@@ -185,28 +186,30 @@ abstract class AccessibilityAppProfile(
     }
 
     /**
-     * Chrome may publish the updated composer controls late. Reacquire the
-     * exact originating window up to three times, without reinserting text.
-     * Each attempt searches only for an explicitly labelled Send control.
+     * Chrome may publish the updated composer controls late. Reacquire a live
+     * Chrome window for each check, preferring the original ID and falling back
+     * to the current Chrome window. Retries never reinsert the activation text.
      */
     private fun scheduleChromeSendCheck(
         service: AccessibilityService,
         context: Context,
         windowId: Int,
-        originatingRoot: AccessibilityNodeInfo,
-        attempt: Int = 1,
-        onComplete: () -> Unit
+        activationText: String,
+        operationId: Long,
+        attempt: Int = 1
     ) {
         val delay = if (attempt == 1) CHROME_SEND_DELAY_MS else CHROME_SEND_RETRY_DELAY_MS
         Handler(Looper.getMainLooper()).postDelayed({
-            var rescheduled = false
             try {
-                val freshRoot = acquireChromeWindowRoot(service, windowId, originatingRoot)
+                if (!ChromeSendOperationGate.isCurrent(operationId)) {
+                    ShouterDiagnostics.record(context, "QUEUE", "Chrome Send attempt superseded by a newer command; stale attempt ignored")
+                    return@postDelayed
+                }
+                val freshRoot = acquireChromeWindowRoot(service, windowId)
                 if (freshRoot == null) {
                     if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
                         ShouterDiagnostics.record(context, "RETRY", "Chrome window unavailable on Send check $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
-                        rescheduled = true
-                        scheduleChromeSendCheck(service, context, windowId, originatingRoot, attempt + 1, onComplete)
+                        scheduleChromeSendCheck(service, context, windowId, activationText, operationId, attempt + 1)
                     } else {
                         ShouterDiagnostics.record(context, "FAILURE", "Chrome window unavailable after $attempt Send checks; no control clicked")
                     }
@@ -226,7 +229,7 @@ abstract class AccessibilityAppProfile(
 
                 val send = try {
                     ShouterUiInspector.capture(context, freshRoot, packageName, windowId, force = true)
-                    findChromeComposerRowSendControl(freshRoot)?.also {
+                    findChromeComposerRowSendControl(freshRoot, activationText, context)?.also {
                         ShouterDiagnostics.record(
                             context,
                             "INSPECTION",
@@ -240,8 +243,7 @@ abstract class AccessibilityAppProfile(
                 if (send == null) {
                     if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
                         ShouterDiagnostics.record(context, "RETRY", "Chrome Send control not identified on refresh $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
-                        rescheduled = true
-                        scheduleChromeSendCheck(service, context, windowId, originatingRoot, attempt + 1, onComplete)
+                        scheduleChromeSendCheck(service, context, windowId, activationText, operationId, attempt + 1)
                     } else {
                         ShouterDiagnostics.record(context, "FAILURE", "Chrome Send control not uniquely identified after $attempt refreshes; no control clicked")
                     }
@@ -254,13 +256,11 @@ abstract class AccessibilityAppProfile(
                         "Chrome explicit Send click " + if (clicked) "accepted by Android UI" else "rejected by Android UI"
                     )
                     if (clicked) {
-                        verifyChromeComposerAfterSend(service, context, windowId, originatingRoot)
+                        verifyChromeComposerAfterSend(service, context, windowId, activationText)
                     }
                 }
             } catch (_: RuntimeException) {
                 ShouterDiagnostics.record(context, "FAILURE", "Chrome Send check failed while refreshing its accessibility window; no unrelated control clicked")
-            } finally {
-                if (!rescheduled) onComplete()
             }
         }, delay)
     }
@@ -273,12 +273,11 @@ abstract class AccessibilityAppProfile(
         service: AccessibilityService,
         context: Context,
         windowId: Int,
-        originatingRoot: AccessibilityNodeInfo
+        injectedText: String
     ) {
-        val verificationRoot = AccessibilityNodeInfo.obtain(originatingRoot)
         Handler(Looper.getMainLooper()).postDelayed({
             try {
-                val freshRoot = acquireChromeWindowRoot(service, windowId, verificationRoot)
+                val freshRoot = acquireChromeWindowRoot(service, windowId)
                 if (freshRoot == null) {
                     ShouterDiagnostics.record(
                         context,
@@ -297,20 +296,20 @@ abstract class AccessibilityAppProfile(
                             "Chrome post-Send check: composer unavailable; submission not confirmed"
                         )
                     } else {
-                        val stillContainsText = try {
-                            composer.text?.toString()?.isNotBlank() == true
+                        val currentText = try {
+                            composer.text?.toString().orEmpty()
                         } finally {
                             composer.recycle()
                         }
-                        ShouterDiagnostics.record(
-                            context,
-                            "INSPECTION",
-                            if (stillContainsText) {
-                                "Chrome post-Send check: composer still contains text; submission not confirmed"
-                            } else {
+                        val result = when {
+                            currentText.isBlank() ->
                                 "Chrome post-Send check: composer is empty after Send click; submission likely occurred"
-                            }
-                        )
+                            currentText == injectedText ->
+                                "Chrome post-Send check: composer still contains the injected text (" + currentText.length + " chars); submission not confirmed"
+                            else ->
+                                "Chrome post-Send check: composer text changed after Send click (" + currentText.length + " chars); submission not confirmed"
+                        }
+                        ShouterDiagnostics.record(context, "INSPECTION", result)
                     }
                 } finally {
                     freshRoot.recycle()
@@ -321,8 +320,6 @@ abstract class AccessibilityAppProfile(
                     "INSPECTION",
                     "Chrome post-Send check failed; submission not confirmed"
                 )
-            } finally {
-                verificationRoot.recycle()
             }
         }, CHROME_SEND_VERIFY_DELAY_MS)
     }
@@ -334,17 +331,31 @@ abstract class AccessibilityAppProfile(
      * composer and is vertically aligned with it. Ambiguous rows are rejected.
      */
     private fun findChromeComposerRowSendControl(
-        root: AccessibilityNodeInfo
+        root: AccessibilityNodeInfo,
+        expectedText: String,
+        context: Context
     ): AccessibilityNodeInfo? {
         val input = findLowestEditableNode(root) ?: return null
         val inputBounds = android.graphics.Rect()
-        val composerHasText = try {
-            input.text?.toString()?.isNotBlank() == true
+        val actualText = try {
+            input.text?.toString().orEmpty()
         } finally {
             input.getBoundsInScreen(inputBounds)
             input.recycle()
         }
-        if (!composerHasText) return null
+        if (actualText != expectedText) {
+            ShouterDiagnostics.record(
+                context,
+                "INSPECTION",
+                "Chrome composer text length ${actualText.length}; expected ${expectedText.length}; exact match=false; Send withheld"
+            )
+            return null
+        }
+        ShouterDiagnostics.record(
+            context,
+            "INSPECTION",
+            "Chrome composer text length ${actualText.length}; exact injected text verified"
+        )
         val rowHeight = inputBounds.height()
         if (inputBounds.isEmpty || rowHeight <= 0) return null
 
@@ -455,31 +466,15 @@ abstract class AccessibilityAppProfile(
     }
 
     /**
-     * Chrome can replace its accessibility window ID when split-screen focus
-     * changes. Prefer the original window, then fall back to a currently exposed
-     * Chrome window. This does not require Chrome to be the focused window.
+     * Reacquire Chrome from the live accessibility window list on every delayed
+     * check. A retained root can refresh while its child tree is stale after a
+     * split-screen redraw. Prefer the originating window ID, then the largest
+     * current Chrome window if Android has assigned a replacement ID.
      */
     private fun acquireChromeWindowRoot(
         service: AccessibilityService,
-        expectedWindowId: Int,
-        originatingRoot: AccessibilityNodeInfo
+        expectedWindowId: Int
     ): AccessibilityNodeInfo? {
-        // First refresh the exact root captured when this command was injected.
-        // This remains tied to the originating window even if split-screen focus
-        // changes make that window temporarily disappear from service.windows.
-        var retained: AccessibilityNodeInfo? = null
-        try {
-            retained = AccessibilityNodeInfo.obtain(originatingRoot)
-            if (retained.refresh() && retained.packageName?.toString() == packageName) {
-                val result = retained
-                retained = null
-                return result
-            }
-        } catch (_: RuntimeException) {
-            // Fall back to the current window list below.
-        } finally {
-            retained?.recycle()
-        }
         return try {
             var fallback: AccessibilityNodeInfo? = null
             var fallbackArea = -1L
@@ -524,6 +519,7 @@ abstract class AccessibilityAppProfile(
         context: Context,
         windowId: Int,
         originatingRoot: AccessibilityNodeInfo,
+        expectedText: String,
         onComplete: () -> Unit
     ) {
         Handler(Looper.getMainLooper()).postDelayed({
@@ -544,7 +540,7 @@ abstract class AccessibilityAppProfile(
                 }
 
                 ShouterUiInspector.capture(context, originatingRoot, packageName, windowId, force = true)
-                val send = findViaComposerSendControl(originatingRoot)
+                val send = findViaComposerSendControl(originatingRoot, expectedText, context)
                 if (send == null) {
                     ShouterDiagnostics.record(
                         context,
@@ -581,16 +577,34 @@ abstract class AccessibilityAppProfile(
      * editable composer. Avoid whole-tree uniqueness, which can be defeated
      * by unrelated WebView controls with the same label.
      */
-    private fun findViaComposerSendControl(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    private fun findViaComposerSendControl(
+        root: AccessibilityNodeInfo,
+        expectedText: String,
+        context: Context
+    ): AccessibilityNodeInfo? {
         // Use the same composer selection as Via injection. The first editable
         // node may be browser chrome (for example, the address bar).
         val composer = findLowestEditableNode(root) ?: return null
         val composerBounds = android.graphics.Rect()
-        try {
+        val actualText = try {
             composer.getBoundsInScreen(composerBounds)
+            composer.text?.toString().orEmpty()
         } finally {
             composer.recycle()
         }
+        if (actualText != expectedText) {
+            ShouterDiagnostics.record(
+                context,
+                "INSPECTION",
+                "Via composer text length ${actualText.length}; expected ${expectedText.length}; exact match=false; Send withheld"
+            )
+            return null
+        }
+        ShouterDiagnostics.record(
+            context,
+            "INSPECTION",
+            "Via composer text length ${actualText.length}; exact injected text verified"
+        )
         if (composerBounds.isEmpty) return null
 
         val matches = mutableListOf<AccessibilityNodeInfo>()
@@ -850,18 +864,29 @@ abstract class AccessibilityAppProfile(
         const val MAX_NODES = 3000
         const val CHROME_SEND_DELAY_MS = 2_000L
         const val CHROME_SEND_RETRY_DELAY_MS = 1_000L
-        const val CHROME_SEND_VERIFY_DELAY_MS = 700L
-        const val MAX_CHROME_SEND_ATTEMPTS = 3
+        const val CHROME_SEND_VERIFY_DELAY_MS = 1_200L
+        const val MAX_CHROME_SEND_ATTEMPTS = 5
         const val MAX_ANCESTOR_DEPTH = 4
         val SEND_LABELS = setOf("send", "send message", "send prompt", "submit")
     }
 }
 
 /**
- * Serializes delayed browser Send workflows across Chrome and Via Browser.
- * This process-wide queue coordinates the separate profile instances.
- * Each operation keeps its target package and window ID; the next browser
- * is not checked until the current operation has sent or exhausted retries.
+ * Chrome's composer is shared by all pending commands. A new command replaces
+ * the pending Send attempt for that composer, so stale callbacks cannot click
+ * Send after a newer command has taken ownership.
+ */
+private object ChromeSendOperationGate {
+    private val generation = AtomicLong(0)
+
+    fun begin(): Long = generation.incrementAndGet()
+
+    fun isCurrent(operationId: Long): Boolean = generation.get() == operationId
+}
+
+/**
+ * Keeps Via Browser Send operations sequential. Chrome has its own latest-command
+ * gate and does not wait behind earlier delayed checks or retries.
  */
 private object BrowserSendQueue {
     private data class PendingSend(
@@ -870,11 +895,13 @@ private object BrowserSendQueue {
         val start: ((() -> Unit) -> Unit)
     )
 
+    private class QueueState {
+        val pending = java.util.ArrayDeque<PendingSend>()
+        var running = false
+    }
+
     private val handler = Handler(Looper.getMainLooper())
-    private val chromePending = java.util.ArrayDeque<PendingSend>()
-    private val viaPending = java.util.ArrayDeque<PendingSend>()
-    private var running = false
-    private var lastStartedPackage: String? = null
+    private val queues = mutableMapOf<String, QueueState>()
 
     fun enqueue(
         context: Context,
@@ -882,43 +909,24 @@ private object BrowserSendQueue {
         start: ((() -> Unit) -> Unit)
     ) {
         handler.post {
-            val item = PendingSend(context.applicationContext, packageName, start)
-            when (packageName) {
-                "com.android.chrome" -> chromePending.addLast(item)
-                "mark.via.gp" -> viaPending.addLast(item)
-                else -> {
-                    ShouterDiagnostics.record(context, "FAILURE", "Unsupported browser Send queue target: $packageName")
-                    return@post
-                }
+            if (packageName != "mark.via.gp") {
+                ShouterDiagnostics.record(context, "FAILURE", "Unsupported browser Send queue target: $packageName")
+                return@post
             }
-            if (running) {
-                ShouterDiagnostics.record(context, "QUEUE", "$packageName Send queued; browser queues will alternate")
+            val queue = queues.getOrPut(packageName) { QueueState() }
+            queue.pending.addLast(PendingSend(context.applicationContext, packageName, start))
+            if (queue.running) {
+                ShouterDiagnostics.record(context, "QUEUE", "$packageName Send queued; waiting for its own browser queue")
             }
-            startNext()
+            startNext(packageName, queue)
         }
     }
 
-    private fun startNext() {
-        if (running) return
+    private fun startNext(packageName: String, queue: QueueState) {
+        if (queue.running) return
+        val next = queue.pending.pollFirst() ?: return
 
-        // Alternate between browsers whenever both have pending work. This keeps
-        // a burst from one browser from placing the other browser at the back
-        // of a long global FIFO queue. Order within each browser remains FIFO.
-        val preferredPackage = when (lastStartedPackage) {
-            "com.android.chrome" -> "mark.via.gp"
-            "mark.via.gp" -> "com.android.chrome"
-            else -> null
-        }
-        val next = when {
-            preferredPackage == "com.android.chrome" && chromePending.isNotEmpty() -> chromePending.removeFirst()
-            preferredPackage == "mark.via.gp" && viaPending.isNotEmpty() -> viaPending.removeFirst()
-            chromePending.isNotEmpty() -> chromePending.removeFirst()
-            viaPending.isNotEmpty() -> viaPending.removeFirst()
-            else -> null
-        } ?: return
-
-        running = true
-        lastStartedPackage = next.packageName
+        queue.running = true
         ShouterDiagnostics.record(next.context, "QUEUE", "${next.packageName} Send operation started")
 
         var completed = false
@@ -927,8 +935,8 @@ private object BrowserSendQueue {
                 completed = true
                 handler.post {
                     ShouterDiagnostics.record(next.context, "QUEUE", "${next.packageName} Send operation finished")
-                    running = false
-                    startNext()
+                    queue.running = false
+                    startNext(packageName, queue)
                 }
             }
         }
@@ -936,7 +944,7 @@ private object BrowserSendQueue {
         try {
             next.start(complete)
         } catch (_: RuntimeException) {
-            ShouterDiagnostics.record(next.context, "FAILURE", "${next.packageName} Send operation crashed; next queued operation will continue")
+            ShouterDiagnostics.record(next.context, "FAILURE", "${next.packageName} Send operation crashed; its next queued operation will continue")
             complete()
         }
     }
