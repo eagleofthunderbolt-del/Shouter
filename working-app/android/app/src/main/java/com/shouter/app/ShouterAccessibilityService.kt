@@ -139,7 +139,7 @@ class ShouterAccessibilityService : AccessibilityService() {
                 }
                 ActivationResult.PENDING -> {
                     ShouterDiagnostics.record(this, "ACTION", "Recovery activation inserted; browser Send check scheduled")
-                    recordAction("Context recovery waiting for Chrome Send check")
+                    recordAction("Context recovery waiting for browser Send check")
                 }
             }
         } finally {
