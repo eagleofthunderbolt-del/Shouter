@@ -25,6 +25,7 @@ class ShouterAccessibilityService : AccessibilityService() {
 
     private val handledIds = mutableSetOf<String>()
     private val duplicateLoggedIds = mutableSetOf<String>()
+    private val pendingRecoveryCommands = mutableMapOf<String, MutableList<ShouterCommand>>()
     private val autoFollow = AutoFollowController(this)
     private val status by lazy { getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE) }
     override fun onServiceConnected() {
@@ -77,13 +78,15 @@ class ShouterAccessibilityService : AccessibilityService() {
                 "com.android.chrome" -> status.edit().putLong(ShouterState.GPT_WEB_SEEN, now).apply()
             }
             ShouterUiInspector.capture(this, root, packageName, window.id)
+            val commands = profile.findCommands(root)
             if (ContextWindowRecovery.checkAndOpenNewChat(this, root, packageName, window.id) {
                     scheduleContextRecovery(profile, window.id)
                 }) {
+                queueCommandsUntilRecovery(packageName, window.id, commands)
                 return
             }
 
-            profile.findCommands(root).forEach { command ->
+            commands.forEach { command ->
                 if (command.id in handledIds) {
                     if (duplicateLoggedIds.add(command.id)) {
                         ShouterDiagnostics.record(this, "DUPLICATE", "Previously handled UUID ignored · ${command.id}")
@@ -100,11 +103,37 @@ class ShouterAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** Hold commands found on a context-limit screen until the new chat is confirmed. */
+    private fun queueCommandsUntilRecovery(
+        packageName: String,
+        windowId: Int,
+        commands: List<ShouterCommand>
+    ) {
+        if (commands.isEmpty()) return
+        val key = recoveryKey(packageName, windowId)
+        val pending = pendingRecoveryCommands.getOrPut(key) { mutableListOf() }
+        commands.forEach { command ->
+            if (command.id in handledIds) {
+                if (duplicateLoggedIds.add(command.id)) {
+                    ShouterDiagnostics.record(this, "DUPLICATE", "Previously handled UUID ignored · \${command.id}")
+                }
+            } else {
+                handledIds.add(command.id)
+                pending.add(command)
+                recordDetected(command, packageName)
+                ShouterDiagnostics.record(this, "CONTEXT", "Command held until new chat is visibly confirmed · \${command.id}")
+            }
+        }
+        if (pending.isEmpty()) pendingRecoveryCommands.remove(key)
+    }
+
+    private fun recoveryKey(packageName: String, windowId: Int): String = "$packageName:$windowId"
+
     /**
-     * After GPT rejects an activation because the conversation is full,
-     * open a new chat, wait three seconds, then use the current Injection text
-     * saved in Shouter's UI. sendActivation reads that preference at call time.
-     * The normal command and Send path remains unchanged.
+     * After a context-limit screen appears, hold commands instead of trying to
+     * inject into the missing composer. Once the continuation banner is visible,
+     * process those commands normally. If no command was waiting, retain the
+     * existing standalone context-recovery activation behavior.
      */
     private fun scheduleContextRecovery(profile: AppProfile, windowId: Int) {
         Handler(Looper.getMainLooper()).postDelayed({
@@ -128,19 +157,27 @@ class ShouterAccessibilityService : AccessibilityService() {
         }
 
         try {
-            ShouterDiagnostics.record(this, "CONTEXT", "Continuation banner confirmed; retrying activation")
-            when (profile.sendActivation(root, this, windowId)) {
-                ActivationResult.SENT -> {
-                    ShouterDiagnostics.record(this, "ACTION", "Recovery Send click accepted by Android UI")
-                    recordAction("Context recovery Send click accepted")
+            ShouterDiagnostics.record(this, "CONTEXT", "Continuation banner visibly confirmed")
+            val pending = pendingRecoveryCommands.remove(recoveryKey(profile.packageName, windowId)).orEmpty()
+            if (pending.isNotEmpty()) {
+                ShouterDiagnostics.record(this, "CONTEXT", "Resuming \${pending.size} held command(s) after continuation confirmation")
+                pending.forEach { command ->
+                    processCommand(command, profile, windowId)
                 }
-                ActivationResult.FAILED -> {
-                    ShouterDiagnostics.record(this, "FAILURE", "Activation retry failed after continuation banner")
-                    recordAction("Context recovery failed during retry")
-                }
-                ActivationResult.PENDING -> {
-                    ShouterDiagnostics.record(this, "ACTION", "Recovery activation inserted; browser Send check scheduled")
-                    recordAction("Context recovery waiting for browser Send check")
+            } else {
+                when (profile.sendActivation(root, this, windowId)) {
+                    ActivationResult.SENT -> {
+                        ShouterDiagnostics.record(this, "ACTION", "Recovery Send click accepted by Android UI")
+                        recordAction("Context recovery Send click accepted")
+                    }
+                    ActivationResult.FAILED -> {
+                        ShouterDiagnostics.record(this, "FAILURE", "Activation retry failed after continuation banner")
+                        recordAction("Context recovery failed during retry")
+                    }
+                    ActivationResult.PENDING -> {
+                        ShouterDiagnostics.record(this, "ACTION", "Recovery activation inserted; browser Send check scheduled")
+                        recordAction("Context recovery waiting for browser Send check")
+                    }
                 }
             }
         } finally {
