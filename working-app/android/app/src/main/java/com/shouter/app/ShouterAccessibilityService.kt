@@ -115,13 +115,13 @@ class ShouterAccessibilityService : AccessibilityService() {
         commands.forEach { command ->
             if (command.id in handledIds) {
                 if (duplicateLoggedIds.add(command.id)) {
-                    ShouterDiagnostics.record(this, "DUPLICATE", "Previously handled UUID ignored · \${command.id}")
+                    ShouterDiagnostics.record(this, "DUPLICATE", "Previously handled UUID ignored · ${command.id}")
                 }
             } else {
                 handledIds.add(command.id)
                 pending.add(command)
                 recordDetected(command, packageName)
-                ShouterDiagnostics.record(this, "CONTEXT", "Command held until new chat is visibly confirmed · \${command.id}")
+                ShouterDiagnostics.record(this, "CONTEXT", "Command held until new chat is visibly confirmed · ${command.id}")
             }
         }
         if (pending.isEmpty()) pendingRecoveryCommands.remove(key)
@@ -160,7 +160,7 @@ class ShouterAccessibilityService : AccessibilityService() {
             ShouterDiagnostics.record(this, "CONTEXT", "Continuation banner visibly confirmed")
             val pending = pendingRecoveryCommands.remove(recoveryKey(profile.packageName, windowId)).orEmpty()
             if (pending.isNotEmpty()) {
-                ShouterDiagnostics.record(this, "CONTEXT", "Resuming \${pending.size} held command(s) after continuation confirmation")
+                ShouterDiagnostics.record(this, "CONTEXT", "Resuming ${pending.size} held command(s) after continuation confirmation")
                 pending.forEach { command ->
                     processCommand(command, profile, windowId)
                 }
