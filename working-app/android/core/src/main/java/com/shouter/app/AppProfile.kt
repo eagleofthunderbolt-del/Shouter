@@ -77,12 +77,14 @@ abstract class AccessibilityAppProfile(
             ShouterDiagnostics.record(context, "FAILURE", "Accessibility service unavailable after injection; Send was not clicked")
             return ActivationResult.FAILED
         }
-        if (packageName == "com.android.chrome") {
-            scheduleChromeSendCheck(service, context, windowId)
-            return ActivationResult.PENDING
-        }
-        if (packageName == "mark.via.gp") {
-            scheduleViaSendCheck(service, context, windowId)
+        if (packageName == "com.android.chrome" || packageName == "mark.via.gp") {
+            BrowserSendQueue.enqueue(context, packageName) { onComplete ->
+                if (packageName == "com.android.chrome") {
+                    scheduleChromeSendCheck(service, context, windowId, onComplete = onComplete)
+                } else {
+                    scheduleViaSendCheck(service, context, windowId, onComplete = onComplete)
+                }
+            }
             return ActivationResult.PENDING
         }
 
@@ -134,43 +136,53 @@ abstract class AccessibilityAppProfile(
         service: AccessibilityService,
         context: Context,
         windowId: Int,
-        attempt: Int = 1
+        attempt: Int = 1,
+        onComplete: () -> Unit
     ) {
         val delay = if (attempt == 1) CHROME_SEND_DELAY_MS else CHROME_SEND_RETRY_DELAY_MS
         Handler(Looper.getMainLooper()).postDelayed({
-            val freshRoot = acquireChromeWindowRoot(service, windowId)
-            if (freshRoot == null) {
-                if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
-                    ShouterDiagnostics.record(context, "RETRY", "Chrome window unavailable on Send check $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
-                    scheduleChromeSendCheck(service, context, windowId, attempt + 1)
-                } else {
-                    ShouterDiagnostics.record(context, "FAILURE", "Chrome window unavailable after $attempt Send checks; no control clicked")
+            var rescheduled = false
+            try {
+                val freshRoot = acquireChromeWindowRoot(service, windowId)
+                if (freshRoot == null) {
+                    if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
+                        ShouterDiagnostics.record(context, "RETRY", "Chrome window unavailable on Send check $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
+                        rescheduled = true
+                        scheduleChromeSendCheck(service, context, windowId, attempt + 1, onComplete)
+                    } else {
+                        ShouterDiagnostics.record(context, "FAILURE", "Chrome window unavailable after $attempt Send checks; no control clicked")
+                    }
+                    return@postDelayed
                 }
-                return@postDelayed
-            }
 
-            val send = try {
-                ShouterUiInspector.capture(context, freshRoot, packageName, windowId, force = true)
-                findUniqueSendControl(freshRoot, ::hasChromeSendLabel, requireVisible = false)
+                val send = try {
+                    ShouterUiInspector.capture(context, freshRoot, packageName, windowId, force = true)
+                    findUniqueSendControl(freshRoot, ::hasChromeSendLabel, requireVisible = false)
+                } finally {
+                    freshRoot.recycle()
+                }
+
+                if (send == null) {
+                    if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
+                        ShouterDiagnostics.record(context, "RETRY", "Chrome Send control not identified on refresh $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
+                        rescheduled = true
+                        scheduleChromeSendCheck(service, context, windowId, attempt + 1, onComplete)
+                    } else {
+                        ShouterDiagnostics.record(context, "FAILURE", "Chrome Send control not uniquely identified after $attempt refreshes; no control clicked")
+                    }
+                } else {
+                    val clicked = try { send.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+                    finally { send.recycle() }
+                    ShouterDiagnostics.record(
+                        context,
+                        if (clicked) "ACTION" else "FAILURE",
+                        "Chrome explicit Send click " + if (clicked) "accepted by Android UI" else "rejected by Android UI"
+                    )
+                }
+            } catch (_: RuntimeException) {
+                ShouterDiagnostics.record(context, "FAILURE", "Chrome Send check failed while refreshing its accessibility window; no unrelated control clicked")
             } finally {
-                freshRoot.recycle()
-            }
-
-            if (send == null) {
-                if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
-                    ShouterDiagnostics.record(context, "RETRY", "Chrome Send control not identified on refresh $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
-                    scheduleChromeSendCheck(service, context, windowId, attempt + 1)
-                } else {
-                    ShouterDiagnostics.record(context, "FAILURE", "Chrome Send control not uniquely identified after $attempt refreshes; no control clicked")
-                }
-            } else {
-                val clicked = try { send.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
-                finally { send.recycle() }
-                ShouterDiagnostics.record(
-                    context,
-                    if (clicked) "ACTION" else "FAILURE",
-                    "Chrome explicit Send click " + if (clicked) "accepted by Android UI" else "rejected by Android UI"
-                )
+                if (!rescheduled) onComplete()
             }
         }, delay)
     }
@@ -269,43 +281,53 @@ abstract class AccessibilityAppProfile(
         service: AccessibilityService,
         context: Context,
         windowId: Int,
-        attempt: Int = 1
+        attempt: Int = 1,
+        onComplete: () -> Unit
     ) {
         val delay = if (attempt == 1) CHROME_SEND_DELAY_MS else CHROME_SEND_RETRY_DELAY_MS
         Handler(Looper.getMainLooper()).postDelayed({
-            val freshRoot = acquireViaBrowserWindowRoot(service, windowId)
-            if (freshRoot == null) {
-                if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
-                    ShouterDiagnostics.record(context, "RETRY", "Via Browser window unavailable on Send check $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
-                    scheduleViaSendCheck(service, context, windowId, attempt + 1)
-                } else {
-                    ShouterDiagnostics.record(context, "FAILURE", "Via Browser window unavailable after $attempt Send checks; no control clicked")
+            var rescheduled = false
+            try {
+                val freshRoot = acquireViaBrowserWindowRoot(service, windowId)
+                if (freshRoot == null) {
+                    if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
+                        ShouterDiagnostics.record(context, "RETRY", "Via Browser window unavailable on Send check $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
+                        rescheduled = true
+                        scheduleViaSendCheck(service, context, windowId, attempt + 1, onComplete)
+                    } else {
+                        ShouterDiagnostics.record(context, "FAILURE", "Via Browser window unavailable after $attempt Send checks; no control clicked")
+                    }
+                    return@postDelayed
                 }
-                return@postDelayed
-            }
 
-            val send = try {
-                ShouterUiInspector.capture(context, freshRoot, packageName, windowId, force = true)
-                findUniqueSendControl(freshRoot, ::hasViaSendButton, requireVisible = false)
+                val send = try {
+                    ShouterUiInspector.capture(context, freshRoot, packageName, windowId, force = true)
+                    findUniqueSendControl(freshRoot, ::hasViaSendButton, requireVisible = false)
+                } finally {
+                    freshRoot.recycle()
+                }
+
+                if (send == null) {
+                    if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
+                        ShouterDiagnostics.record(context, "RETRY", "Via Browser Send button not identified on refresh $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
+                        rescheduled = true
+                        scheduleViaSendCheck(service, context, windowId, attempt + 1, onComplete)
+                    } else {
+                        ShouterDiagnostics.record(context, "FAILURE", "Via Browser Send button not uniquely identified after $attempt refreshes; no control clicked")
+                    }
+                } else {
+                    val clicked = try { send.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+                    finally { send.recycle() }
+                    ShouterDiagnostics.record(
+                        context,
+                        if (clicked) "ACTION" else "FAILURE",
+                        "Via Browser explicit Send click " + if (clicked) "accepted by Android UI" else "rejected by Android UI"
+                    )
+                }
+            } catch (_: RuntimeException) {
+                ShouterDiagnostics.record(context, "FAILURE", "Via Browser Send check failed while refreshing its accessibility window; no unrelated control clicked")
             } finally {
-                freshRoot.recycle()
-            }
-
-            if (send == null) {
-                if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
-                    ShouterDiagnostics.record(context, "RETRY", "Via Browser Send button not identified on refresh $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
-                    scheduleViaSendCheck(service, context, windowId, attempt + 1)
-                } else {
-                    ShouterDiagnostics.record(context, "FAILURE", "Via Browser Send button not uniquely identified after $attempt refreshes; no control clicked")
-                }
-            } else {
-                val clicked = try { send.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
-                finally { send.recycle() }
-                ShouterDiagnostics.record(
-                    context,
-                    if (clicked) "ACTION" else "FAILURE",
-                    "Via Browser explicit Send click " + if (clicked) "accepted by Android UI" else "rejected by Android UI"
-                )
+                if (!rescheduled) onComplete()
             }
         }, delay)
     }
@@ -586,6 +608,63 @@ abstract class AccessibilityAppProfile(
         const val MAX_CHROME_SEND_ATTEMPTS = 3
         const val MAX_ANCESTOR_DEPTH = 4
         val SEND_LABELS = setOf("send", "send message", "send prompt", "submit")
+    }
+}
+
+/**
+ * Serializes delayed browser Send workflows across Chrome and Via Browser.
+ * Each operation keeps its target package and window ID; the next browser
+ * is not checked until the current operation has sent or exhausted retries.
+ */
+private object BrowserSendQueue {
+    private data class PendingSend(
+        val context: Context,
+        val packageName: String,
+        val start: ((() -> Unit) -> Unit)
+    )
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val pending = java.util.ArrayDeque<PendingSend>()
+    private var running = false
+
+    fun enqueue(
+        context: Context,
+        packageName: String,
+        start: ((() -> Unit) -> Unit)
+    ) {
+        handler.post {
+            if (running) {
+                ShouterDiagnostics.record(context, "QUEUE", "$" + "packageName Send queued behind another browser operation")
+            }
+            pending.addLast(PendingSend(context.applicationContext, packageName, start))
+            startNext()
+        }
+    }
+
+    private fun startNext() {
+        if (running) return
+        val next = pending.pollFirst() ?: return
+        running = true
+        ShouterDiagnostics.record(next.context, "QUEUE", "$" + "{next.packageName} Send operation started")
+
+        var completed = false
+        val complete = {
+            if (!completed) {
+                completed = true
+                handler.post {
+                    ShouterDiagnostics.record(next.context, "QUEUE", "$" + "{next.packageName} Send operation finished")
+                    running = false
+                    startNext()
+                }
+            }
+        }
+
+        try {
+            next.start(complete)
+        } catch (_: RuntimeException) {
+            ShouterDiagnostics.record(next.context, "FAILURE", "$" + "{next.packageName} Send operation crashed; next queued operation will continue")
+            complete()
+        }
     }
 }
 
