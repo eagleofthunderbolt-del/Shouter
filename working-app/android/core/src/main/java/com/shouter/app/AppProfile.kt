@@ -273,7 +273,7 @@ abstract class AccessibilityAppProfile(
     ) {
         val delay = if (attempt == 1) CHROME_SEND_DELAY_MS else CHROME_SEND_RETRY_DELAY_MS
         Handler(Looper.getMainLooper()).postDelayed({
-            val freshRoot = acquireExactWindowRoot(service, windowId)
+            val freshRoot = acquireViaBrowserWindowRoot(service, windowId)
             if (freshRoot == null) {
                 if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
                     ShouterDiagnostics.record(context, "RETRY", "Via Browser window unavailable on Send check $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
@@ -315,6 +315,51 @@ abstract class AccessibilityAppProfile(
         if (!node.isClickable || !node.isEnabled) return false
         return node.contentDescription?.toString()?.trim()?.equals("send", ignoreCase = true) == true ||
             node.text?.toString()?.trim()?.equals("send", ignoreCase = true) == true
+    }
+
+    /**
+     * Via Browser can also replace its accessibility window ID as split-screen
+     * focus changes. Prefer the original window, then use the largest currently
+     * exposed Via Browser window, without requiring it to be focused.
+     */
+    private fun acquireViaBrowserWindowRoot(
+        service: AccessibilityService,
+        expectedWindowId: Int
+    ): AccessibilityNodeInfo? {
+        return try {
+            var fallback: AccessibilityNodeInfo? = null
+            var fallbackArea = -1L
+            for (window in service.windows) {
+                var root: AccessibilityNodeInfo? = null
+                try {
+                    root = window.root ?: continue
+                    if (root.packageName?.toString() != packageName) continue
+
+                    if (window.id == expectedWindowId) {
+                        val result = root
+                        root = null
+                        fallback?.recycle()
+                        return result
+                    }
+
+                    val bounds = android.graphics.Rect()
+                    window.getBoundsInScreen(bounds)
+                    val area = bounds.width().toLong() * bounds.height().toLong()
+                    if (area > fallbackArea) {
+                        fallback?.recycle()
+                        fallback = root
+                        root = null
+                        fallbackArea = area
+                    }
+                } finally {
+                    root?.recycle()
+                    window.recycle()
+                }
+            }
+            fallback
+        } catch (_: RuntimeException) {
+            null
+        }
     }
 
     /**
@@ -536,7 +581,7 @@ abstract class AccessibilityAppProfile(
 
     private companion object {
         const val MAX_NODES = 3000
-        const val CHROME_SEND_DELAY_MS = 2_000L
+        const val CHROME_SEND_DELAY_MS = 5_000L
         const val CHROME_SEND_RETRY_DELAY_MS = 1_000L
         const val MAX_CHROME_SEND_ATTEMPTS = 3
         const val MAX_ANCESTOR_DEPTH = 4
