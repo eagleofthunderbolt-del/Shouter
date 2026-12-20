@@ -178,7 +178,6 @@ class AutoFollowController(
             scheduleBrowserTick(packageName, browserFollowInterval(growthRate, scrollAccepted))
         } else {
             clearBrowserState(packageName)
-            scan.scrollTargets.forEach(::release)
         }
     }
 
