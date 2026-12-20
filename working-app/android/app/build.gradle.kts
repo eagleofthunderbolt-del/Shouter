@@ -6,7 +6,9 @@ plugins {
 val releaseStoreFile = System.getenv("SHOUTER_KEYSTORE_FILE")
 val releaseStorePassword = System.getenv("SHOUTER_KEYSTORE_PASSWORD")
 val releaseKeyAlias = System.getenv("SHOUTER_KEY_ALIAS")
-val releaseKeyPassword = System.getenv("SHOUTER_KEY_PASSWORD") ?: releaseStorePassword
+val releaseKeyPassword = System.getenv("SHOUTER_KEY_PASSWORD")
+    ?.takeIf { it.isNotBlank() }
+    ?: releaseStorePassword
 
 android {
     namespace = "com.shouter.app"
