@@ -89,10 +89,19 @@ class AutoFollowController(
         var scrolled = false
         orderedTargets.forEach { target ->
             try {
-                if (!scrolled && target.isVisibleToUser && target.isEnabled &&
-                    target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-                ) {
-                    scrolled = true
+                if (!scrolled && target.isVisibleToUser && target.isEnabled) {
+                    // Chrome's accessibility scroll step was too small in device
+                    // testing. Apply two forward steps per tick there; keep the
+                    // native ChatGPT app's existing single-step behavior unchanged.
+                    val steps = if (packageName == CHROME_PACKAGE) {
+                        CHROME_SCROLL_ACTIONS_PER_TICK
+                    } else {
+                        1
+                    }
+                    for (step in 0 until steps) {
+                        if (!target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) break
+                        scrolled = true
+                    }
                 }
             } catch (_: RuntimeException) {
                 // Accessibility nodes can disappear while the app redraws.
@@ -225,8 +234,10 @@ class AutoFollowController(
 
     private companion object {
         const val FOLLOW_INTERVAL_MS = 200L
+        const val CHROME_SCROLL_ACTIONS_PER_TICK = 2
         const val GENERATION_END_GRACE_MS = 2_000L
         const val MAX_NODES = 2500
-        val ALLOWED_PACKAGES = setOf("com.openai.chatgpt", "com.android.chrome")
+        const val CHROME_PACKAGE = "com.android.chrome"
+        val ALLOWED_PACKAGES = setOf("com.openai.chatgpt", CHROME_PACKAGE)
     }
 }
