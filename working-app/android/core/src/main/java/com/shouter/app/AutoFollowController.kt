@@ -22,6 +22,7 @@ class AutoFollowController(
     private var requestedPackage: String? = null
     private var pendingTick: Runnable? = null
     private var lastGenerationSignalAt = 0L
+    private var lastGenerationPackage: String? = null
 
     private fun isAutoScrollEnabled(): Boolean =
         service.getSharedPreferences(ShouterState.PREFS, android.content.Context.MODE_PRIVATE)
@@ -38,6 +39,7 @@ class AutoFollowController(
         pendingTick = null
         requestedPackage = null
         lastGenerationSignalAt = 0L
+        lastGenerationPackage = null
     }
 
     private fun postTick(delayMillis: Long) {
@@ -59,7 +61,7 @@ class AutoFollowController(
         val now = SystemClock.uptimeMillis()
         val root = obtainLargestAppWindow(packageName)
         if (root == null) {
-            retryDuringGenerationGrace(now)
+            retryDuringGenerationGrace(packageName, now)
             return
         }
 
@@ -69,11 +71,15 @@ class AutoFollowController(
             root.recycle()
         }
 
-        if (scan.generating) lastGenerationSignalAt = now
-        if (!isGenerationRecentlyActive(now)) {
+        if (scan.generating) {
+            lastGenerationSignalAt = now
+            lastGenerationPackage = packageName
+        }
+        if (!isGenerationRecentlyActive(packageName, now)) {
             scan.scrollTargets.forEach(::release)
             requestedPackage = null
             lastGenerationSignalAt = 0L
+            lastGenerationPackage = null
             return
         }
 
@@ -100,17 +106,18 @@ class AutoFollowController(
         postTick(FOLLOW_INTERVAL_MS)
     }
 
-    private fun retryDuringGenerationGrace(now: Long) {
-        if (isGenerationRecentlyActive(now)) {
+    private fun retryDuringGenerationGrace(packageName: String, now: Long) {
+        if (isGenerationRecentlyActive(packageName, now)) {
             postTick(FOLLOW_INTERVAL_MS)
         } else {
             requestedPackage = null
             lastGenerationSignalAt = 0L
+            lastGenerationPackage = null
         }
     }
 
-    private fun isGenerationRecentlyActive(now: Long): Boolean =
-        lastGenerationSignalAt > 0L &&
+    private fun isGenerationRecentlyActive(packageName: String, now: Long): Boolean =
+        lastGenerationPackage == packageName && lastGenerationSignalAt > 0L &&
             now - lastGenerationSignalAt <= GENERATION_END_GRACE_MS
 
     private fun obtainLargestAppWindow(packageName: String): AccessibilityNodeInfo? {
