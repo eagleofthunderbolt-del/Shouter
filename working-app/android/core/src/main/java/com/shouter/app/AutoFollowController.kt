@@ -92,11 +92,11 @@ class AutoFollowController(
         orderedTargets.forEach { target ->
             try {
                 if (!scrolled && target.isVisibleToUser && target.isEnabled) {
-                    scrolled = if (packageName == CHROME_PACKAGE) {
-                        // Chrome's ACTION_SCROLL_FORWARD moved too little on the
-                        // tablet. A bounded upward swipe moves the page by a
-                        // predictable portion of the visible transcript instead.
-                        dispatchChromeScroll(target) ||
+                    scrolled = if (packageName in BROWSER_PACKAGES) {
+                        // Browser ACTION_SCROLL_FORWARD can move too little. A bounded upward
+                        // swipe moves the conversation by a predictable portion
+                        // of its visible scrollable area in Chrome and Via.
+                        dispatchBrowserScroll(target) ||
                             target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
                     } else {
                         target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
@@ -110,7 +110,7 @@ class AutoFollowController(
         }
 
         // Reacquire the window and scroll target on the next tick.
-        val delay = if (packageName == CHROME_PACKAGE) {
+        val delay = if (packageName in BROWSER_PACKAGES) {
             CHROME_FOLLOW_INTERVAL_MS
         } else {
             FOLLOW_INTERVAL_MS
@@ -118,18 +118,18 @@ class AutoFollowController(
         postTick(delay)
     }
 
-    private fun dispatchChromeScroll(target: AccessibilityNodeInfo): Boolean {
+    private fun dispatchBrowserScroll(target: AccessibilityNodeInfo): Boolean {
         return try {
             val bounds = Rect()
             target.getBoundsInScreen(bounds)
             val height = bounds.height()
-            if (height < MIN_CHROME_SCROLL_HEIGHT || bounds.width() < MIN_CHROME_SCROLL_WIDTH) {
+            if (height < MIN_BROWSER_SCROLL_HEIGHT || bounds.width() < MIN_BROWSER_SCROLL_WIDTH) {
                 return false
             }
 
             val x = bounds.exactCenterX()
-            val startY = bounds.top + height * CHROME_SWIPE_START_FRACTION
-            val endY = bounds.top + height * CHROME_SWIPE_END_FRACTION
+            val startY = bounds.top + height * BROWSER_SWIPE_START_FRACTION
+            val endY = bounds.top + height * BROWSER_SWIPE_END_FRACTION
             val path = Path().apply {
                 moveTo(x, startY)
                 lineTo(x, endY)
@@ -139,7 +139,7 @@ class AutoFollowController(
                     GestureDescription.StrokeDescription(
                         path,
                         0L,
-                        CHROME_SWIPE_DURATION_MS
+                        BROWSER_SWIPE_DURATION_MS
                     )
                 )
                 .build()
@@ -277,6 +277,8 @@ class AutoFollowController(
         const val GENERATION_END_GRACE_MS = 2_000L
         const val MAX_NODES = 2500
         const val CHROME_PACKAGE = "com.android.chrome"
-        val ALLOWED_PACKAGES = setOf("com.openai.chatgpt", CHROME_PACKAGE)
+        const val VIA_BROWSER_PACKAGE = "mark.via.gp"
+        val BROWSER_PACKAGES = setOf(CHROME_PACKAGE, VIA_BROWSER_PACKAGE)
+        val ALLOWED_PACKAGES = setOf("com.openai.chatgpt") + BROWSER_PACKAGES
     }
 }
