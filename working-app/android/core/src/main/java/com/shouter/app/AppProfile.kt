@@ -185,9 +185,9 @@ abstract class AccessibilityAppProfile(
     }
 
     /**
-     * Chrome may publish the updated composer controls late. Reacquire the
-     * exact originating window up to three times, without reinserting text.
-     * Each attempt searches only for an explicitly labelled Send control.
+     * Chrome may publish the updated composer controls late. Reacquire a live
+     * Chrome window for each check, preferring the original ID and falling back
+     * to the current Chrome window. Retries never reinsert the activation text.
      */
     private fun scheduleChromeSendCheck(
         service: AccessibilityService,
