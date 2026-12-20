@@ -63,7 +63,7 @@ object ContextWindowRecovery {
         ShouterDiagnostics.record(service, "CONTEXT", message)
     }
 
-    /** True when a context-limit notice is visible in the supplied target window. */
+    /** Used by delayed browser Send checks to avoid clicking controls on a context-limit screen. */
     fun isContextLimitMessageVisible(root: AccessibilityNodeInfo): Boolean =
         findContextLimitMessage(root) != null
 
