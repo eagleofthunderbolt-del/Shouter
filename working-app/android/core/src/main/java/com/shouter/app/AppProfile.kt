@@ -24,12 +24,47 @@ abstract class AccessibilityAppProfile(
     final override val packageName: String
 ) : AppProfile {
     override fun findCommands(root: AccessibilityNodeInfo): List<ShouterCommand> {
-        val found = mutableListOf<ShouterCommand>()
+        data class Candidate(
+            val command: ShouterCommand,
+            val top: Int,
+            val bottom: Int,
+            val area: Long,
+            val order: Int
+        )
+
+        // A conversation tree can contain many old command comments. Shouter
+        // must act only on the lowest visible command in this app window.
+        // Prefer the smallest node for a repeated UUID so an aggregate parent
+        // text node cannot hide the position of its individual message node.
+        val candidates = linkedMapOf<String, Candidate>()
+        var order = 0
         walk(root) { node ->
+            if (!node.isVisibleToUser) return@walk
             val text = node.text?.toString() ?: return@walk
-            text.lineSequence().mapNotNull(CommandParser::parse).forEach(found::add)
+            val bounds = android.graphics.Rect()
+            node.getBoundsInScreen(bounds)
+            if (bounds.isEmpty) return@walk
+            val area = bounds.width().toLong() * bounds.height().toLong()
+
+            text.lineSequence().forEach { line ->
+                val command = CommandParser.parse(line) ?: return@forEach
+                val candidate = Candidate(command, bounds.top, bounds.bottom, area, order++)
+                val previous = candidates[command.id]
+                if (previous == null ||
+                    candidate.area < previous.area ||
+                    (candidate.area == previous.area && candidate.bottom > previous.bottom)
+                ) {
+                    candidates[command.id] = candidate
+                }
+            }
         }
-        return found.distinctBy { it.id }
+
+        val bottomMost = candidates.values.maxWithOrNull(
+            compareBy<Candidate> { it.bottom }
+                .thenBy { it.top }
+                .thenBy { it.order }
+        ) ?: return emptyList()
+        return listOf(bottomMost.command)
     }
 
     override fun sendActivation(
