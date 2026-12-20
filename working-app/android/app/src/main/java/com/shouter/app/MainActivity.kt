@@ -15,7 +15,9 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
+import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.Spinner
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -27,6 +29,11 @@ import java.util.Date
 import java.util.UUID
 
 class MainActivity : Activity() {
+    private val uiInspectionApps = listOf(
+        "GPT Android" to "com.openai.chatgpt",
+        "GPT Web (Chrome)" to "com.android.chrome",
+        "GPT Web (Via Browser)" to "mark.via.gp"
+    )
     private lateinit var statusView: TextView
     private lateinit var detailView: TextView
     private lateinit var diagnosticsView: TextView
@@ -152,13 +159,25 @@ class MainActivity : Activity() {
                 Toast.makeText(this@MainActivity, "Diagnostics copied. Chat text is excluded.", Toast.LENGTH_LONG).show()
             }
         }
+        val uiInspectionAppSelector = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_item,
+                uiInspectionApps.map { it.first }
+            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        }
         val copyUiInspection = Button(this).apply {
-            text = "Copy UI inspection"
+            text = "Copy selected UI inspection"
             setOnClickListener {
-                val report = buildUiInspectionReport()
-                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("Shouter UI inspection", report))
-                Toast.makeText(this@MainActivity, "UI inspection copied. Conversation text is excluded.", Toast.LENGTH_LONG).show()
+                val selected = uiInspectionApps.getOrNull(uiInspectionAppSelector.selectedItemPosition)
+                if (selected == null) {
+                    Toast.makeText(this@MainActivity, "Select an app first.", Toast.LENGTH_SHORT).show()
+                } else {
+                    val report = buildUiInspectionReport(selected.second, selected.first)
+                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Shouter UI inspection: ${selected.first}", report))
+                    Toast.makeText(this@MainActivity, "${selected.first} UI inspection copied.", Toast.LENGTH_LONG).show()
+                }
             }
         }
         val clearDiagnostics = Button(this).apply {
@@ -200,6 +219,8 @@ class MainActivity : Activity() {
             addView(samsungNeverSleep)
             addView(testPrompt)
             addView(copyDiagnostics)
+            addView(TextView(this@MainActivity).apply { text = "UI inspection app"; setPadding(0, 12, 0, 4) })
+            addView(uiInspectionAppSelector)
             addView(copyUiInspection)
             addView(clearDiagnostics)
             addView(clearDeduplication)
@@ -267,29 +288,21 @@ class MainActivity : Activity() {
         Toast.makeText(this, "Test prompt copied. Paste it into GPT Android or GPT Web.", Toast.LENGTH_LONG).show()
     }
 
-    private fun buildUiInspectionReport(): String {
+    private fun buildUiInspectionReport(packageName: String, appLabel: String): String {
         val prefs = getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE)
-        val androidReport = prefs.getString(
-            ShouterState.UI_INSPECTION_PREFIX + "com.openai.chatgpt", null
-        )
-        val webReport = prefs.getString(
-            ShouterState.UI_INSPECTION_PREFIX + "com.android.chrome", null
-        )
-        val viaReport = prefs.getString(
-            ShouterState.UI_INSPECTION_PREFIX + "mark.via.gp", null
-        )
+        val report = prefs.getString(ShouterState.UI_INSPECTION_PREFIX + packageName, null)
+        val missingMessage = when (packageName) {
+            "com.openai.chatgpt" -> "No inspection captured yet. Open ChatGPT Android while Shouter monitoring is running."
+            "com.android.chrome" -> "No inspection captured yet. Open ChatGPT in Chrome while Shouter monitoring is running."
+            "mark.via.gp" -> "No inspection captured yet. Open ChatGPT in Via Browser while Shouter monitoring is running."
+            else -> "No inspection captured for this app."
+        }
         return buildString {
             appendLine("SHOUTER UI INSPECTION")
+            appendLine("APP: $appLabel")
             appendLine("Only control metadata is collected. Accessibility node text is never included.")
             appendLine()
-            appendLine("===== GPT ANDROID =====")
-            appendLine(androidReport ?: "No inspection captured yet. Open ChatGPT Android while Shouter monitoring is running.")
-            appendLine()
-            appendLine("===== GPT WEB (CHROME) =====")
-            appendLine(webReport ?: "No inspection captured yet. Open ChatGPT in Chrome while Shouter monitoring is running.")
-            appendLine()
-            appendLine("===== GPT WEB (VIA BROWSER) =====")
-            append(viaReport ?: "No inspection captured yet. Open ChatGPT in Via Browser while Shouter monitoring is running.")
+            append(report ?: missingMessage)
         }
     }
 
