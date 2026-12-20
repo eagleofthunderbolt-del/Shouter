@@ -471,6 +471,7 @@ class MainActivity : Activity() {
     ): Switch = Switch(this).apply {
         text = label
         textSize = 16f
+        setTextColor(uiTextColor)
         minHeight = dp(52)
         setPadding(0, dp(8), 0, dp(8))
         isChecked = checked
