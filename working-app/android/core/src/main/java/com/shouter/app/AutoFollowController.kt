@@ -32,7 +32,6 @@ class AutoFollowController(
     private var pendingBrowserScrollPackage: String? = null
     private var pendingBrowserScrollAt = 0L
     private var pendingBrowserTextBottom = 0
-    private var pendingBrowserScrollY = 0
 
     private fun isAutoScrollEnabled(): Boolean =
         service.getSharedPreferences(ShouterState.PREFS, android.content.Context.MODE_PRIVATE)
@@ -175,7 +174,6 @@ class AutoFollowController(
 
                 val boundsAvailable = textBounds.width() > 0 && textBounds.height() > 0 &&
                     viewportBounds.width() > 0 && viewportBounds.height() > 0
-                val currentScrollY = viewport.scrollY
 
                 // Verify the previous gesture against a fresh accessibility scan.
                 // ACTION_SCROLL_FORWARD returning true only means Android accepted
@@ -184,8 +182,7 @@ class AutoFollowController(
                     now - pendingBrowserScrollAt >= SCROLL_MOVEMENT_VERIFY_DELAY_MS
                 ) {
                     val textMoved = pendingBrowserTextBottom - textBounds.bottom >= MIN_MEASURABLE_SCROLL_PX
-                    val scrollPositionChanged = currentScrollY != pendingBrowserScrollY
-                    val movementConfirmed = textMoved || scrollPositionChanged
+                    val movementConfirmed = textMoved
                     ShouterDiagnostics.record(
                         service,
                         "SCROLL",
@@ -215,7 +212,6 @@ class AutoFollowController(
                             pendingBrowserScrollPackage = packageName
                             pendingBrowserScrollAt = now
                             pendingBrowserTextBottom = textBounds.bottom
-                            pendingBrowserScrollY = currentScrollY
                             attempted = true
                         }
                     }
@@ -241,7 +237,7 @@ class AutoFollowController(
                     }
                     val actionsToCatchUp = minOf(
                         MAX_CATCH_UP_ACTIONS.toLong(),
-                        maxOf(pagesBehind, growthBoost.toLong())
+                        maxOf(pagesBehind, growthBoost)
                     ).coerceAtLeast(1).toInt()
 
                     for (step in 0 until actionsToCatchUp) {
