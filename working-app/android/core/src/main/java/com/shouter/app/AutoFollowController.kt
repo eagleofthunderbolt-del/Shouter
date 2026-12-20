@@ -1,8 +1,6 @@
 package com.shouter.app
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.GestureDescription
-import android.graphics.Path
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
@@ -14,9 +12,8 @@ import java.util.Locale
 
 /**
  * Keeps the active ChatGPT conversation following newly generated content.
- * It only scrolls while a visible Stop-generation control proves that a
- * response is still being generated, with a short grace period for transient
- * accessibility-tree or window changes.
+ * Native ChatGPT uses its visible Stop-generation control; browsers follow
+ * recent conversation-content changes.
  */
 class AutoFollowController(
     private val service: AccessibilityService
@@ -94,7 +91,7 @@ class AutoFollowController(
 
         val isBrowser = packageName in BROWSER_PACKAGES
         val scan = try {
-            scanWindow(root, useRootAsBrowserTarget = isBrowser)
+            scanWindow(root)
         } finally {
             root.recycle()
         }
@@ -123,24 +120,14 @@ class AutoFollowController(
 
         // Prefer the largest scrollable surface, normally the conversation
         // transcript, rather than a nested sidebar or a small panel.
-        val orderedTargets = if (isBrowser) {
-            scan.scrollTargets
-        } else {
-            scan.scrollTargets.sortedByDescending(::visibleArea)
-        }
+        val orderedTargets = scan.scrollTargets.sortedByDescending(::visibleArea)
         var scrolled = false
         orderedTargets.forEach { target ->
             try {
                 if (!scrolled && target.isVisibleToUser && target.isEnabled) {
-                    scrolled = if (packageName in BROWSER_PACKAGES) {
-                        // Browser ACTION_SCROLL_FORWARD can move too little. A bounded upward
-                        // swipe moves the conversation by a predictable portion
-                        // of its visible scrollable area in Chrome and Via.
-                        dispatchBrowserScroll(target) ||
-                            target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-                    } else {
-                        target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-                    }
+                    // Use the accessibility scroll action on the largest visible
+                    // scrollable surface, matching the earlier implementation.
+                    scrolled = target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
                 }
             } catch (_: RuntimeException) {
                 // Accessibility nodes can disappear while the app redraws.
@@ -163,59 +150,6 @@ class AutoFollowController(
 
         // Native ChatGPT keeps its existing generation-gated polling behavior.
         postTick(FOLLOW_INTERVAL_MS)
-    }
-
-    private fun dispatchBrowserScroll(target: AccessibilityNodeInfo): Boolean {
-        return try {
-            val bounds = Rect()
-            target.getBoundsInScreen(bounds)
-            val height = bounds.height()
-            if (height < MIN_CHROME_SCROLL_HEIGHT || bounds.width() < MIN_CHROME_SCROLL_WIDTH) {
-                return false
-            }
-
-            val x = bounds.exactCenterX()
-            val startY = bounds.top + height * CHROME_SWIPE_START_FRACTION
-            val endY = bounds.top + height * CHROME_SWIPE_END_FRACTION
-            val path = Path().apply {
-                moveTo(x, startY)
-                lineTo(x, endY)
-            }
-            val gesture = GestureDescription.Builder()
-                .addStroke(
-                    GestureDescription.StrokeDescription(
-                        path,
-                        0L,
-                        CHROME_SWIPE_DURATION_MS
-                    )
-                )
-                .build()
-            val accepted = service.dispatchGesture(
-                gesture,
-                object : AccessibilityService.GestureResultCallback() {
-                    override fun onCompleted(gestureDescription: GestureDescription?) {
-                        ShouterDiagnostics.record(
-                            service, "SCROLL", "Browser swipe completed"
-                        )
-                    }
-
-                    override fun onCancelled(gestureDescription: GestureDescription?) {
-                        ShouterDiagnostics.record(
-                            service, "SCROLL", "Browser swipe cancelled by Android"
-                        )
-                    }
-                },
-                handler
-            )
-            ShouterDiagnostics.record(
-                service, "SCROLL",
-                "Browser swipe dispatch " + (if (accepted) "accepted" else "rejected") +
-                    " · bounds=" + bounds.flattenToString()
-            )
-            accepted
-        } catch (_: RuntimeException) {
-            false
-        }
     }
 
     private fun isBrowserContentRecentlyActive(now: Long): Boolean =
@@ -271,10 +205,7 @@ class AutoFollowController(
         val scrollTargets: MutableList<AccessibilityNodeInfo>
     )
 
-    private fun scanWindow(
-        root: AccessibilityNodeInfo,
-        useRootAsBrowserTarget: Boolean = false
-    ): WindowScan {
+    private fun scanWindow(root: AccessibilityNodeInfo): WindowScan {
         var generating = false
         var composerTop = Int.MIN_VALUE
         var disclaimerBottom: Int? = null
@@ -307,7 +238,7 @@ class AutoFollowController(
                 ) {
                     generating = true
                 }
-                if (!useRootAsBrowserTarget && node.isScrollable && node.isVisibleToUser && node.isEnabled) {
+                if (node.isScrollable && node.isVisibleToUser && node.isEnabled) {
                     targets += AccessibilityNodeInfo.obtain(node)
                 }
                 for (index in 0 until node.childCount) {
@@ -321,11 +252,6 @@ class AutoFollowController(
         }
 
         visit(root)
-        if (useRootAsBrowserTarget && root.isVisibleToUser && root.isEnabled && visibleArea(root) > 0L) {
-            // Swipe within the app window itself. Browser accessibility trees
-            // often expose nested scrollable nodes that are not the transcript.
-            targets += AccessibilityNodeInfo.obtain(root)
-        }
         val bottomDisclaimerAboveComposer =
             disclaimerBottom != null && composerTop != Int.MIN_VALUE &&
                 disclaimerBottom!! <= composerTop
@@ -364,15 +290,10 @@ class AutoFollowController(
 
     private companion object {
         const val FOLLOW_INTERVAL_MS = 200L
-        const val BROWSER_SCROLL_INTERVAL_MS = 1_000L
+        const val BROWSER_SCROLL_INTERVAL_MS = 100L
         const val BROWSER_CONTENT_GRACE_MS = 2_500L
         const val BROWSER_EVENT_LOG_INTERVAL_MS = 3_000L
         const val BOTTOM_DISCLAIMER_LABEL = "chatgpt can make mistakes. check important info."
-        const val CHROME_SWIPE_DURATION_MS = 220L
-        const val CHROME_SWIPE_START_FRACTION = 0.78f
-        const val CHROME_SWIPE_END_FRACTION = 0.22f
-        const val MIN_CHROME_SCROLL_HEIGHT = 300
-        const val MIN_CHROME_SCROLL_WIDTH = 120
         const val GENERATION_END_GRACE_MS = 2_000L
         const val MAX_NODES = 2500
         const val CHROME_PACKAGE = "com.android.chrome"
