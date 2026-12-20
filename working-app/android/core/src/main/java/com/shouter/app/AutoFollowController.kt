@@ -29,6 +29,10 @@ class AutoFollowController(
     private var lastResponseSampleAt = 0L
     private var smoothedGrowthCharsPerSecond = 0.0
     private var lastBrowserFollowLogAt = 0L
+    private var pendingBrowserScrollPackage: String? = null
+    private var pendingBrowserScrollAt = 0L
+    private var pendingBrowserTextBottom = 0
+    private var pendingBrowserScrollY = 0
 
     private fun isAutoScrollEnabled(): Boolean =
         service.getSharedPreferences(ShouterState.PREFS, android.content.Context.MODE_PRIVATE)
@@ -171,6 +175,52 @@ class AutoFollowController(
 
                 val boundsAvailable = textBounds.width() > 0 && textBounds.height() > 0 &&
                     viewportBounds.width() > 0 && viewportBounds.height() > 0
+                val currentScrollY = viewport.scrollY
+
+                // Verify the previous gesture against a fresh accessibility scan.
+                // ACTION_SCROLL_FORWARD returning true only means Android accepted
+                // the request; it does not prove that the browser actually moved.
+                if (pendingBrowserScrollPackage == packageName &&
+                    now - pendingBrowserScrollAt >= SCROLL_MOVEMENT_VERIFY_DELAY_MS
+                ) {
+                    val textMoved = pendingBrowserTextBottom - textBounds.bottom >= MIN_MEASURABLE_SCROLL_PX
+                    val scrollPositionChanged = currentScrollY != pendingBrowserScrollY
+                    val movementConfirmed = textMoved || scrollPositionChanged
+                    ShouterDiagnostics.record(
+                        service,
+                        "SCROLL",
+                        if (movementConfirmed) {
+                            "Browser scroll movement confirmed · $packageName · textDelta=${pendingBrowserTextBottom - textBounds.bottom}px"
+                        } else {
+                            "Browser scroll accepted but no measurable movement · $packageName · trying another scrollable ancestor"
+                        }
+                    )
+                    pendingBrowserScrollPackage = null
+
+                    // Some browser trees expose a nested scrollable node that accepts
+                    // the action but does not move the conversation. Try a distinct
+                    // ancestor once, without changing the existing text/Send logic.
+                    if (!movementConfirmed) {
+                        val alternate = scan.scrollTargets
+                            .sortedByDescending(::visibleArea)
+                            .firstOrNull { candidate ->
+                                val candidateBounds = Rect()
+                                candidate.getBoundsInScreen(candidateBounds)
+                                candidateBounds != viewportBounds
+                            }
+                        if (alternate != null &&
+                            alternate.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                        ) {
+                            acceptedCount++
+                            pendingBrowserScrollPackage = packageName
+                            pendingBrowserScrollAt = now
+                            pendingBrowserTextBottom = textBounds.bottom
+                            pendingBrowserScrollY = currentScrollY
+                            attempted = true
+                        }
+                    }
+                }
+
                 // Only the newest edge matters. The beginning of a long response
                 // may be above the viewport while its newest text is still visible.
                 val overflowPx = if (boundsAvailable) {
@@ -179,7 +229,7 @@ class AutoFollowController(
                     1
                 }
 
-                if (overflowPx > 0) {
+                if (overflowPx > 0 && pendingBrowserScrollPackage == null) {
                     attempted = true
                     val viewportHeight = viewportBounds.height().coerceAtLeast(1)
                     val pagesBehind = ((overflowPx + viewportHeight - 1) / viewportHeight)
@@ -198,6 +248,12 @@ class AutoFollowController(
                         if (!viewport.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) break
                         acceptedCount++
                     }
+                    if (acceptedCount > 0) {
+                        pendingBrowserScrollPackage = packageName
+                        pendingBrowserScrollAt = now
+                        pendingBrowserTextBottom = textBounds.bottom
+                        pendingBrowserScrollY = currentScrollY
+                    }
                 }
             } else {
                 // Fallback only when the browser exposes no identifiable response text.
@@ -212,9 +268,9 @@ class AutoFollowController(
 
             if (attempted && now - lastBrowserFollowLogAt >= BROWSER_FOLLOW_LOG_INTERVAL_MS) {
                 val outcome = if (acceptedCount > 0) {
-                    "catch-up scroll accepted x$acceptedCount · growth≈${growthCharsPerSecond.toInt()} chars/s"
+                    "scroll action dispatched x$acceptedCount; awaiting movement verification · growth≈${growthCharsPerSecond.toInt()} chars/s"
                 } else {
-                    "catch-up scroll was not accepted · growth≈${growthCharsPerSecond.toInt()} chars/s"
+                    "no scroll action dispatched · growth≈${growthCharsPerSecond.toInt()} chars/s"
                 }
                 ShouterDiagnostics.record(service, "SCROLL", "Browser follow · $packageName · $outcome")
                 lastBrowserFollowLogAt = now
@@ -441,6 +497,8 @@ class AutoFollowController(
     private companion object {
         const val FOLLOW_INTERVAL_MS = 200L
         const val BROWSER_SCROLL_INTERVAL_MS = 100L
+        const val SCROLL_MOVEMENT_VERIFY_DELAY_MS = 80L
+        const val MIN_MEASURABLE_SCROLL_PX = 8
         const val MEDIUM_BROWSER_SCROLL_INTERVAL_MS = 75L
         const val FAST_BROWSER_SCROLL_INTERVAL_MS = 50L
         const val MEDIUM_GROWTH_CHARS_PER_SECOND = 220.0
