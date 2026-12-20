@@ -7,6 +7,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -15,6 +21,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
 import android.widget.Button
 import android.widget.EditText
@@ -452,7 +461,7 @@ class MainActivity : Activity() {
             null
         )
         backgroundTintList = null
-        setOnClickListener(action)
+        setOnClickListener { action(it) }
     }
 
     private fun makeSwitch(
@@ -727,6 +736,7 @@ class MainActivity : Activity() {
             appendLine("Last activity: " + timeLabel(lastScan) + " · " + (lastEventApp ?: "Unknown app"))
             appendLine("Last command: " + (command ?: "None"))
             appendLine("Command source: " + (commandApp ?: "Unknown"))
+            appendLine("Last action: " + (action ?: "None"))
             append("Activity: $events events · $detections commands")
         }
         diagnosticsView.text = ShouterDiagnostics.read(this).ifBlank {
