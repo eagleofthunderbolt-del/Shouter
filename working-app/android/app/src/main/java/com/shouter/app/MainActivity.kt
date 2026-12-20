@@ -15,9 +15,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
-import android.widget.ArrayAdapter
 import android.widget.Button
-import android.widget.Spinner
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -159,27 +157,36 @@ class MainActivity : Activity() {
                 Toast.makeText(this@MainActivity, "Diagnostics copied. Chat text is excluded.", Toast.LENGTH_LONG).show()
             }
         }
-        val uiInspectionAppSelector = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_item,
-                uiInspectionApps.map { it.first }
-            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-        }
-        val copyUiInspection = Button(this).apply {
-            text = "Copy selected UI inspection"
-            setOnClickListener {
-                val selected = uiInspectionApps.getOrNull(uiInspectionAppSelector.selectedItemPosition)
-                if (selected == null) {
-                    Toast.makeText(this@MainActivity, "Select an app first.", Toast.LENGTH_SHORT).show()
-                } else {
-                    val report = buildUiInspectionReport(selected.second, selected.first)
+        fun uiInspectionSection(appLabel: String, appPackage: String): LinearLayout {
+            val reportView = TextView(this).apply {
+                textSize = 12f
+                setPadding(0, 4, 0, 8)
+                text = buildUiInspectionReport(appPackage, appLabel)
+            }
+            val copyButton = Button(this).apply {
+                text = "Copy UI Inspection"
+                setOnClickListener {
+                    val report = buildUiInspectionReport(appPackage, appLabel)
+                    reportView.text = report
                     val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Shouter UI inspection: ${selected.first}", report))
-                    Toast.makeText(this@MainActivity, "${selected.first} UI inspection copied.", Toast.LENGTH_LONG).show()
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Shouter UI inspection: $appLabel", report))
+                    Toast.makeText(this@MainActivity, "$appLabel UI inspection copied.", Toast.LENGTH_LONG).show()
                 }
             }
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(this@MainActivity).apply {
+                    text = appLabel
+                    textSize = 17f
+                    setPadding(0, 12, 0, 4)
+                })
+                addView(reportView)
+                addView(copyButton)
+            }
         }
+        val gptAndroidInspection = uiInspectionSection("GPT Android", "com.openai.chatgpt")
+        val chromeInspection = uiInspectionSection("GPT Web in Chrome", "com.android.chrome")
+        val viaInspection = uiInspectionSection("GPT Web in Via Browser", "mark.via.gp")
         val clearDiagnostics = Button(this).apply {
             text = "Clear diagnostics"
             setOnClickListener { ShouterDiagnostics.clear(this@MainActivity); renderStatus() }
@@ -219,9 +226,14 @@ class MainActivity : Activity() {
             addView(samsungNeverSleep)
             addView(testPrompt)
             addView(copyDiagnostics)
-            addView(TextView(this@MainActivity).apply { text = "UI inspection app"; setPadding(0, 12, 0, 4) })
-            addView(uiInspectionAppSelector)
-            addView(copyUiInspection)
+            addView(TextView(this@MainActivity).apply {
+                text = "UI inspections"
+                textSize = 18f
+                setPadding(0, 20, 0, 8)
+            })
+            addView(gptAndroidInspection)
+            addView(chromeInspection)
+            addView(viaInspection)
             addView(clearDiagnostics)
             addView(clearDeduplication)
             addView(refreshButton)
