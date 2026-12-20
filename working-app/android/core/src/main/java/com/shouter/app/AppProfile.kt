@@ -180,7 +180,7 @@ abstract class AccessibilityAppProfile(
                     if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
                         ShouterDiagnostics.record(context, "RETRY", "Chrome Send control not identified on refresh $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
                         rescheduled = true
-                        scheduleChromeSendCheck(service, context, windowId, attempt + 1, onComplete)
+                        scheduleChromeSendCheck(service, context, windowId, originatingRoot, attempt + 1, onComplete)
                     } else {
                         ShouterDiagnostics.record(context, "FAILURE", "Chrome Send control not uniquely identified after $attempt refreshes; no control clicked")
                     }
@@ -343,7 +343,7 @@ abstract class AccessibilityAppProfile(
                     if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
                         ShouterDiagnostics.record(context, "RETRY", "Via Browser Send button not identified on refresh $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
                         rescheduled = true
-                        scheduleViaSendCheck(service, context, windowId, attempt + 1, onComplete)
+                        scheduleViaSendCheck(service, context, windowId, originatingRoot, attempt + 1, onComplete)
                     } else {
                         ShouterDiagnostics.record(context, "FAILURE", "Via Browser Send button not uniquely identified after $attempt refreshes; no control clicked")
                     }
