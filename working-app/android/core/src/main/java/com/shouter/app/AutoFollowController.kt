@@ -11,9 +11,8 @@ import android.view.accessibility.AccessibilityWindowInfo
 import java.util.Locale
 
 /**
- * Keeps the active ChatGPT conversation following newly generated content.
- * Native ChatGPT uses its visible Stop-generation control; browsers follow
- * recent conversation-content changes.
+ * Follows the newest assistant text in browser conversations.
+ * Native ChatGPT keeps its existing generation-gated scroll behavior.
  */
 class AutoFollowController(
     private val service: AccessibilityService
@@ -25,6 +24,8 @@ class AutoFollowController(
     private var lastGenerationPackage: String? = null
     private var lastBrowserContentAt = 0L
     private var lastBrowserEventLogAt = 0L
+    private var lastShowOnScreenAcceptedAt = 0L
+    private var lastBrowserFollowLogAt = 0L
 
     private fun isAutoScrollEnabled(): Boolean =
         service.getSharedPreferences(ShouterState.PREFS, android.content.Context.MODE_PRIVATE)
@@ -33,8 +34,8 @@ class AutoFollowController(
     fun onAccessibilityEvent(packageName: String?, eventType: Int?) {
         if (!isAutoScrollEnabled() || packageName == null || packageName !in ALLOWED_PACKAGES) return
 
-        // Browser content changes start or refresh a short periodic-follow window.
-        // Ignore scroll events so our own gestures cannot keep the loop alive.
+        // Browser content changes refresh the follow window. Ignore scroll events
+        // so Shouter's own scrolling cannot keep the loop alive.
         if (packageName in BROWSER_PACKAGES) {
             if (eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
             val now = SystemClock.uptimeMillis()
@@ -42,7 +43,7 @@ class AutoFollowController(
             if (now - lastBrowserEventLogAt >= BROWSER_EVENT_LOG_INTERVAL_MS) {
                 ShouterDiagnostics.record(
                     service, "SCROLL",
-                    "Browser scroll trigger received · " + packageName + " · eventType=" + eventType
+                    "Browser response content changed · " + packageName + " · eventType=" + eventType
                 )
                 lastBrowserEventLogAt = now
             }
@@ -60,6 +61,8 @@ class AutoFollowController(
         lastGenerationPackage = null
         lastBrowserContentAt = 0L
         lastBrowserEventLogAt = 0L
+        lastShowOnScreenAcceptedAt = 0L
+        lastBrowserFollowLogAt = 0L
     }
 
     private fun postTick(delayMillis: Long) {
@@ -91,7 +94,7 @@ class AutoFollowController(
 
         val isBrowser = packageName in BROWSER_PACKAGES
         val scan = try {
-            scanWindow(root)
+            scanWindow(root, isBrowser)
         } finally {
             root.recycle()
         }
@@ -100,17 +103,19 @@ class AutoFollowController(
             lastGenerationSignalAt = now
             lastGenerationPackage = packageName
         }
-        if (isBrowser && scan.bottomDisclaimerAboveComposer) {
-            ShouterDiagnostics.record(
-                service, "SCROLL",
-                "Browser bottom disclaimer found above composer; auto-follow stopped · " + packageName
-            )
-            requestedPackage = null
-            lastBrowserContentAt = 0L
-            scan.scrollTargets.forEach(::release)
+
+        if (isBrowser) {
+            followLatestBrowserText(scan, packageName, now)
+            if (isBrowserContentRecentlyActive(SystemClock.uptimeMillis())) {
+                postTick(BROWSER_SCROLL_INTERVAL_MS)
+            } else {
+                requestedPackage = null
+                lastShowOnScreenAcceptedAt = 0L
+            }
             return
         }
-        if (!isBrowser && !isGenerationRecentlyActive(packageName, now)) {
+
+        if (!isGenerationRecentlyActive(packageName, now)) {
             scan.scrollTargets.forEach(::release)
             requestedPackage = null
             lastGenerationSignalAt = 0L
@@ -118,15 +123,12 @@ class AutoFollowController(
             return
         }
 
-        // Prefer the largest scrollable surface, normally the conversation
-        // transcript, rather than a nested sidebar or a small panel.
+        // Preserve native ChatGPT's existing scroll-target selection and action.
         val orderedTargets = scan.scrollTargets.sortedByDescending(::visibleArea)
         var scrolled = false
         orderedTargets.forEach { target ->
             try {
                 if (!scrolled && target.isVisibleToUser && target.isEnabled) {
-                    // Use the accessibility scroll action on the largest visible
-                    // scrollable surface, matching the earlier implementation.
                     scrolled = target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
                 }
             } catch (_: RuntimeException) {
@@ -135,21 +137,97 @@ class AutoFollowController(
                 release(target)
             }
         }
-
-        if (isBrowser) {
-            // Follow periodically while Chromium is still reporting conversation
-            // content changes. A short quiet window stops scrolling after output
-            // settles, without depending on a Stop-generating control.
-            if (isBrowserContentRecentlyActive(SystemClock.uptimeMillis())) {
-                postTick(BROWSER_SCROLL_INTERVAL_MS)
-            } else {
-                requestedPackage = null
-            }
-            return
-        }
-
-        // Native ChatGPT keeps its existing generation-gated polling behavior.
         postTick(FOLLOW_INTERVAL_MS)
+    }
+
+    /**
+     * Ask Android to reveal the newest text node. If the browser does not support
+     * ACTION_SHOW_ON_SCREEN, scroll the scrollable ancestor containing that text.
+     * The ancestor is selected from the latest text node's own ancestry, not by
+     * guessing which scrollable node in the whole browser window is the transcript.
+     */
+    private fun followLatestBrowserText(scan: WindowScan, packageName: String, now: Long) {
+        val latestText = scan.latestResponseNode
+        val viewport = scan.latestTextViewport
+        var attempted = false
+        var actionAccepted = false
+        var usedScrollFallback = false
+
+        try {
+            if (latestText != null && viewport != null) {
+                val textBounds = Rect()
+                val viewportBounds = Rect()
+                latestText.getBoundsInScreen(textBounds)
+                viewport.getBoundsInScreen(viewportBounds)
+
+                val boundsAvailable = textBounds.width() > 0 && textBounds.height() > 0 &&
+                    viewportBounds.width() > 0 && viewportBounds.height() > 0
+                val latestTextOutsideViewport = !boundsAvailable ||
+                    textBounds.bottom > viewportBounds.bottom ||
+                    textBounds.top < viewportBounds.top
+
+                if (latestTextOutsideViewport) {
+                    attempted = true
+                    // If the previous reveal request was accepted but did not bring
+                    // the latest text into view, use its actual scrollable ancestor.
+                    val revealWasAlreadyTried =
+                        lastShowOnScreenAcceptedAt > 0L &&
+                            now - lastShowOnScreenAcceptedAt >= SHOW_ON_SCREEN_RETRY_MS
+
+                    if (revealWasAlreadyTried) {
+                        usedScrollFallback = true
+                        actionAccepted = viewport.performAction(
+                            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                        )
+                        lastShowOnScreenAcceptedAt = 0L
+                    } else {
+                        actionAccepted = latestText.performAction(
+                            AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id
+                        )
+                        if (actionAccepted) {
+                            lastShowOnScreenAcceptedAt = now
+                        } else {
+                            usedScrollFallback = true
+                            actionAccepted = viewport.performAction(
+                                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                            )
+                        }
+                    }
+                } else {
+                    lastShowOnScreenAcceptedAt = 0L
+                }
+            } else {
+                // If the browser exposes no identifiable response text node, retain
+                // a conservative fallback to the largest available scroll surface.
+                val fallback = scan.scrollTargets.maxByOrNull(::visibleArea)
+                if (fallback != null) {
+                    attempted = true
+                    usedScrollFallback = true
+                    actionAccepted = fallback.performAction(
+                        AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                    )
+                }
+            }
+
+            if (attempted && now - lastBrowserFollowLogAt >= BROWSER_FOLLOW_LOG_INTERVAL_MS) {
+                val outcome = when {
+                    actionAccepted && usedScrollFallback -> "latest text was outside viewport; ancestor scroll accepted"
+                    actionAccepted -> "latest response text reveal accepted"
+                    else -> "latest response text reveal/scroll was not accepted"
+                }
+                ShouterDiagnostics.record(
+                    service, "SCROLL",
+                    "Browser follow · $packageName · $outcome"
+                )
+                lastBrowserFollowLogAt = now
+            }
+        } catch (_: RuntimeException) {
+            // The browser may replace virtual nodes while the response is streaming.
+        } finally {
+            latestText?.let(::release)
+            viewport?.let(::release)
+            scan.scrollTargets.forEach(::release)
+        }
     }
 
     private fun isBrowserContentRecentlyActive(now: Long): Boolean =
@@ -201,46 +279,54 @@ class AutoFollowController(
 
     private data class WindowScan(
         val generating: Boolean,
-        val bottomDisclaimerAboveComposer: Boolean,
+        val latestResponseNode: AccessibilityNodeInfo?,
+        val latestTextViewport: AccessibilityNodeInfo?,
         val scrollTargets: MutableList<AccessibilityNodeInfo>
     )
 
-    private fun scanWindow(root: AccessibilityNodeInfo): WindowScan {
+    private fun scanWindow(root: AccessibilityNodeInfo, browser: Boolean): WindowScan {
         var generating = false
-        var composerTop = Int.MIN_VALUE
-        var disclaimerBottom: Int? = null
         var visited = 0
         val targets = mutableListOf<AccessibilityNodeInfo>()
+        val scrollablePath = mutableListOf<AccessibilityNodeInfo>()
+        var latestResponseNode: AccessibilityNodeInfo? = null
+        var latestTextViewport: AccessibilityNodeInfo? = null
 
         fun visit(node: AccessibilityNodeInfo) {
             if (visited >= MAX_NODES) return
             visited++
+            var addedToScrollablePath = false
             try {
+                val text = node.text?.toString()?.trim().orEmpty()
                 val label = listOfNotNull(
-                    node.text?.toString(),
+                    text.takeIf { it.isNotBlank() },
                     node.contentDescription?.toString()
                 ).joinToString(" ").lowercase(Locale.ROOT)
                     .replace(Regex("\\s+"), " ").trim()
-                if (node.isVisibleToUser && node.isEnabled) {
-                    val bounds = Rect()
-                    node.getBoundsInScreen(bounds)
-                    if (node.isEditable && bounds.height() > 0) {
-                        composerTop = maxOf(composerTop, bounds.top)
-                    }
-                    if (label.contains(BOTTOM_DISCLAIMER_LABEL)) {
-                        disclaimerBottom = bounds.bottom
-                    }
-                }
+
                 val buttonLike = node.isClickable ||
                     node.className?.toString()?.contains("button", ignoreCase = true) == true
-                if (node.isVisibleToUser && node.isEnabled &&
-                    buttonLike && isGenerationActiveLabel(label)
-                ) {
+                if (buttonLike && isGenerationActiveLabel(label)) {
                     generating = true
                 }
+
                 if (node.isScrollable && node.isVisibleToUser && node.isEnabled) {
                     targets += AccessibilityNodeInfo.obtain(node)
+                    scrollablePath += AccessibilityNodeInfo.obtain(node)
+                    addedToScrollablePath = true
                 }
+
+                if (browser && scrollablePath.isNotEmpty() &&
+                    isLatestResponseTextCandidate(node, text, label, buttonLike)
+                ) {
+                    latestResponseNode?.let(::release)
+                    latestTextViewport?.let(::release)
+                    latestResponseNode = AccessibilityNodeInfo.obtain(node)
+                    latestTextViewport = scrollablePath
+                        .maxByOrNull(::visibleArea)
+                        ?.let { AccessibilityNodeInfo.obtain(it) }
+                }
+
                 for (index in 0 until node.childCount) {
                     if (visited >= MAX_NODES) break
                     val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
@@ -248,14 +334,36 @@ class AutoFollowController(
                 }
             } catch (_: RuntimeException) {
                 // Ignore stale virtual nodes and continue scanning.
+            } finally {
+                if (addedToScrollablePath) {
+                    scrollablePath.removeAt(scrollablePath.lastIndex).let(::release)
+                }
             }
         }
 
         visit(root)
-        val bottomDisclaimerAboveComposer =
-            disclaimerBottom != null && composerTop != Int.MIN_VALUE &&
-                disclaimerBottom!! <= composerTop
-        return WindowScan(generating, bottomDisclaimerAboveComposer, targets)
+        scrollablePath.forEach(::release)
+        return WindowScan(
+            generating,
+            latestResponseNode,
+            latestTextViewport,
+            targets
+        )
+    }
+
+    private fun isLatestResponseTextCandidate(
+        node: AccessibilityNodeInfo,
+        text: String,
+        label: String,
+        buttonLike: Boolean
+    ): Boolean {
+        if (text.isBlank() || node.isEditable || buttonLike) return false
+        if (label.contains(BOTTOM_DISCLAIMER_LABEL)) return false
+        if (label == "stop" || label.contains("stop generating") ||
+            label.contains("regenerate") || label == "copy" ||
+            label == "good response" || label == "bad response"
+        ) return false
+        return true
     }
 
     private fun isGenerationActiveLabel(label: String): Boolean {
@@ -293,6 +401,8 @@ class AutoFollowController(
         const val BROWSER_SCROLL_INTERVAL_MS = 100L
         const val BROWSER_CONTENT_GRACE_MS = 2_500L
         const val BROWSER_EVENT_LOG_INTERVAL_MS = 3_000L
+        const val BROWSER_FOLLOW_LOG_INTERVAL_MS = 3_000L
+        const val SHOW_ON_SCREEN_RETRY_MS = 250L
         const val BOTTOM_DISCLAIMER_LABEL = "chatgpt can make mistakes. check important info."
         const val GENERATION_END_GRACE_MS = 2_000L
         const val MAX_NODES = 2500
