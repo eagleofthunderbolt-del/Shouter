@@ -90,11 +90,7 @@ class AutoFollowController(
         val now = SystemClock.uptimeMillis()
         val root = obtainLargestAppWindow(packageName)
         if (root == null) {
-            if (packageName in BROWSER_PACKAGES && isBrowserContentRecentlyActive(now)) {
-                postTick(BROWSER_SCROLL_INTERVAL_MS)
-            } else {
-                retryDuringGenerationGrace(packageName, now)
-            }
+            retryDuringGenerationGrace(packageName, now)
             return
         }
 
