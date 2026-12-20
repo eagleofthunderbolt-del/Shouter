@@ -288,15 +288,38 @@ class ShouterAccessibilityService : AccessibilityService() {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun findTargetWindow(
         preferredWindowId: Int,
         packageName: String
     ): android.view.accessibility.AccessibilityNodeInfo? {
-        val candidates = windows.orEmpty()
-        val target = candidates.firstOrNull { it.id == preferredWindowId }
-            ?: candidates.firstOrNull { it.root?.packageName?.toString() == packageName }
-        val root = target?.root ?: return null
-        return if (root.packageName?.toString() == packageName) root else null
+        var selectedRoot: android.view.accessibility.AccessibilityNodeInfo? = null
+        var selectedIsPreferred = false
+        try {
+            windows.orEmpty().forEach { window ->
+                var candidate: android.view.accessibility.AccessibilityNodeInfo? = null
+                try {
+                    candidate = window.root ?: return@forEach
+                    if (candidate.packageName?.toString() != packageName) return@forEach
+
+                    val isPreferred = window.id == preferredWindowId
+                    if (selectedRoot == null || (isPreferred && !selectedIsPreferred)) {
+                        selectedRoot?.recycle()
+                        selectedRoot = candidate
+                        candidate = null
+                        selectedIsPreferred = isPreferred
+                    }
+                } catch (_: RuntimeException) {
+                    // Window roots can be replaced during browser navigation.
+                } finally {
+                    candidate?.recycle()
+                    window.recycle()
+                }
+            }
+        } catch (_: RuntimeException) {
+            // Retry on the next context-recovery tick if the window list is transient.
+        }
+        return selectedRoot
     }
 
     private fun notifyOwner(commandId: String, message: String) {
