@@ -581,7 +581,7 @@ abstract class AccessibilityAppProfile(
 
     private companion object {
         const val MAX_NODES = 3000
-        const val CHROME_SEND_DELAY_MS = 5_000L
+        const val CHROME_SEND_DELAY_MS = 2_000L
         const val CHROME_SEND_RETRY_DELAY_MS = 1_000L
         const val MAX_CHROME_SEND_ATTEMPTS = 3
         const val MAX_ANCESTOR_DEPTH = 4
