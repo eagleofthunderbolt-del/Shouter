@@ -17,6 +17,10 @@ android {
     namespace = "com.shouter.app"
     compileSdk = 35
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     defaultConfig {
         applicationId = "com.shouter.app"
         minSdk = 26
