@@ -92,7 +92,7 @@ class ShouterAccessibilityService : AccessibilityService() {
                     recordDetected(command, packageName)
                     // Pass the originating window so Via Send can request a fresh
                     // root from that exact window after split-screen focus changes.
-                    profile.sendActivation(root, this, window.id, window)
+                    processCommand(command, profile, window.id, window)
                 }
             }
         } finally {
@@ -184,15 +184,20 @@ class ShouterAccessibilityService : AccessibilityService() {
         status.edit().putString(ShouterState.LAST_ACTION, message).apply()
     }
 
-    private fun processCommand(command: ShouterCommand, profile: AppProfile, windowId: Int) {
+    private fun processCommand(
+        command: ShouterCommand,
+        profile: AppProfile,
+        windowId: Int,
+        originatingWindow: AccessibilityWindowInfo? = null
+    ) {
         // Consume each UUID once per service session, even if its action fails.
         handledIds.add(command.id)
 
         when (command.type) {
-            CommandType.IM_DEACTIVATING -> attemptActivation(command, profile, windowId)
+            CommandType.IM_DEACTIVATING -> attemptActivation(command, profile, windowId, originatingWindow)
             CommandType.NOTIFY_BUT_CONTINUE -> {
                 notifyOwner(command.id, command.message.orEmpty())
-                attemptActivation(command, profile, windowId)
+                attemptActivation(command, profile, windowId, originatingWindow)
             }
             CommandType.NOTIFY_OWNER -> {
                 notifyOwner(command.id, command.message.orEmpty())
@@ -203,7 +208,12 @@ class ShouterAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun attemptActivation(command: ShouterCommand, profile: AppProfile, windowId: Int) {
+    private fun attemptActivation(
+        command: ShouterCommand,
+        profile: AppProfile,
+        windowId: Int,
+        originatingWindow: AccessibilityWindowInfo? = null
+    ) {
         val root = findTargetWindow(windowId, profile.packageName)
         if (root == null) {
             ShouterDiagnostics.record(this, "FAILURE", "Target app window unavailable · ${command.id}")
@@ -212,7 +222,7 @@ class ShouterAccessibilityService : AccessibilityService() {
         }
 
         ShouterDiagnostics.record(this, "ACTION", "Attempting activation in ${profile.packageName} · ${command.id}")
-        when (profile.sendActivation(root, this, windowId)) {
+        when (profile.sendActivation(root, this, windowId, originatingWindow)) {
             ActivationResult.SENT -> {
                 ShouterDiagnostics.record(
                     this,
