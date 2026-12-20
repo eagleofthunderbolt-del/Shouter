@@ -172,6 +172,13 @@ abstract class AccessibilityAppProfile(
                 val send = try {
                     ShouterUiInspector.capture(context, freshRoot, packageName, windowId, force = true)
                     findUniqueSendControl(freshRoot, ::hasChromeSendLabel, requireVisible = false)
+                        ?: findChromeComposerRowSendControl(freshRoot)?.also {
+                            ShouterDiagnostics.record(
+                                context,
+                                "INSPECTION",
+                                "Chrome composer-row Send control identified"
+                            )
+                        }
                 } finally {
                     freshRoot.recycle()
                 }
@@ -199,6 +206,78 @@ abstract class AccessibilityAppProfile(
                 if (!rescheduled) onComplete()
             }
         }, delay)
+    }
+
+    /**
+     * ChatGPT Web in Chrome can expose its Send icon without an accessibility
+     * label. As a Chrome-only fallback, identify one clickable control that
+     * occupies the Send-button-sized area immediately to the right of the
+     * composer and is vertically aligned with it. Ambiguous rows are rejected.
+     */
+    private fun findChromeComposerRowSendControl(
+        root: AccessibilityNodeInfo
+    ): AccessibilityNodeInfo? {
+        val input = findLowestEditableNode(root) ?: return null
+        val inputBounds = android.graphics.Rect()
+        try {
+            input.getBoundsInScreen(inputBounds)
+        } finally {
+            input.recycle()
+        }
+        val rowHeight = inputBounds.height()
+        if (inputBounds.isEmpty || rowHeight <= 0) return null
+
+        val minButtonSize = (rowHeight * 0.55f).toInt().coerceAtLeast(1)
+        val maxButtonSize = (rowHeight * 1.65f).toInt().coerceAtLeast(minButtonSize)
+        val maxCenterOffset = (rowHeight * 0.65f).toInt()
+        val minCenterX = inputBounds.right - (rowHeight * 0.45f).toInt()
+        val maxLeft = inputBounds.right + rowHeight * 2
+
+        val candidates = linkedMapOf<String, AccessibilityNodeInfo>()
+        var visited = 0
+
+        fun visit(node: AccessibilityNodeInfo) {
+            if (++visited > MAX_NODES) return
+            try {
+                if (node.isClickable && node.isEnabled) {
+                    val bounds = android.graphics.Rect()
+                    node.getBoundsInScreen(bounds)
+                    val buttonSized =
+                        bounds.width() in minButtonSize..maxButtonSize &&
+                        bounds.height() in minButtonSize..maxButtonSize
+                    val alignedWithComposer =
+                        kotlin.math.abs(bounds.centerY() - inputBounds.centerY()) <= maxCenterOffset
+                    val inSendArea =
+                        bounds.centerX() >= minCenterX &&
+                        bounds.left <= maxLeft &&
+                        bounds.right >= inputBounds.right - rowHeight
+
+                    if (!bounds.isEmpty && buttonSized && alignedWithComposer && inSendArea) {
+                        // Clickable wrappers for the same visual control can share
+                        // identical bounds. Count that physical control only once.
+                        val key = bounds.flattenToString()
+                        if (!candidates.containsKey(key)) {
+                            candidates[key] = AccessibilityNodeInfo.obtain(node)
+                        }
+                    }
+                }
+
+                for (index in 0 until node.childCount) {
+                    if (visited >= MAX_NODES) break
+                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
+                    try { visit(child) } finally { child.recycle() }
+                }
+            } catch (_: RuntimeException) {
+                // Ignore stale nodes while Chrome redraws the composer.
+            }
+        }
+
+        visit(root)
+        if (visited > MAX_NODES || candidates.size != 1) {
+            candidates.values.forEach { it.recycle() }
+            return null
+        }
+        return candidates.values.single()
     }
 
     /**
