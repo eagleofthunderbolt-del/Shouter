@@ -6,8 +6,8 @@ plugins {
 val releaseStoreFile = System.getenv("SHOUTER_KEYSTORE_FILE")
 val releaseStorePassword = System.getenv("SHOUTER_KEYSTORE_PASSWORD")
 val releaseKeyAlias = System.getenv("SHOUTER_KEY_ALIAS")
-val shouterVersionName = System.getenv("SHOUTER_VERSION_NAME") ?: "1.0.3"
-val shouterVersionCode = System.getenv("SHOUTER_VERSION_CODE")?.toIntOrNull() ?: 7
+val shouterVersionName = System.getenv("SHOUTER_VERSION_NAME") ?: "1.1.1"
+val shouterVersionCode = System.getenv("SHOUTER_VERSION_CODE")?.toIntOrNull() ?: 1000011
 
 val releaseKeyPassword = System.getenv("SHOUTER_KEY_PASSWORD")
     ?.takeIf { it.isNotBlank() }
@@ -36,6 +36,10 @@ android {
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
+                // Include the legacy JAR signature for vendor installers that
+                // still expect it, while retaining modern APK Signature Scheme v2.
+                enableV1Signing = true
+                enableV2Signing = true
             }
         }
     }
