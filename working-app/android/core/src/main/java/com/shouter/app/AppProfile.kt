@@ -532,8 +532,8 @@ abstract class AccessibilityAppProfile(
 
         val hasText = try {
             input.text?.toString()?.isNotBlank() == true
-        } finally {
-            // Obtain the row before releasing the editable node.
+        } catch (_: RuntimeException) {
+            false
         }
         if (!hasText) {
             input.recycle()
