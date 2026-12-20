@@ -330,44 +330,48 @@ abstract class AccessibilityAppProfile(
      * occupies the Send-button-sized area immediately to the right of the
      * composer and is vertically aligned with it. Ambiguous rows are rejected.
      */
-    private fun findChromeComposerRowSendControl(
+    /**
+     * Browser fallback: after verifying the exact injected text, inspect only
+     * clickable controls in the composer's right-side action area. Select the
+     * lowest control first, then the rightmost when controls share a row.
+     */
+    private fun findLowestRightmostBrowserButton(
         root: AccessibilityNodeInfo,
         expectedText: String,
-        context: Context
+        context: Context,
+        browserName: String
     ): AccessibilityNodeInfo? {
-        val input = findLowestEditableNode(root) ?: return null
-        val inputBounds = android.graphics.Rect()
+        val composer = findLowestEditableNode(root) ?: return null
+        val composerBounds = android.graphics.Rect()
         val actualText = try {
-            input.text?.toString().orEmpty()
+            composer.getBoundsInScreen(composerBounds)
+            composer.text?.toString().orEmpty()
         } finally {
-            input.getBoundsInScreen(inputBounds)
-            input.recycle()
+            composer.recycle()
         }
         if (actualText != expectedText) {
             ShouterDiagnostics.record(
                 context,
                 "INSPECTION",
-                "Chrome composer text length ${actualText.length}; expected ${expectedText.length}; exact match=false; Send withheld"
+                "$browserName composer text length ${actualText.length}; expected ${expectedText.length}; exact match=false; Send withheld"
             )
             return null
         }
         ShouterDiagnostics.record(
             context,
             "INSPECTION",
-            "Chrome composer text length ${actualText.length}; exact injected text verified"
+            "$browserName composer text length ${actualText.length}; exact injected text verified"
         )
-        val rowHeight = inputBounds.height()
-        if (inputBounds.isEmpty || rowHeight <= 0) return null
+        if (composerBounds.isEmpty || composerBounds.height() <= 0) return null
 
-        val minButtonSize = (rowHeight * 0.55f).toInt().coerceAtLeast(1)
-        val maxButtonSize = (rowHeight * 1.65f).toInt().coerceAtLeast(minButtonSize)
-        val maxCenterOffset = (rowHeight * 0.65f).toInt()
-        val minCenterX = inputBounds.right - (rowHeight * 0.45f).toInt()
-        val maxLeft = inputBounds.right + rowHeight * 2
+        val rowHeight = composerBounds.height()
+        val minSize = (rowHeight * 0.35f).toInt().coerceAtLeast(1)
+        val maxSize = (rowHeight * 2.4f).toInt().coerceAtLeast(minSize)
+        val minCenterX = composerBounds.right - (rowHeight * 1.4f).toInt()
+        val maxLeft = composerBounds.right + rowHeight * 2
+        val minTop = composerBounds.top - rowHeight / 2
+        val maxBottom = composerBounds.bottom + (rowHeight * 3 / 4)
 
-        // The composer row places Send to the right of the microphone.
-        // After confirming the composer still contains text, choose the
-        // rightmost visible, enabled, button-sized control aligned with it.
         val candidates = linkedMapOf<String, AccessibilityNodeInfo>()
         var visited = 0
 
@@ -377,53 +381,76 @@ abstract class AccessibilityAppProfile(
                 if (node.isClickable && node.isEnabled && node.isVisibleToUser) {
                     val bounds = android.graphics.Rect()
                     node.getBoundsInScreen(bounds)
-                    val buttonSized =
-                        bounds.width() in minButtonSize..maxButtonSize &&
-                        bounds.height() in minButtonSize..maxButtonSize
-                    val alignedWithComposer =
-                        kotlin.math.abs(bounds.centerY() - inputBounds.centerY()) <= maxCenterOffset
-                    val inActionArea =
+                    val buttonSized = bounds.width() in minSize..maxSize &&
+                        bounds.height() in minSize..maxSize
+                    val inComposerActionArea =
+                        !bounds.isEmpty &&
                         bounds.centerX() >= minCenterX &&
                         bounds.left <= maxLeft &&
-                        bounds.right >= inputBounds.right - rowHeight
-
-                    if (!bounds.isEmpty && buttonSized && alignedWithComposer && inActionArea) {
-                        // Deduplicate accessibility wrappers for the same visual button.
+                        bounds.bottom >= minTop &&
+                        bounds.top <= maxBottom
+                    if (buttonSized && inComposerActionArea) {
                         val key = bounds.flattenToString()
                         if (!candidates.containsKey(key)) {
                             candidates[key] = AccessibilityNodeInfo.obtain(node)
                         }
                     }
                 }
-
                 for (index in 0 until node.childCount) {
                     if (visited >= MAX_NODES) break
                     val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
                     try { visit(child) } finally { child.recycle() }
                 }
             } catch (_: RuntimeException) {
-                // Ignore stale nodes while Chrome redraws the composer.
+                // Ignore stale WebView nodes while the composer redraws.
             }
         }
 
         visit(root)
         if (visited > MAX_NODES || candidates.isEmpty()) {
             candidates.values.forEach { it.recycle() }
+            ShouterDiagnostics.record(
+                context, "FAILURE",
+                "$browserName composer action area contained no eligible clickable button; no control clicked"
+            )
             return null
         }
 
-        val rightmost = candidates.values.maxByOrNull { node ->
-            val bounds = android.graphics.Rect()
-            node.getBoundsInScreen(bounds)
-            bounds.right
-        } ?: run {
+        val selected = candidates.values.maxWithOrNull(
+            compareBy<AccessibilityNodeInfo> { node ->
+                val bounds = android.graphics.Rect()
+                node.getBoundsInScreen(bounds)
+                bounds.bottom
+            }.thenBy { node ->
+                val bounds = android.graphics.Rect()
+                node.getBoundsInScreen(bounds)
+                bounds.right
+            }
+        )
+        if (selected == null) {
             candidates.values.forEach { it.recycle() }
             return null
         }
-        val send = AccessibilityNodeInfo.obtain(rightmost)
+
+        val selectedBounds = android.graphics.Rect()
+        selected.getBoundsInScreen(selectedBounds)
+        val result = AccessibilityNodeInfo.obtain(selected)
         candidates.values.forEach { it.recycle() }
-        return send
+        ShouterDiagnostics.record(
+            context,
+            "INSPECTION",
+            "$browserName lowest-rightmost composer button selected at ${selectedBounds.flattenToString()} from ${candidates.size} candidate(s)"
+        )
+        return result
     }
+
+    private fun findChromeComposerRowSendControl(
+        root: AccessibilityNodeInfo,
+        expectedText: String,
+        context: Context
+    ): AccessibilityNodeInfo? = findLowestRightmostBrowserButton(
+        root, expectedText, context, "Chrome"
+    )
 
     /**
      * Chrome may expose the address bar and page composer as separate editable
@@ -581,67 +608,9 @@ abstract class AccessibilityAppProfile(
         root: AccessibilityNodeInfo,
         expectedText: String,
         context: Context
-    ): AccessibilityNodeInfo? {
-        // Use the same composer selection as Via injection. The first editable
-        // node may be browser chrome (for example, the address bar).
-        val composer = findLowestEditableNode(root) ?: return null
-        val composerBounds = android.graphics.Rect()
-        val actualText = try {
-            composer.getBoundsInScreen(composerBounds)
-            composer.text?.toString().orEmpty()
-        } finally {
-            composer.recycle()
-        }
-        if (actualText != expectedText) {
-            ShouterDiagnostics.record(
-                context,
-                "INSPECTION",
-                "Via composer text length ${actualText.length}; expected ${expectedText.length}; exact match=false; Send withheld"
-            )
-            return null
-        }
-        ShouterDiagnostics.record(
-            context,
-            "INSPECTION",
-            "Via composer text length ${actualText.length}; exact injected text verified"
-        )
-        if (composerBounds.isEmpty) return null
-
-        val matches = mutableListOf<AccessibilityNodeInfo>()
-        var visited = 0
-        fun visit(node: AccessibilityNodeInfo) {
-            if (++visited > MAX_NODES) return
-            try {
-                val label = node.contentDescription?.toString()?.trim()?.equals("send", ignoreCase = true) == true ||
-                    node.text?.toString()?.trim()?.equals("send", ignoreCase = true) == true
-                if (node.className?.toString() == "android.widget.Button" &&
-                    node.isClickable && node.isEnabled && label) {
-                    val bounds = android.graphics.Rect()
-                    node.getBoundsInScreen(bounds)
-                    val verticalOverlap = minOf(composerBounds.bottom, bounds.bottom) -
-                        maxOf(composerBounds.top, bounds.top)
-                    val minHeight = minOf(composerBounds.height(), bounds.height())
-                    if (!bounds.isEmpty && bounds.left >= composerBounds.right - 8 &&
-                        verticalOverlap > 0 && verticalOverlap * 2 >= minHeight) {
-                        matches.add(AccessibilityNodeInfo.obtain(node))
-                    }
-                }
-                for (index in 0 until node.childCount) {
-                    if (visited >= MAX_NODES) break
-                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
-                    try { visit(child) } finally { child.recycle() }
-                }
-            } catch (_: RuntimeException) {
-                // WebView accessibility nodes may be replaced during traversal.
-            }
-        }
-        visit(root)
-        if (matches.size != 1) {
-            matches.forEach { it.recycle() }
-            return null
-        }
-        return matches.single()
-    }
+    ): AccessibilityNodeInfo? = findLowestRightmostBrowserButton(
+        root, expectedText, context, "Via Browser"
+    )
 
     /**
      * Reacquire by the exact ID that raised the command. Never select the first
