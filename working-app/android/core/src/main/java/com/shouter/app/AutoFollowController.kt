@@ -29,6 +29,11 @@ class AutoFollowController(
     private var lastResponseSampleAt = 0L
     private var smoothedGrowthCharsPerSecond = 0.0
     private var lastBrowserFollowLogAt = 0L
+    private val preferredBrowserScrollTarget = mutableMapOf<String, Int>()
+    private var pendingScrollVerificationPackage: String? = null
+    private var pendingScrollVerificationTop = 0
+    private var pendingScrollVerificationTarget = 0
+    private var pendingScrollVerificationAt = 0L
 
     private fun isAutoScrollEnabled(): Boolean =
         service.getSharedPreferences(ShouterState.PREFS, android.content.Context.MODE_PRIVATE)
@@ -69,6 +74,11 @@ class AutoFollowController(
         lastResponseSampleAt = 0L
         smoothedGrowthCharsPerSecond = 0.0
         lastBrowserFollowLogAt = 0L
+        preferredBrowserScrollTarget.clear()
+        pendingScrollVerificationPackage = null
+        pendingScrollVerificationTop = 0
+        pendingScrollVerificationTarget = 0
+        pendingScrollVerificationAt = 0L
     }
 
     private fun postTick(delayMillis: Long) {
@@ -111,6 +121,7 @@ class AutoFollowController(
         }
 
         if (isBrowser) {
+            verifyPreviousBrowserScroll(scan, packageName, now)
             val growthRate = updateResponseGrowth(packageName, scan.latestResponseTextLength, now)
             val scrollAccepted = followLatestBrowserText(scan, packageName, now, growthRate)
             if (isBrowserContentRecentlyActive(SystemClock.uptimeMillis())) {
@@ -159,30 +170,36 @@ class AutoFollowController(
         growthCharsPerSecond: Double
     ): Boolean {
         val latestText = scan.latestResponseNode
-        val viewport = scan.latestTextViewport
+        val viewports = scan.latestTextViewports
         var attempted = false
         var acceptedCount = 0
+        var selectedTarget = 0
+        var latestTextTop = 0
         try {
-            if (latestText != null && viewport != null) {
+            if (latestText != null && viewports.isNotEmpty()) {
                 val textBounds = Rect()
-                val viewportBounds = Rect()
                 latestText.getBoundsInScreen(textBounds)
-                viewport.getBoundsInScreen(viewportBounds)
+                latestTextTop = textBounds.top
+                val preferred = preferredBrowserScrollTarget[packageName] ?: 0
+                val startIndex = preferred.coerceIn(0, viewports.lastIndex)
+                val viewportBounds = Rect()
+                viewports[startIndex].getBoundsInScreen(viewportBounds)
 
                 val boundsAvailable = textBounds.width() > 0 && textBounds.height() > 0 &&
                     viewportBounds.width() > 0 && viewportBounds.height() > 0
-                // Only the newest edge matters. The beginning of a long response
-                // may be above the viewport while its newest text is still visible.
+                // Start with the nearest scrollable ancestor. Accessibility trees
+                // often expose outer browser containers as larger but non-scrolling
+                // surfaces, so try parent ancestors only when the nearer one rejects.
                 val overflowPx = if (boundsAvailable) {
-                    (textBounds.bottom - viewportBounds.bottom).coerceAtLeast(0)
+                    textBounds.bottom - viewportBounds.bottom
                 } else {
                     1
                 }
 
-                if (overflowPx > 0) {
+                if (!boundsAvailable || overflowPx >= -BROWSER_BOTTOM_EDGE_MARGIN_PX) {
                     attempted = true
                     val viewportHeight = viewportBounds.height().coerceAtLeast(1)
-                    val pagesBehind = ((overflowPx + viewportHeight - 1) / viewportHeight)
+                    val pagesBehind = ((overflowPx.coerceAtLeast(1) + viewportHeight - 1) / viewportHeight)
                         .coerceAtLeast(1)
                     val growthBoost = when {
                         growthCharsPerSecond >= FAST_GROWTH_CHARS_PER_SECOND -> 3
@@ -195,8 +212,31 @@ class AutoFollowController(
                     ).coerceAtLeast(1).toInt()
 
                     for (step in 0 until actionsToCatchUp) {
-                        if (!viewport.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) break
-                        acceptedCount++
+                        var acceptedThisStep = false
+                        for (index in startIndex until viewports.size) {
+                            val target = viewports[index]
+                            try {
+                                if (target.isVisibleToUser && target.isEnabled &&
+                                    target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                                ) {
+                                    acceptedCount++
+                                    selectedTarget = index
+                                    acceptedThisStep = true
+                                    break
+                                }
+                            } catch (_: RuntimeException) {
+                                // A browser can replace virtual nodes during a scroll.
+                            }
+                        }
+                        if (!acceptedThisStep) break
+                    }
+
+                    if (acceptedCount > 0) {
+                        preferredBrowserScrollTarget[packageName] = selectedTarget
+                        pendingScrollVerificationPackage = packageName
+                        pendingScrollVerificationTop = latestTextTop
+                        pendingScrollVerificationTarget = selectedTarget
+                        pendingScrollVerificationAt = now
                     }
                 }
             } else {
@@ -212,21 +252,58 @@ class AutoFollowController(
 
             if (attempted && now - lastBrowserFollowLogAt >= BROWSER_FOLLOW_LOG_INTERVAL_MS) {
                 val outcome = if (acceptedCount > 0) {
-                    "catch-up scroll accepted x$acceptedCount · growth≈${growthCharsPerSecond.toInt()} chars/s"
+                    "scroll action accepted x${acceptedCount}; checking actual movement"
                 } else {
-                    "catch-up scroll was not accepted · growth≈${growthCharsPerSecond.toInt()} chars/s"
+                    "no scrollable conversation ancestor accepted the action"
                 }
-                ShouterDiagnostics.record(service, "SCROLL", "Browser follow · $packageName · $outcome")
+                ShouterDiagnostics.record(service, "SCROLL", "Browser follow · ${packageName} · ${outcome}")
                 lastBrowserFollowLogAt = now
             }
         } catch (_: RuntimeException) {
             // The browser may replace virtual nodes while the response is streaming.
         } finally {
             latestText?.let(::release)
-            viewport?.let(::release)
+            viewports.forEach(::release)
             scan.scrollTargets.forEach(::release)
         }
         return acceptedCount > 0
+    }
+
+    private fun verifyPreviousBrowserScroll(scan: WindowScan, packageName: String, now: Long) {
+        if (pendingScrollVerificationPackage != packageName || pendingScrollVerificationAt == 0L) return
+        val latestText = scan.latestResponseNode
+        if (latestText == null) return
+
+        val bounds = Rect()
+        try {
+            latestText.getBoundsInScreen(bounds)
+            val movementPx = pendingScrollVerificationTop - bounds.top
+            if (movementPx >= MIN_VERIFIED_SCROLL_PX) {
+                preferredBrowserScrollTarget[packageName] = 0
+                ShouterDiagnostics.record(
+                    service, "SCROLL",
+                    "Browser movement verified · ${packageName} · ${movementPx}px"
+                )
+            } else {
+                val nextTarget = if (pendingScrollVerificationTarget + 1 < scan.latestTextViewports.size) {
+                    pendingScrollVerificationTarget + 1
+                } else {
+                    0
+                }
+                preferredBrowserScrollTarget[packageName] = nextTarget
+                ShouterDiagnostics.record(
+                    service, "SCROLL",
+                    "Scroll action produced no measurable movement · ${packageName} · trying ancestor ${nextTarget}"
+                )
+            }
+        } catch (_: RuntimeException) {
+            // Ignore stale nodes; the next content event will retry.
+        } finally {
+            pendingScrollVerificationPackage = null
+            pendingScrollVerificationTop = 0
+            pendingScrollVerificationTarget = 0
+            pendingScrollVerificationAt = 0L
+        }
     }
 
     private fun updateResponseGrowth(packageName: String, currentLength: Int, now: Long): Double {
@@ -318,7 +395,7 @@ class AutoFollowController(
     private data class WindowScan(
         val generating: Boolean,
         val latestResponseNode: AccessibilityNodeInfo?,
-        val latestTextViewport: AccessibilityNodeInfo?,
+        val latestTextViewports: MutableList<AccessibilityNodeInfo>,
         val latestResponseTextLength: Int,
         val scrollTargets: MutableList<AccessibilityNodeInfo>
     )
@@ -329,7 +406,7 @@ class AutoFollowController(
         val targets = mutableListOf<AccessibilityNodeInfo>()
         val scrollablePath = mutableListOf<AccessibilityNodeInfo>()
         var latestResponseNode: AccessibilityNodeInfo? = null
-        var latestTextViewport: AccessibilityNodeInfo? = null
+        var latestTextViewports = mutableListOf<AccessibilityNodeInfo>()
         var latestResponseTextLength = 0
 
         fun visit(node: AccessibilityNodeInfo) {
@@ -360,12 +437,13 @@ class AutoFollowController(
                     isLatestResponseTextCandidate(node, text, label, buttonLike)
                 ) {
                     latestResponseNode?.let(::release)
-                    latestTextViewport?.let(::release)
+                    latestTextViewports.forEach(::release)
                     latestResponseNode = AccessibilityNodeInfo.obtain(node)
                     latestResponseTextLength = text.length
-                    latestTextViewport = scrollablePath
-                        .maxByOrNull(::visibleArea)
-                        ?.let { AccessibilityNodeInfo.obtain(it) }
+                    // Preserve nearest-to-outer order for targeted scrolling and fallback.
+                    latestTextViewports = scrollablePath.asReversed()
+                        .map { AccessibilityNodeInfo.obtain(it) }
+                        .toMutableList()
                 }
 
                 for (index in 0 until node.childCount) {
@@ -387,7 +465,7 @@ class AutoFollowController(
         return WindowScan(
             generating,
             latestResponseNode,
-            latestTextViewport,
+            latestTextViewports,
             latestResponseTextLength,
             targets
         )
@@ -449,6 +527,8 @@ class AutoFollowController(
         const val BROWSER_CONTENT_GRACE_MS = 2_500L
         const val BROWSER_EVENT_LOG_INTERVAL_MS = 3_000L
         const val BROWSER_FOLLOW_LOG_INTERVAL_MS = 3_000L
+        const val BROWSER_BOTTOM_EDGE_MARGIN_PX = 12
+        const val MIN_VERIFIED_SCROLL_PX = 8
         const val BOTTOM_DISCLAIMER_LABEL = "chatgpt can make mistakes. check important info."
         const val GENERATION_END_GRACE_MS = 2_000L
         const val MAX_NODES = 2500
