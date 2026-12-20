@@ -178,6 +178,17 @@ abstract class AccessibilityAppProfile(
                     return@postDelayed
                 }
 
+                // Context-limit recovery owns this screen; its microphone must never be treated as Send.
+                val contextLimitVisible = ContextWindowRecovery.isContextLimitMessageVisible(freshRoot)
+                if (contextLimitVisible) {
+                    ShouterDiagnostics.record(
+                        context,
+                        "CONTEXT",
+                        "Chrome Send skipped because context-limit message is visible; New Chat recovery takes priority"
+                    )
+                    return@postDelayed
+                }
+
                 val send = try {
                     ShouterUiInspector.capture(context, freshRoot, packageName, windowId, force = true)
                     findChromeComposerRowSendControl(freshRoot)?.also {

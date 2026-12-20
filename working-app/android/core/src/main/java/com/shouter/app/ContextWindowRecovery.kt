@@ -63,6 +63,10 @@ object ContextWindowRecovery {
         ShouterDiagnostics.record(service, "CONTEXT", message)
     }
 
+    /** Used by delayed browser Send checks to avoid clicking controls on a context-limit screen. */
+    fun isContextLimitMessageVisible(root: AccessibilityNodeInfo): Boolean =
+        findContextLimitMessage(root) != null
+
     /** True only when the new conversation shows ChatGPT's continuation banner. */
     fun isContinuationChat(root: AccessibilityNodeInfo): Boolean {
         var found = false
