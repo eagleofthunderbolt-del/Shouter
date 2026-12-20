@@ -37,7 +37,14 @@ abstract class AccessibilityAppProfile(
         context: Context,
         windowId: Int
     ): ActivationResult {
-        val input = findNode(root) { it.isEditable && it.isEnabled && it.isVisibleToUser }
+        // Chrome can expose both its address bar and the page composer as editable
+        // nodes. Choose the lowest visible editable node only for Chrome; preserve
+        // the established selection path for the native app and Via Browser.
+        val input = if (packageName == "com.android.chrome") {
+            findLowestEditableNode(root)
+        } else {
+            findNode(root) { it.isEditable && it.isEnabled && it.isVisibleToUser }
+        }
         if (input == null) {
             ShouterDiagnostics.record(context, "FAILURE", "Composer not found: no editable accessibility node")
             return ActivationResult.FAILED
@@ -131,7 +138,7 @@ abstract class AccessibilityAppProfile(
     ) {
         val delay = if (attempt == 1) CHROME_SEND_DELAY_MS else CHROME_SEND_RETRY_DELAY_MS
         Handler(Looper.getMainLooper()).postDelayed({
-            val freshRoot = acquireExactWindowRoot(service, windowId)
+            val freshRoot = acquireChromeWindowRoot(service, windowId)
             if (freshRoot == null) {
                 if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
                     ShouterDiagnostics.record(context, "RETRY", "Chrome window unavailable on Send check $attempt/$MAX_CHROME_SEND_ATTEMPTS; refreshing again")
@@ -166,6 +173,91 @@ abstract class AccessibilityAppProfile(
                 )
             }
         }, delay)
+    }
+
+    /**
+     * Chrome may expose the address bar and page composer as separate editable
+     * nodes. The ChatGPT composer is the lowest visible editable control in the
+     * Chrome window, so choose by screen position rather than tree traversal order.
+     */
+    private fun findLowestEditableNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var best: AccessibilityNodeInfo? = null
+        var bestBottom = Int.MIN_VALUE
+        var visited = 0
+
+        fun visit(node: AccessibilityNodeInfo) {
+            if (++visited > MAX_NODES) return
+            try {
+                if (node.isEditable && node.isEnabled && node.isVisibleToUser) {
+                    val bounds = android.graphics.Rect()
+                    node.getBoundsInScreen(bounds)
+                    if (!bounds.isEmpty && bounds.height() > 0 && bounds.bottom > bestBottom) {
+                        best?.recycle()
+                        best = AccessibilityNodeInfo.obtain(node)
+                        bestBottom = bounds.bottom
+                    }
+                }
+                for (index in 0 until node.childCount) {
+                    if (visited >= MAX_NODES) break
+                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
+                    try { visit(child) } finally { child.recycle() }
+                }
+            } catch (_: RuntimeException) {
+                // Ignore stale nodes while Chrome redraws its split-screen window.
+            }
+        }
+
+        visit(root)
+        if (visited > MAX_NODES) {
+            best?.recycle()
+            return null
+        }
+        return best
+    }
+
+    /**
+     * Chrome can replace its accessibility window ID when split-screen focus
+     * changes. Prefer the original window, then fall back to a currently exposed
+     * Chrome window. This does not require Chrome to be the focused window.
+     */
+    private fun acquireChromeWindowRoot(
+        service: AccessibilityService,
+        expectedWindowId: Int
+    ): AccessibilityNodeInfo? {
+        return try {
+            var fallback: AccessibilityNodeInfo? = null
+            var fallbackArea = -1L
+            for (window in service.windows) {
+                var root: AccessibilityNodeInfo? = null
+                try {
+                    root = window.root ?: continue
+                    if (root.packageName?.toString() != packageName) continue
+
+                    if (window.id == expectedWindowId) {
+                        val result = root
+                        root = null
+                        fallback?.recycle()
+                        return result
+                    }
+
+                    val bounds = android.graphics.Rect()
+                    window.getBoundsInScreen(bounds)
+                    val area = bounds.width().toLong() * bounds.height().toLong()
+                    if (area > fallbackArea) {
+                        fallback?.recycle()
+                        fallback = root
+                        root = null
+                        fallbackArea = area
+                    }
+                } finally {
+                    root?.recycle()
+                    window.recycle()
+                }
+            }
+            fallback
+        } catch (_: RuntimeException) {
+            null
+        }
     }
 
     /**
