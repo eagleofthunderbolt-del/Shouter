@@ -103,6 +103,16 @@ class AutoFollowController(
             lastGenerationSignalAt = now
             lastGenerationPackage = packageName
         }
+        if (isBrowser && scan.bottomDisclaimerAboveComposer) {
+            ShouterDiagnostics.record(
+                service, "SCROLL",
+                "Browser bottom disclaimer found above composer; auto-follow stopped · " + packageName
+            )
+            requestedPackage = null
+            lastBrowserContentAt = 0L
+            scan.scrollTargets.forEach(::release)
+            return
+        }
         if (!isBrowser && !isGenerationRecentlyActive(packageName, now)) {
             scan.scrollTargets.forEach(::release)
             requestedPackage = null
@@ -257,6 +267,7 @@ class AutoFollowController(
 
     private data class WindowScan(
         val generating: Boolean,
+        val bottomDisclaimerAboveComposer: Boolean,
         val scrollTargets: MutableList<AccessibilityNodeInfo>
     )
 
@@ -265,6 +276,8 @@ class AutoFollowController(
         useRootAsBrowserTarget: Boolean = false
     ): WindowScan {
         var generating = false
+        var composerTop = Int.MAX_VALUE
+        var disclaimerBottom: Int? = null
         var visited = 0
         val targets = mutableListOf<AccessibilityNodeInfo>()
 
@@ -277,6 +290,16 @@ class AutoFollowController(
                     node.contentDescription?.toString()
                 ).joinToString(" ").lowercase(Locale.ROOT)
                     .replace(Regex("\\s+"), " ").trim()
+                if (node.isVisibleToUser && node.isEnabled) {
+                    val bounds = Rect()
+                    node.getBoundsInScreen(bounds)
+                    if (node.isEditable && bounds.height() > 0) {
+                        composerTop = minOf(composerTop, bounds.top)
+                    }
+                    if (label.contains(BOTTOM_DISCLAIMER_LABEL)) {
+                        disclaimerBottom = bounds.bottom
+                    }
+                }
                 val buttonLike = node.isClickable ||
                     node.className?.toString()?.contains("button", ignoreCase = true) == true
                 if (node.isVisibleToUser && node.isEnabled &&
@@ -303,7 +326,10 @@ class AutoFollowController(
             // often expose nested scrollable nodes that are not the transcript.
             targets += AccessibilityNodeInfo.obtain(root)
         }
-        return WindowScan(generating, targets)
+        val bottomDisclaimerAboveComposer =
+            disclaimerBottom != null && composerTop != Int.MAX_VALUE &&
+                disclaimerBottom!! <= composerTop
+        return WindowScan(generating, bottomDisclaimerAboveComposer, targets)
     }
 
     private fun isGenerationActiveLabel(label: String): Boolean {
@@ -341,6 +367,7 @@ class AutoFollowController(
         const val BROWSER_SCROLL_INTERVAL_MS = 1_000L
         const val BROWSER_CONTENT_GRACE_MS = 2_500L
         const val BROWSER_EVENT_LOG_INTERVAL_MS = 3_000L
+        const val BOTTOM_DISCLAIMER_LABEL = "chatgpt can make mistakes. check important info."
         const val CHROME_SWIPE_DURATION_MS = 220L
         const val CHROME_SWIPE_START_FRACTION = 0.78f
         const val CHROME_SWIPE_END_FRACTION = 0.22f
