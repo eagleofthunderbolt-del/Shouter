@@ -273,29 +273,53 @@ abstract class AccessibilityAppProfile(
         service: AccessibilityService,
         context: Context,
         windowId: Int,
-        originatingRoot: AccessibilityNodeInfo
+        originatingRoot: AccessibilityNodeInfo,
+        attempt: Int = 1
     ) {
         val verificationRoot = AccessibilityNodeInfo.obtain(originatingRoot)
         Handler(Looper.getMainLooper()).postDelayed({
+            var retryScheduled = false
             try {
+                // Reacquire the live Chrome window on every attempt. A WebView can
+                // replace its accessibility window immediately after Send.
                 val freshRoot = acquireChromeWindowRoot(service, windowId, verificationRoot)
                 if (freshRoot == null) {
-                    ShouterDiagnostics.record(
-                        context,
-                        "INSPECTION",
-                        "Chrome post-Send check: window unavailable; submission not confirmed"
-                    )
+                    if (attempt < MAX_CHROME_SEND_VERIFY_ATTEMPTS) {
+                        ShouterDiagnostics.record(
+                            context, "RETRY",
+                            "Chrome post-Send window unavailable on verification $attempt/$MAX_CHROME_SEND_VERIFY_ATTEMPTS; retrying"
+                        )
+                        retryScheduled = true
+                        verifyChromeComposerAfterSend(
+                            service, context, windowId, verificationRoot, attempt + 1
+                        )
+                    } else {
+                        ShouterDiagnostics.record(
+                            context, "INSPECTION",
+                            "Chrome post-Send check: window unavailable after $attempt checks; submission not confirmed"
+                        )
+                    }
                     return@postDelayed
                 }
 
                 try {
                     val composer = findLowestEditableNode(freshRoot)
                     if (composer == null) {
-                        ShouterDiagnostics.record(
-                            context,
-                            "INSPECTION",
-                            "Chrome post-Send check: composer unavailable; submission not confirmed"
-                        )
+                        if (attempt < MAX_CHROME_SEND_VERIFY_ATTEMPTS) {
+                            ShouterDiagnostics.record(
+                                context, "RETRY",
+                                "Chrome post-Send composer unavailable on verification $attempt/$MAX_CHROME_SEND_VERIFY_ATTEMPTS; retrying"
+                            )
+                            retryScheduled = true
+                            verifyChromeComposerAfterSend(
+                                service, context, windowId, verificationRoot, attempt + 1
+                            )
+                        } else {
+                            ShouterDiagnostics.record(
+                                context, "INSPECTION",
+                                "Chrome post-Send check: composer unavailable after $attempt checks; submission not confirmed"
+                            )
+                        }
                     } else {
                         val stillContainsText = try {
                             composer.text?.toString()?.isNotBlank() == true
@@ -316,15 +340,21 @@ abstract class AccessibilityAppProfile(
                     freshRoot.recycle()
                 }
             } catch (_: RuntimeException) {
-                ShouterDiagnostics.record(
-                    context,
-                    "INSPECTION",
-                    "Chrome post-Send check failed; submission not confirmed"
-                )
+                if (attempt < MAX_CHROME_SEND_VERIFY_ATTEMPTS) {
+                    retryScheduled = true
+                    verifyChromeComposerAfterSend(
+                        service, context, windowId, verificationRoot, attempt + 1
+                    )
+                } else {
+                    ShouterDiagnostics.record(
+                        context, "INSPECTION",
+                        "Chrome post-Send check failed after $attempt checks; submission not confirmed"
+                    )
+                }
             } finally {
                 verificationRoot.recycle()
             }
-        }, CHROME_SEND_VERIFY_DELAY_MS)
+        }, if (attempt == 1) CHROME_SEND_VERIFY_DELAY_MS else CHROME_SEND_VERIFY_RETRY_DELAY_MS)
     }
 
     /**
@@ -850,6 +880,8 @@ abstract class AccessibilityAppProfile(
         const val MAX_NODES = 3000
         const val CHROME_SEND_DELAY_MS = 2_000L
         const val CHROME_SEND_RETRY_DELAY_MS = 1_000L
+        const val MAX_CHROME_SEND_VERIFY_ATTEMPTS = 3
+        const val CHROME_SEND_VERIFY_RETRY_DELAY_MS = 500L
         const val CHROME_SEND_VERIFY_DELAY_MS = 700L
         const val MAX_CHROME_SEND_ATTEMPTS = 3
         const val MAX_ANCESTOR_DEPTH = 4
