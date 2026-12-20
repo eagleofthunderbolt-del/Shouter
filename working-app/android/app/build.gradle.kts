@@ -17,7 +17,7 @@ android {
     defaultConfig {
         applicationId = "com.shouter.app"
         minSdk = 26
-        targetSdk = 32
+        targetSdk = 33
         versionCode = 4
         versionName = "1.0.0"
     }
