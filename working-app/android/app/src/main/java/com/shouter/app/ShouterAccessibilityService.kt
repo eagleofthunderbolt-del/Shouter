@@ -45,7 +45,13 @@ class ShouterAccessibilityService : AccessibilityService() {
             .putString(ShouterState.LAST_EVENT_APP, packageName ?: "Unknown")
             .apply()
         if (!isShouterEnabled()) return
-        windows.orEmpty().forEach(::inspectWindow)
+        windows.orEmpty().forEach { window ->
+            try {
+                inspectWindow(window)
+            } finally {
+                window.recycle()
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -62,29 +68,35 @@ class ShouterAccessibilityService : AccessibilityService() {
 
     private fun inspectWindow(window: AccessibilityWindowInfo) {
         val root = window.root ?: return
-        val packageName = root.packageName?.toString() ?: return
-        val profile = AppPluginRegistry.profileFor(this, packageName) ?: return
-        val now = System.currentTimeMillis()
-        when (packageName) {
-            "com.openai.chatgpt" -> status.edit().putLong(ShouterState.GPT_ANDROID_SEEN, now).apply()
-            "com.android.chrome" -> status.edit().putLong(ShouterState.GPT_WEB_SEEN, now).apply()
-        }
-        ShouterUiInspector.capture(this, root, packageName, window.id)
-        if (ContextWindowRecovery.checkAndOpenNewChat(this, root, packageName, window.id) {
-                scheduleContextRecovery(profile, window.id)
-            }) {
-            return
-        }
-
-        profile.findCommands(root).forEach { command ->
-            if (command.id in handledIds) {
-                if (duplicateLoggedIds.add(command.id)) {
-                    ShouterDiagnostics.record(this, "DUPLICATE", "Previously handled UUID ignored · ${command.id}")
-                }
-            } else {
-                recordDetected(command, packageName)
-                processCommand(command, profile, window.id)
+        try {
+            val packageName = root.packageName?.toString() ?: return
+            val profile = AppPluginRegistry.profileFor(this, packageName) ?: return
+            val now = System.currentTimeMillis()
+            when (packageName) {
+                "com.openai.chatgpt" -> status.edit().putLong(ShouterState.GPT_ANDROID_SEEN, now).apply()
+                "com.android.chrome" -> status.edit().putLong(ShouterState.GPT_WEB_SEEN, now).apply()
             }
+            ShouterUiInspector.capture(this, root, packageName, window.id)
+            if (ContextWindowRecovery.checkAndOpenNewChat(this, root, packageName, window.id) {
+                    scheduleContextRecovery(profile, window.id)
+                }) {
+                return
+            }
+
+            profile.findCommands(root).forEach { command ->
+                if (command.id in handledIds) {
+                    if (duplicateLoggedIds.add(command.id)) {
+                        ShouterDiagnostics.record(this, "DUPLICATE", "Previously handled UUID ignored · ${command.id}")
+                    }
+                } else {
+                    recordDetected(command, packageName)
+                    // Pass the originating window so Via Send can request a fresh
+                    // root from that exact window after split-screen focus changes.
+                    profile.sendActivation(root, this, window.id, window)
+                }
+            }
+        } finally {
+            root.recycle()
         }
     }
 
