@@ -160,7 +160,7 @@ class ShouterAccessibilityService : AccessibilityService() {
                 attemptContextRecovery(profile, windowId, retry + 1)
             }, 250L)
         } else {
-            ShouterDiagnostics.record(this, "FAILURE", "Continuation banner was not found; activation was not sent")
+            ShouterDiagnostics.record(this, "FAILURE", "New Chat was not visibly confirmed in ${profile.packageName}; continuation banner was not found and activation was not sent")
             recordAction("Context recovery stopped: new chat not confirmed")
         }
     }
