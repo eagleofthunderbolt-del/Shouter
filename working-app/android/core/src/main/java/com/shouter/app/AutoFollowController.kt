@@ -219,10 +219,13 @@ class AutoFollowController(
                     1
                 }
 
-                // Text bounds are frequently clipped to the WebView viewport. In that
-                // case overflow alone hides the need to scroll; text growth is also a trigger.
+                // Text bounds are frequently clipped to the WebView viewport. In
+                // addition to overflow and measured growth, keep attempting a forward
+                // scroll while fresh response events are arriving. At the bottom the
+                // browser rejects the action; once new text extends the page it succeeds.
+                val responseIsActive = isBrowserContentRecentlyActive(packageName, now)
                 if (!boundsAvailable || overflowPx >= -BROWSER_BOTTOM_EDGE_MARGIN_PX ||
-                    growthCharsPerSecond > 0.0
+                    growthCharsPerSecond > 0.0 || responseIsActive
                 ) {
                     attempted = true
                     val viewportHeight = viewportBounds.height().coerceAtLeast(1)
