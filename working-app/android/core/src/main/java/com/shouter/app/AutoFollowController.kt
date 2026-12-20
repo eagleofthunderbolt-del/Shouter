@@ -123,13 +123,13 @@ class AutoFollowController(
             val bounds = Rect()
             target.getBoundsInScreen(bounds)
             val height = bounds.height()
-            if (height < MIN_BROWSER_SCROLL_HEIGHT || bounds.width() < MIN_BROWSER_SCROLL_WIDTH) {
+            if (height < MIN_CHROME_SCROLL_HEIGHT || bounds.width() < MIN_CHROME_SCROLL_WIDTH) {
                 return false
             }
 
             val x = bounds.exactCenterX()
-            val startY = bounds.top + height * BROWSER_SWIPE_START_FRACTION
-            val endY = bounds.top + height * BROWSER_SWIPE_END_FRACTION
+            val startY = bounds.top + height * CHROME_SWIPE_START_FRACTION
+            val endY = bounds.top + height * CHROME_SWIPE_END_FRACTION
             val path = Path().apply {
                 moveTo(x, startY)
                 lineTo(x, endY)
@@ -139,7 +139,7 @@ class AutoFollowController(
                     GestureDescription.StrokeDescription(
                         path,
                         0L,
-                        BROWSER_SWIPE_DURATION_MS
+                        CHROME_SWIPE_DURATION_MS
                     )
                 )
                 .build()
