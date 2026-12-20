@@ -98,7 +98,7 @@ object ContextWindowRecovery {
             if (reason != null) {
                 val bounds = Rect()
                 node.getBoundsInScreen(bounds)
-                if (!bounds.isEmpty) notice = ContextLimitNotice(reason, bounds)
+                notice = ContextLimitNotice(reason, bounds)
             }
         }
         return notice
@@ -159,6 +159,13 @@ object ContextWindowRecovery {
         }
 
         if (matches.isEmpty()) return NewChatSearchResult(null, 0)
+        if (noticeBounds.isEmpty) {
+            if (matches.size != 1) {
+                matches.values.forEach { it.node.recycle() }
+                return NewChatSearchResult(null, matches.size)
+            }
+            return NewChatSearchResult(matches.values.single().node, 1)
+        }
         val ranked = matches.values.sortedBy { it.distanceFromNotice }
         val best = ranked.first()
         val secondDistance = ranked.getOrNull(1)?.distanceFromNotice
