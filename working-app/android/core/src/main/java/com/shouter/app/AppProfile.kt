@@ -765,8 +765,10 @@ private object BrowserSendQueue {
     )
 
     private val handler = Handler(Looper.getMainLooper())
-    private val pending = java.util.ArrayDeque<PendingSend>()
+    private val chromePending = java.util.ArrayDeque<PendingSend>()
+    private val viaPending = java.util.ArrayDeque<PendingSend>()
     private var running = false
+    private var lastStartedPackage: String? = null
 
     fun enqueue(
         context: Context,
@@ -774,18 +776,43 @@ private object BrowserSendQueue {
         start: ((() -> Unit) -> Unit)
     ) {
         handler.post {
-            if (running) {
-                ShouterDiagnostics.record(context, "QUEUE", "$packageName Send queued behind another browser operation")
+            val item = PendingSend(context.applicationContext, packageName, start)
+            when (packageName) {
+                "com.android.chrome" -> chromePending.addLast(item)
+                "mark.via.gp" -> viaPending.addLast(item)
+                else -> {
+                    ShouterDiagnostics.record(context, "FAILURE", "Unsupported browser Send queue target: $packageName")
+                    return@post
+                }
             }
-            pending.addLast(PendingSend(context.applicationContext, packageName, start))
+            if (running) {
+                ShouterDiagnostics.record(context, "QUEUE", "$packageName Send queued; browser queues will alternate")
+            }
             startNext()
         }
     }
 
     private fun startNext() {
         if (running) return
-        val next = pending.pollFirst() ?: return
+
+        // Alternate between browsers whenever both have pending work. This keeps
+        // a burst from one browser from placing the other browser at the back
+        // of a long global FIFO queue. Order within each browser remains FIFO.
+        val preferredPackage = when (lastStartedPackage) {
+            "com.android.chrome" -> "mark.via.gp"
+            "mark.via.gp" -> "com.android.chrome"
+            else -> null
+        }
+        val next = when {
+            preferredPackage == "com.android.chrome" && chromePending.isNotEmpty() -> chromePending.removeFirst()
+            preferredPackage == "mark.via.gp" && viaPending.isNotEmpty() -> viaPending.removeFirst()
+            chromePending.isNotEmpty() -> chromePending.removeFirst()
+            viaPending.isNotEmpty() -> viaPending.removeFirst()
+            else -> null
+        } ?: return
+
         running = true
+        lastStartedPackage = next.packageName
         ShouterDiagnostics.record(next.context, "QUEUE", "${next.packageName} Send operation started")
 
         var completed = false
@@ -808,4 +835,3 @@ private object BrowserSendQueue {
         }
     }
 }
-
