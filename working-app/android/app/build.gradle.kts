@@ -13,10 +13,10 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.shouter.pluginhost"
+        applicationId = "com.shouter.app"
         minSdk = 26
         targetSdk = 32
-        versionCode = 1
+        versionCode = 4
         versionName = "1.0.0"
     }
 
