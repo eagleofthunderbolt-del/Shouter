@@ -181,7 +181,7 @@ class AutoFollowController(
                         }
                     } else {
                         actionAccepted = latestText.performAction(
-                            AccessibilityNodeInfo.ACTION_SHOW_ON_SCREEN
+                            AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id
                         )
                         if (actionAccepted) {
                             lastShowOnScreenAcceptedAt = now
