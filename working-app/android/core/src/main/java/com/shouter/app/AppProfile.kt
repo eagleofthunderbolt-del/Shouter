@@ -37,14 +37,22 @@ abstract class AccessibilityAppProfile(
         context: Context,
         windowId: Int
     ): ActivationResult {
-        // Chrome can expose both its address bar and the page composer as editable
-        // nodes. Choose the lowest visible editable node only for Chrome; preserve
-        // the established selection path for the native app and Via Browser.
-        val input = if (packageName == "com.android.chrome") {
-            findLowestEditableNode(root)
-        } else {
-            findNode(root) { it.isEditable && it.isEnabled && it.isVisibleToUser }
+        // Browser commands are serialized as complete transactions. This prevents
+        // simultaneous Chrome/Via commands from racing during injection or Send.
+        if (packageName == "com.android.chrome" || packageName == "mark.via.gp") {
+            val service = context as? AccessibilityService
+            if (service == null) {
+                ShouterDiagnostics.record(context, "FAILURE", "Accessibility service unavailable; browser command was not queued")
+                return ActivationResult.FAILED
+            }
+            BrowserSendQueue.enqueue(context, packageName) { onComplete ->
+                startBrowserActivation(service, context, windowId, onComplete = onComplete)
+            }
+            return ActivationResult.PENDING
         }
+
+        // Keep the established native ChatGPT injection and Send path unchanged.
+        val input = findNode(root) { it.isEditable && it.isEnabled && it.isVisibleToUser }
         if (input == null) {
             ShouterDiagnostics.record(context, "FAILURE", "Composer not found: no editable accessibility node")
             return ActivationResult.FAILED
@@ -70,24 +78,11 @@ abstract class AccessibilityAppProfile(
         }
         ShouterDiagnostics.record(context, "ACTION", "Activation text inserted into composer")
 
-        // Match the original Shouter implementation: after injection, reacquire
-        // the exact originating accessibility window and search its refreshed tree.
         val service = context as? AccessibilityService
         if (service == null) {
             ShouterDiagnostics.record(context, "FAILURE", "Accessibility service unavailable after injection; Send was not clicked")
             return ActivationResult.FAILED
         }
-        if (packageName == "com.android.chrome" || packageName == "mark.via.gp") {
-            BrowserSendQueue.enqueue(context, packageName) { onComplete ->
-                if (packageName == "com.android.chrome") {
-                    scheduleChromeSendCheck(service, context, windowId, onComplete = onComplete)
-                } else {
-                    scheduleViaSendCheck(service, context, windowId, onComplete = onComplete)
-                }
-            }
-            return ActivationResult.PENDING
-        }
-
         val freshRoot = acquireExactWindowRoot(service, windowId)
         if (freshRoot == null) {
             ShouterDiagnostics.record(context, "FAILURE", "Originating app window unavailable after injection; Send was not clicked")
@@ -125,6 +120,92 @@ abstract class AccessibilityAppProfile(
         } finally {
             freshRoot.recycle()
         }
+    }
+
+    /**
+     * Run one browser command only when it reaches the front of the shared queue:
+     * reacquire that package's window, inject once, then hand the same queue slot
+     * to its delayed Send checks. A failed window lookup never falls through to
+     * the other browser's window.
+     */
+    private fun startBrowserActivation(
+        service: AccessibilityService,
+        context: Context,
+        windowId: Int,
+        attempt: Int = 1,
+        onComplete: () -> Unit
+    ) {
+        val delay = if (attempt == 1) 0L else CHROME_SEND_RETRY_DELAY_MS
+        Handler(Looper.getMainLooper()).postDelayed({
+            var rescheduled = false
+            var sendScheduled = false
+            var freshRoot: AccessibilityNodeInfo? = null
+            try {
+                freshRoot = when (packageName) {
+                    "com.android.chrome" -> acquireChromeWindowRoot(service, windowId)
+                    "mark.via.gp" -> acquireViaBrowserWindowRoot(service, windowId)
+                    else -> null
+                }
+                if (freshRoot == null) {
+                    if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
+                        ShouterDiagnostics.record(
+                            context, "RETRY",
+                            "$packageName window unavailable before injection on attempt $attempt/$MAX_CHROME_SEND_ATTEMPTS"
+                        )
+                        rescheduled = true
+                        startBrowserActivation(service, context, windowId, attempt + 1, onComplete)
+                    } else {
+                        ShouterDiagnostics.record(
+                            context, "FAILURE",
+                            "$packageName window unavailable before injection after $attempt attempts; command not injected"
+                        )
+                    }
+                    return@postDelayed
+                }
+
+                val input = if (packageName == "com.android.chrome") {
+                    findLowestEditableNode(freshRoot)
+                } else {
+                    findNode(freshRoot) { it.isEditable && it.isEnabled && it.isVisibleToUser }
+                }
+                if (input == null) {
+                    ShouterDiagnostics.record(context, "FAILURE", "$packageName composer not found; command not injected")
+                    return@postDelayed
+                }
+                ShouterDiagnostics.record(context, "INSPECTION", "Editable composer node found in $packageName")
+
+                val arguments = Bundle().apply {
+                    putCharSequence(
+                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        context.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
+                            .getString(ShouterState.ACTIVATION_TEXT, ShouterState.DEFAULT_ACTIVATION_TEXT)
+                            ?.takeIf { it.isNotBlank() } ?: ShouterState.DEFAULT_ACTIVATION_TEXT
+                    )
+                }
+                val inserted = try {
+                    input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
+                } finally {
+                    input.recycle()
+                }
+                if (!inserted) {
+                    ShouterDiagnostics.record(context, "FAILURE", "$packageName composer rejected activation text")
+                    return@postDelayed
+                }
+                ShouterDiagnostics.record(context, "ACTION", "Activation text inserted into $packageName")
+
+                if (packageName == "com.android.chrome") {
+                    scheduleChromeSendCheck(service, context, windowId, onComplete = onComplete)
+                } else {
+                    scheduleViaSendCheck(service, context, windowId, onComplete = onComplete)
+                }
+                sendScheduled = true
+            } catch (_: RuntimeException) {
+                ShouterDiagnostics.record(context, "FAILURE", "$packageName browser command failed before Send was scheduled")
+            } finally {
+                freshRoot?.recycle()
+                if (!rescheduled && !sendScheduled) onComplete()
+            }
+        }, delay)
     }
 
     /**
@@ -612,10 +693,10 @@ abstract class AccessibilityAppProfile(
 }
 
 /**
- * Serializes delayed browser Send workflows across Chrome and Via Browser.
- * This process-wide queue coordinates the separate profile instances.
- * Each operation keeps its target package and window ID; the next browser
- * is not checked until the current operation has sent or exhausted retries.
+ * Serializes complete browser command transactions across Chrome and Via Browser.
+ * Only one browser may inject and send at a time. Each queued task retains its
+ * target package and originating window ID, and the next task starts only after
+ * the current task sends successfully or exhausts its bounded retries.
  */
 private object BrowserSendQueue {
     private data class PendingSend(
@@ -635,7 +716,7 @@ private object BrowserSendQueue {
     ) {
         handler.post {
             if (running) {
-                ShouterDiagnostics.record(context, "QUEUE", "$packageName Send queued behind another browser operation")
+                ShouterDiagnostics.record(context, "QUEUE", "$packageName queued behind another browser command")
             }
             pending.addLast(PendingSend(context.applicationContext, packageName, start))
             startNext()
@@ -646,14 +727,14 @@ private object BrowserSendQueue {
         if (running) return
         val next = pending.pollFirst() ?: return
         running = true
-        ShouterDiagnostics.record(next.context, "QUEUE", "${next.packageName} Send operation started")
+        ShouterDiagnostics.record(next.context, "QUEUE", "${next.packageName} browser command started")
 
         var completed = false
         val complete = {
             if (!completed) {
                 completed = true
                 handler.post {
-                    ShouterDiagnostics.record(next.context, "QUEUE", "${next.packageName} Send operation finished")
+                    ShouterDiagnostics.record(next.context, "QUEUE", "${next.packageName} browser command finished")
                     running = false
                     startNext()
                 }
