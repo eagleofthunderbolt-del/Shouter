@@ -190,15 +190,13 @@ class AutoFollowController(
                         else -> 1
                     }
                     val actionsToCatchUp = minOf(
-                        MAX_CATCH_UP_ACTIONS,
-                        maxOf(pagesBehind, growthBoost)
+                        MAX_CATCH_UP_ACTIONS.toLong(),
+                        maxOf(pagesBehind, growthBoost.toLong())
                     ).coerceAtLeast(1).toInt()
 
-                    repeat(actionsToCatchUp) {
-                        val accepted = viewport.performAction(
-                            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-                        )
-                        if (accepted) acceptedCount++ else return@repeat
+                    for (step in 0 until actionsToCatchUp) {
+                        if (!viewport.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) break
+                        acceptedCount++
                     }
                 }
             } else {
