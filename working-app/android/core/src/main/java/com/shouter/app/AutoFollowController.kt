@@ -30,10 +30,8 @@ class AutoFollowController(
     private var smoothedGrowthCharsPerSecond = 0.0
     private var lastBrowserFollowLogAt = 0L
     private val preferredBrowserScrollTarget = mutableMapOf<String, Int>()
-    private var pendingScrollVerificationPackage: String? = null
-    private var pendingScrollVerificationTop = 0
-    private var pendingScrollVerificationTarget = 0
-    private var pendingScrollVerificationAt = 0L
+    private data class PendingScrollVerification(val top: Int, val targetIndex: Int)
+    private val pendingScrollVerifications = mutableMapOf<String, PendingScrollVerification>()
 
     private fun isAutoScrollEnabled(): Boolean =
         service.getSharedPreferences(ShouterState.PREFS, android.content.Context.MODE_PRIVATE)
@@ -75,10 +73,7 @@ class AutoFollowController(
         smoothedGrowthCharsPerSecond = 0.0
         lastBrowserFollowLogAt = 0L
         preferredBrowserScrollTarget.clear()
-        pendingScrollVerificationPackage = null
-        pendingScrollVerificationTop = 0
-        pendingScrollVerificationTarget = 0
-        pendingScrollVerificationAt = 0L
+        pendingScrollVerifications.clear()
     }
 
     private fun postTick(delayMillis: Long) {
@@ -121,7 +116,7 @@ class AutoFollowController(
         }
 
         if (isBrowser) {
-            verifyPreviousBrowserScroll(scan, packageName, now)
+            verifyPreviousBrowserScroll(scan, packageName)
             val growthRate = updateResponseGrowth(packageName, scan.latestResponseTextLength, now)
             val scrollAccepted = followLatestBrowserText(scan, packageName, now, growthRate)
             if (isBrowserContentRecentlyActive(SystemClock.uptimeMillis())) {
@@ -233,10 +228,8 @@ class AutoFollowController(
 
                     if (acceptedCount > 0) {
                         preferredBrowserScrollTarget[packageName] = selectedTarget
-                        pendingScrollVerificationPackage = packageName
-                        pendingScrollVerificationTop = latestTextTop
-                        pendingScrollVerificationTarget = selectedTarget
-                        pendingScrollVerificationAt = now
+                        pendingScrollVerifications[packageName] =
+                            PendingScrollVerification(latestTextTop, selectedTarget)
                     }
                 }
             } else {
@@ -269,15 +262,14 @@ class AutoFollowController(
         return acceptedCount > 0
     }
 
-    private fun verifyPreviousBrowserScroll(scan: WindowScan, packageName: String, now: Long) {
-        if (pendingScrollVerificationPackage != packageName || pendingScrollVerificationAt == 0L) return
-        val latestText = scan.latestResponseNode
-        if (latestText == null) return
+    private fun verifyPreviousBrowserScroll(scan: WindowScan, packageName: String) {
+        val pending = pendingScrollVerifications[packageName] ?: return
+        val latestText = scan.latestResponseNode ?: return
 
         val bounds = Rect()
         try {
             latestText.getBoundsInScreen(bounds)
-            val movementPx = pendingScrollVerificationTop - bounds.top
+            val movementPx = pending.top - bounds.top
             if (movementPx >= MIN_VERIFIED_SCROLL_PX) {
                 preferredBrowserScrollTarget[packageName] = 0
                 ShouterDiagnostics.record(
@@ -285,8 +277,8 @@ class AutoFollowController(
                     "Browser movement verified · ${packageName} · ${movementPx}px"
                 )
             } else {
-                val nextTarget = if (pendingScrollVerificationTarget + 1 < scan.latestTextViewports.size) {
-                    pendingScrollVerificationTarget + 1
+                val nextTarget = if (pending.targetIndex + 1 < scan.latestTextViewports.size) {
+                    pending.targetIndex + 1
                 } else {
                     0
                 }
@@ -299,10 +291,7 @@ class AutoFollowController(
         } catch (_: RuntimeException) {
             // Ignore stale nodes; the next content event will retry.
         } finally {
-            pendingScrollVerificationPackage = null
-            pendingScrollVerificationTop = 0
-            pendingScrollVerificationTarget = 0
-            pendingScrollVerificationAt = 0L
+            pendingScrollVerifications.remove(packageName)
         }
     }
 
