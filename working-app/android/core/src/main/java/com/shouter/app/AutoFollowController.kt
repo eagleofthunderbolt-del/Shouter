@@ -27,6 +27,7 @@ class AutoFollowController(
     private var lastGenerationSignalAt = 0L
     private var lastGenerationPackage: String? = null
     private var lastBrowserScrollAt = 0L
+    private var lastBrowserEventLogAt = 0L
 
     private fun isAutoScrollEnabled(): Boolean =
         service.getSharedPreferences(ShouterState.PREFS, android.content.Context.MODE_PRIVATE)
@@ -35,12 +36,23 @@ class AutoFollowController(
     fun onAccessibilityEvent(packageName: String?, eventType: Int?) {
         if (!isAutoScrollEnabled() || packageName == null || packageName !in ALLOWED_PACKAGES) return
 
-        // Browser pages announce streamed response updates as window-content
-        // changes. Ignore scroll and window events so our own swipe cannot
-        // recursively trigger another swipe.
+        // Browser response updates can arrive as content or text changes.
+        // View-scroll events are also accepted, but throttling prevents our
+        // own gesture from creating a rapid feedback loop.
         if (packageName in BROWSER_PACKAGES) {
-            if (eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
-            if (SystemClock.uptimeMillis() - lastBrowserScrollAt < BROWSER_MIN_SCROLL_INTERVAL_MS) return
+            if (eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+                eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED &&
+                eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED
+            ) return
+            val now = SystemClock.uptimeMillis()
+            if (now - lastBrowserScrollAt < BROWSER_MIN_SCROLL_INTERVAL_MS) return
+            if (now - lastBrowserEventLogAt >= BROWSER_EVENT_LOG_INTERVAL_MS) {
+                ShouterDiagnostics.record(
+                    service, "SCROLL",
+                    "Browser scroll trigger received · " + packageName + " · eventType=" + eventType
+                )
+                lastBrowserEventLogAt = now
+            }
         }
 
         requestedPackage = packageName
@@ -54,6 +66,7 @@ class AutoFollowController(
         lastGenerationSignalAt = 0L
         lastGenerationPackage = null
         lastBrowserScrollAt = 0L
+        lastBrowserEventLogAt = 0L
     }
 
     private fun postTick(delayMillis: Long) {
@@ -163,7 +176,29 @@ class AutoFollowController(
                     )
                 )
                 .build()
-            service.dispatchGesture(gesture, null, handler)
+            val accepted = service.dispatchGesture(
+                gesture,
+                object : AccessibilityService.GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        ShouterDiagnostics.record(
+                            service, "SCROLL", "Browser swipe completed"
+                        )
+                    }
+
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        ShouterDiagnostics.record(
+                            service, "SCROLL", "Browser swipe cancelled by Android"
+                        )
+                    }
+                },
+                handler
+            )
+            ShouterDiagnostics.record(
+                service, "SCROLL",
+                "Browser swipe dispatch " + (if (accepted) "accepted" else "rejected") +
+                    " · bounds=" + bounds.flattenToString()
+            )
+            accepted
         } catch (_: RuntimeException) {
             false
         }
@@ -297,6 +332,7 @@ class AutoFollowController(
     private companion object {
         const val FOLLOW_INTERVAL_MS = 200L
         const val BROWSER_MIN_SCROLL_INTERVAL_MS = 350L
+        const val BROWSER_EVENT_LOG_INTERVAL_MS = 3_000L
         const val CHROME_SWIPE_DURATION_MS = 220L
         const val CHROME_SWIPE_START_FRACTION = 0.78f
         const val CHROME_SWIPE_END_FRACTION = 0.22f
