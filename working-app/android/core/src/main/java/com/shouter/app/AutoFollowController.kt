@@ -72,6 +72,7 @@ class AutoFollowController(
         val task = object : Runnable {
             var attempts = 0
             var unchangedPasses = 0
+            var noForwardScrollPasses = 0
             var previousFingerprint: String? = null
 
             override fun run() {
@@ -93,6 +94,7 @@ class AutoFollowController(
                     // A missing window or missing scroll target is not proof
                     // that the page reached its bottom.
                     unchangedPasses = 0
+                    noForwardScrollPasses = 0
                     previousFingerprint = null
                 } else {
                     val previous = previousFingerprint
@@ -102,6 +104,7 @@ class AutoFollowController(
                         unchangedPasses = 0
                     }
                     previousFingerprint = pass.fingerprint
+                    if (pass.noForwardScrollPossible) noForwardScrollPasses++ else noForwardScrollPasses = 0
                 }
 
                 // Android may report ACTION_SCROLL_FORWARD as accepted even
@@ -112,7 +115,13 @@ class AutoFollowController(
                 // actions while the page itself stays still. For Via, stable text
                 // alone is not enough: require the primary WebView to report its
                 // actual scroll range at the bottom.
-                val bottomConfirmed = packageName != "mark.via.gp" || pass?.isAtBottom == true
+                val bottomConfirmed = when (packageName) {
+                    "mark.via.gp" -> pass?.isAtBottom == true
+                    "com.android.chrome" -> pass?.isAtBottom == true ||
+                        noForwardScrollPasses >= BROWSER_BOTTOM_STABLE_PASSES &&
+                        unchangedPasses >= BROWSER_BOTTOM_STABLE_PASSES
+                    else -> false
+                }
                 if (unchangedPasses >= BROWSER_BOTTOM_STABLE_PASSES && bottomConfirmed) {
                     ShouterDiagnostics.record(
                         service,
@@ -200,7 +209,8 @@ class AutoFollowController(
         val acceptedActions: Int,
         val fingerprint: String,
         val hasScrollableTarget: Boolean,
-        val isAtBottom: Boolean? = null
+        val isAtBottom: Boolean? = null,
+        val noForwardScrollPossible: Boolean = false
     )
 
     private fun scanWindow(
@@ -297,7 +307,7 @@ class AutoFollowController(
             } else {
                 scan.targets.sortedByDescending(::visibleArea)
             }
-            if (packageName == "mark.via.gp") {
+            if (packageName == "mark.via.gp" || packageName == "com.android.chrome") {
                 val primary = ordered.firstOrNull()
                 if (primary != null) {
                     val maxY = try { primary.maxScrollY } catch (_: RuntimeException) { 0 }
@@ -324,7 +334,8 @@ class AutoFollowController(
             acceptedActions,
             scan.visibleContentFingerprint,
             scan.targets.isNotEmpty(),
-            isAtBottom
+            isAtBottom,
+            noForwardScrollPossible = acceptedActions == 0
         )
     }
 
