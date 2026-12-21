@@ -66,25 +66,36 @@ class AutoFollowController(
         // does not mean the page reached its bottom.
         val task = object : Runnable {
             var attempts = 0
-            var consecutiveMisses = 0
+            var unchangedPasses = 0
+            var previousFingerprint: String? = null
 
             override fun run() {
                 browserTasks.remove(packageName)
                 if (!isEnabled()) return
 
                 attempts += 1
-                val acceptedActions = scrollBrowserContainers(packageName)
-                if (acceptedActions > 0) {
-                    consecutiveMisses = 0
+                val pass = scrollBrowserContainers(packageName)
+                if (pass == null) {
+                    unchangedPasses++
                 } else {
-                    consecutiveMisses += 1
+                    val previous = previousFingerprint
+                    if (previous != null && previous == pass.fingerprint) {
+                        unchangedPasses++
+                    } else {
+                        unchangedPasses = 0
+                    }
+                    previousFingerprint = pass.fingerprint
                 }
 
-                if (consecutiveMisses >= BROWSER_NO_ACTION_LIMIT) {
+                // Android may report ACTION_SCROLL_FORWARD as accepted even
+                // when the viewport did not move. Compare visible response
+                // text and its screen bounds across passes; only call the
+                // bottom after the viewport has stopped changing repeatedly.
+                if (unchangedPasses >= BROWSER_BOTTOM_STABLE_PASSES) {
                     ShouterDiagnostics.record(
                         service,
                         "SCROLL",
-                        "Browser scroll stopped: no container accepted further scrolling after $attempts passes · $packageName"
+                        "BOTTOM REACHED · browser viewport unchanged for $unchangedPasses checks after $attempts passes · $packageName"
                     )
                     return
                 }
@@ -93,7 +104,7 @@ class AutoFollowController(
                     ShouterDiagnostics.record(
                         service,
                         "SCROLL",
-                        "Browser scroll safety limit reached after $attempts passes · $packageName"
+                        "Browser scroll stopped without bottom confirmation after $attempts passes · $packageName"
                     )
                     return
                 }
@@ -150,13 +161,20 @@ class AutoFollowController(
 
     private data class WindowScan(
         val generating: Boolean,
-        val targets: MutableList<AccessibilityNodeInfo>
+        val targets: MutableList<AccessibilityNodeInfo>,
+        val visibleContentFingerprint: String
+    )
+
+    private data class BrowserScrollPass(
+        val acceptedActions: Int,
+        val fingerprint: String
     )
 
     private fun scanWindow(packageName: String): WindowScan? {
         val root = obtainLargestAppWindow(packageName) ?: return null
         var generating = false
         val targets = mutableListOf<AccessibilityNodeInfo>()
+        val visibleContent = StringBuilder()
         var visited = 0
 
         fun visit(node: AccessibilityNodeInfo) {
@@ -172,6 +190,20 @@ class AutoFollowController(
                     ACTIVE_GENERATION_LABELS.any(label::contains)
                 ) {
                     generating = true
+                }
+                if (node.isVisibleToUser && !node.isEditable) {
+                    val visibleText = listOfNotNull(
+                        node.text?.toString(),
+                        node.contentDescription?.toString()
+                    ).joinToString(" ").trim()
+                    if (visibleText.isNotEmpty()) {
+                        val bounds = android.graphics.Rect()
+                        node.getBoundsInScreen(bounds)
+                        visibleContent.append(node.className?.toString().orEmpty())
+                            .append('|').append(bounds.flattenToString())
+                            .append('|').append(visibleText.hashCode())
+                            .append('|').append(visibleText.length).append(';')
+                    }
                 }
                 val isWebView = node.className?.toString()
                     ?.contains("WebView", ignoreCase = true) == true
@@ -192,23 +224,23 @@ class AutoFollowController(
         } finally {
             release(root)
         }
-        return WindowScan(generating, targets)
+        return WindowScan(generating, targets, visibleContent.toString().hashCode().toString())
     }
 
-    private fun scrollBrowserContainers(packageName: String): Int {
-        val scan = scanWindow(packageName) ?: return 0
+    private fun scrollBrowserContainers(packageName: String): BrowserScrollPass? {
+        val scan = scanWindow(packageName) ?: return null
         var acceptedActions = 0
         try {
-            // Do not stop after the first container. Browser pages can expose
-            // nested scrollable surfaces, and the outer page may be the one
-            // that actually needs to move.
+            // Try the largest page container first, then nested scrollable
+            // surfaces only when the earlier container rejects the action.
             val ordered = scan.targets.sortedByDescending(::visibleArea)
             for (target in ordered) {
                 try {
                     if (target.isVisibleToUser && target.isEnabled &&
                         target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
                     ) {
-                        acceptedActions += 1
+                        acceptedActions++
+                        break
                     }
                 } catch (_: RuntimeException) {
                     // Ignore a container that disappeared during the action.
@@ -217,7 +249,7 @@ class AutoFollowController(
         } finally {
             releaseAll(scan.targets)
         }
-        return acceptedActions
+        return BrowserScrollPass(acceptedActions, scan.visibleContentFingerprint)
     }
 
     private fun scroll(targets: MutableList<AccessibilityNodeInfo>): Boolean {
@@ -297,8 +329,8 @@ class AutoFollowController(
         const val MAX_NODES = 2500
         const val BROWSER_LAYOUT_SETTLE_MS = 100L
         const val BROWSER_REPEAT_INTERVAL_MS = 55L
-        const val BROWSER_NO_ACTION_LIMIT = 3
-        const val BROWSER_MAX_PASSES = 120
+        const val BROWSER_BOTTOM_STABLE_PASSES = 3
+        const val BROWSER_MAX_PASSES = 160
         const val NATIVE_FOLLOW_INTERVAL_MS = 200L
         const val NATIVE_GENERATION_END_GRACE_MS = 2_000L
         val ACTIVE_GENERATION_LABELS = listOf(
