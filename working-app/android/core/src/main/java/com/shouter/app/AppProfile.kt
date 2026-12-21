@@ -226,7 +226,7 @@ abstract class AccessibilityAppProfile(
 
                 val send = try {
                     ShouterUiInspector.capture(context, freshRoot, packageName, windowId, force = true)
-                    findChromeComposerRowSendControl(freshRoot)?.also {
+                    findChromeComposerRowSendControl(freshRoot, context)?.also {
                         ShouterDiagnostics.record(
                             context,
                             "INSPECTION",
@@ -334,7 +334,8 @@ abstract class AccessibilityAppProfile(
      * composer and is vertically aligned with it. Ambiguous rows are rejected.
      */
     private fun findChromeComposerRowSendControl(
-        root: AccessibilityNodeInfo
+        root: AccessibilityNodeInfo,
+        context: Context
     ): AccessibilityNodeInfo? {
         val input = findLowestEditableNode(root) ?: return null
         val inputBounds = android.graphics.Rect()
@@ -358,6 +359,7 @@ abstract class AccessibilityAppProfile(
         // After confirming the composer still contains text, choose the
         // rightmost visible, enabled, button-sized control aligned with it.
         val candidates = linkedMapOf<String, AccessibilityNodeInfo>()
+        val candidateDetails = linkedMapOf<String, String>()
         var visited = 0
 
         fun visit(node: AccessibilityNodeInfo) {
@@ -381,6 +383,19 @@ abstract class AccessibilityAppProfile(
                         val key = bounds.flattenToString()
                         if (!candidates.containsKey(key)) {
                             candidates[key] = AccessibilityNodeInfo.obtain(node)
+                            // Record only controls in the composer action area, never composer text.
+                            fun safe(value: CharSequence?): String =
+                                value?.toString()?.replace(Regex("[\\r\\n|]"), " ")?.take(80).orEmpty().ifEmpty { "-" }
+                            candidateDetails[key] = listOf(
+                                "class=${safe(node.className)}",
+                                "text=${safe(node.text)}",
+                                "desc=${safe(node.contentDescription)}",
+                                "viewId=${safe(node.viewIdResourceName)}",
+                                "clickable=${node.isClickable}",
+                                "enabled=${node.isEnabled}",
+                                "visible=${node.isVisibleToUser}",
+                                "bounds=${bounds.flattenToString()}"
+                            ).joinToString(" ")
                         }
                     }
                 }
@@ -409,6 +424,20 @@ abstract class AccessibilityAppProfile(
             candidates.values.forEach { it.recycle() }
             return null
         }
+        candidateDetails.values.forEachIndexed { index, details ->
+            ShouterDiagnostics.record(
+                context,
+                "INSPECTION",
+                "Chrome composer action candidate ${index + 1}/${candidateDetails.size}: $details"
+            )
+        }
+        val selectedBounds = android.graphics.Rect()
+        rightmost.getBoundsInScreen(selectedBounds)
+        ShouterDiagnostics.record(
+            context,
+            "INSPECTION",
+            "Chrome composer action selected by current rightmost rule: class=${rightmost.className} viewId=${rightmost.viewIdResourceName ?: "-"} bounds=${selectedBounds.flattenToString()}"
+        )
         val send = AccessibilityNodeInfo.obtain(rightmost)
         candidates.values.forEach { it.recycle() }
         return send
