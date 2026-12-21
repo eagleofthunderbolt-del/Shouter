@@ -1,6 +1,7 @@
 package com.shouter.app
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -295,13 +296,12 @@ class AutoFollowController(
             maxNodes = BROWSER_MAX_SCAN_NODES,
             retainedRoot = retainedRoot
         ) ?: return null
-        var acceptedActions = 0
-        var isAtBottom: Boolean? = null
+
         try {
-            // Via renders page content in a WebView. Prefer that page surface
-            // over the larger browser shell, which can accept scroll actions
-            // without moving the actual webpage.
-            val ordered = if (packageName == "mark.via.gp") {
+            // ACTION_SCROLL_FORWARD leaves the distance up to each browser. Both
+            // Chrome and Via were accepting tiny adaptive increments, so use one
+            // viewport-sized gesture on the actual page surface instead.
+            val ordered = if (packageName in BROWSER_PACKAGES) {
                 scan.targets.sortedWith(
                     compareByDescending<AccessibilityNodeInfo> { isWebView(it) }
                         .thenByDescending(::visibleArea)
@@ -309,35 +309,75 @@ class AutoFollowController(
             } else {
                 scan.targets.sortedByDescending(::visibleArea)
             }
-            val viaTargets = if (packageName == "mark.via.gp" && viaTryOuterContainer) {
-                ordered.filterNot(::isWebView).ifEmpty { ordered }
-            } else ordered
-            val targetsToTry = if (packageName == "mark.via.gp" && !viaTryOuterContainer) {
-                ordered.filter(::isWebView).ifEmpty { ordered }
-            } else viaTargets
-            for (target in targetsToTry) {
-                try {
-                    if (target.isVisibleToUser && target.isEnabled &&
-                        target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-                    ) {
-                        acceptedActions++
-                        // Chrome's original behavior: stop at the first accepted target.
-                        // Via tries every exposed scroll container because its outer shell
-                        // may accept the action without moving the embedded page.
-                        if (packageName != "mark.via.gp") break
+
+            val moved = dispatchBrowserSwipe(ordered)
+            val acceptedActions = if (moved) {
+                1
+            } else {
+                // Keep the accessibility action as a fallback for browser surfaces
+                // that reject gestures or do not expose usable screen bounds.
+                var accepted = 0
+                for (target in ordered) {
+                    try {
+                        if (target.isVisibleToUser && target.isEnabled &&
+                            target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                        ) {
+                            accepted++
+                            break
+                        }
+                    } catch (_: RuntimeException) {
+                        // Ignore a container that disappeared during the action.
                     }
-                } catch (_: RuntimeException) {
-                    // Ignore a container that disappeared during the action.
                 }
+                accepted
             }
+
+            return BrowserScrollPass(
+                acceptedActions,
+                scan.visibleContentFingerprint,
+                scan.targets.isNotEmpty()
+            )
         } finally {
             releaseAll(scan.targets)
         }
-        return BrowserScrollPass(
-            acceptedActions,
-            scan.visibleContentFingerprint,
-            scan.targets.isNotEmpty()
-        )
+    }
+
+    /**
+     * Scroll a browser page by a consistent fraction of its visible viewport.
+     * The browser-specific accessibility action can choose an extremely small
+     * adaptive step; a swipe makes the intended movement explicit.
+     */
+    private fun dispatchBrowserSwipe(targets: List<AccessibilityNodeInfo>): Boolean {
+        val display = service.resources.displayMetrics
+        val screen = android.graphics.Rect(0, 0, display.widthPixels, display.heightPixels)
+
+        for (target in targets) {
+            try {
+                if (!target.isVisibleToUser || !target.isEnabled) continue
+                val bounds = android.graphics.Rect()
+                target.getBoundsInScreen(bounds)
+                if (!bounds.intersect(screen) || bounds.width() < 80 || bounds.height() < 180) continue
+
+                val x = bounds.centerX().toFloat()
+                val startY = (bounds.top + bounds.height() * 0.78f)
+                    .coerceAtMost((bounds.bottom - 24).toFloat())
+                val endY = (bounds.top + bounds.height() * 0.22f)
+                    .coerceAtLeast((bounds.top + 24).toFloat())
+                if (startY - endY < 100f) continue
+
+                val path = android.graphics.Path().apply {
+                    moveTo(x, startY)
+                    lineTo(x, endY)
+                }
+                val gesture = GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(path, 0L, BROWSER_SWIPE_DURATION_MS))
+                    .build()
+                if (service.dispatchGesture(gesture, null, null)) return true
+            } catch (_: RuntimeException) {
+                // A stale accessibility node must not stop the next candidate.
+            }
+        }
+        return false
     }
 
     private fun scroll(targets: MutableList<AccessibilityNodeInfo>): Boolean {
@@ -420,7 +460,8 @@ class AutoFollowController(
         const val MAX_NODES = 2500
         const val BROWSER_LAYOUT_SETTLE_MS = 100L
         const val SEND_PRIORITY_RETRY_MS = 350L
-        const val BROWSER_REPEAT_INTERVAL_MS = 250L
+        const val BROWSER_REPEAT_INTERVAL_MS = 450L
+        const val BROWSER_SWIPE_DURATION_MS = 300L
         const val BROWSER_BOTTOM_STABLE_PASSES = 3
         const val BROWSER_MAX_PASSES = 40
         const val BROWSER_MAX_SCAN_NODES = 700
