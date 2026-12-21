@@ -892,7 +892,7 @@ abstract class AccessibilityAppProfile(
  * Each operation keeps its target package and window ID; the next browser
  * is not checked until the current operation has sent or exhausted retries.
  */
-private object BrowserSendQueue {
+internal object BrowserSendQueue {
     private data class PendingSend(
         val context: Context,
         val packageName: String,
@@ -910,21 +910,35 @@ private object BrowserSendQueue {
         packageName: String,
         start: ((() -> Unit) -> Unit)
     ) {
-        handler.post {
-            val item = PendingSend(context.applicationContext, packageName, start)
-            when (packageName) {
-                "com.android.chrome" -> chromePending.addLast(item)
-                "mark.via.gp" -> viaPending.addLast(item)
-                else -> {
-                    ShouterDiagnostics.record(context, "FAILURE", "Unsupported browser Send queue target: $packageName")
-                    return@post
-                }
-            }
-            if (running) {
-                ShouterDiagnostics.record(context, "QUEUE", "$packageName Send queued; browser queues will alternate")
-            }
-            startNext()
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            enqueueOnMain(context, packageName, start)
+        } else {
+            handler.post { enqueueOnMain(context, packageName, start) }
         }
+    }
+
+    /** Called on the main looper, alongside accessibility event processing. */
+    fun hasPendingWork(): Boolean =
+        running || chromePending.isNotEmpty() || viaPending.isNotEmpty()
+
+    private fun enqueueOnMain(
+        context: Context,
+        packageName: String,
+        start: ((() -> Unit) -> Unit)
+    ) {
+        val item = PendingSend(context.applicationContext, packageName, start)
+        when (packageName) {
+            "com.android.chrome" -> chromePending.addLast(item)
+            "mark.via.gp" -> viaPending.addLast(item)
+            else -> {
+                ShouterDiagnostics.record(context, "FAILURE", "Unsupported browser Send queue target: $packageName")
+                return
+            }
+        }
+        if (running) {
+            ShouterDiagnostics.record(context, "QUEUE", "$packageName Send queued; browser queues will alternate")
+        }
+        startNext()
     }
 
     private fun startNext() {

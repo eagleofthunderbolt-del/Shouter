@@ -80,6 +80,13 @@ class AutoFollowController(
                     return
                 }
 
+                // Give queued browser Send operations priority over repeated WebView
+                // traversal on the same Android main looper.
+                if (BrowserSendQueue.hasPendingWork()) {
+                    handler.postDelayed(this, SEND_PRIORITY_RETRY_MS)
+                    return
+                }
+
                 attempts += 1
                 val pass = scrollBrowserContainers(packageName, retainedRoot)
                 if (pass == null || !pass.hasScrollableTarget) {
@@ -373,6 +380,7 @@ class AutoFollowController(
     private companion object {
         const val MAX_NODES = 2500
         const val BROWSER_LAYOUT_SETTLE_MS = 100L
+        const val SEND_PRIORITY_RETRY_MS = 350L
         const val BROWSER_REPEAT_INTERVAL_MS = 250L
         const val BROWSER_BOTTOM_STABLE_PASSES = 3
         const val BROWSER_MAX_PASSES = 40
