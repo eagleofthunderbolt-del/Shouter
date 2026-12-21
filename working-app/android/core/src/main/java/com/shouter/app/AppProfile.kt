@@ -76,9 +76,10 @@ abstract class AccessibilityAppProfile(
         // Chrome and Via can expose browser chrome (such as the address bar)
         // as well as the page composer. Their composer is the lowest visible
         // editable node. Keep the established selector for native ChatGPT.
-        val input = if (packageName == "com.android.chrome" || packageName == "mark.via.gp") {
-            findLowestEditableNode(root)
-        } else {
+        val input = when (packageName) {
+            "mark.via.gp" -> findViaWebViewEditableNode(root)
+            "com.android.chrome" -> findLowestEditableNode(root)
+            else ->
             findNode(root) { it.isEditable && it.isEnabled && it.isVisibleToUser }
         }
         if (input == null) {
@@ -484,6 +485,48 @@ abstract class AccessibilityAppProfile(
     }
 
     /**
+     * Via exposes its browser address bar as a native editable control outside
+     * the page WebView. Restrict chat-composer selection to editable descendants
+     * of the WebView so recovery text can never be written into the URL field.
+     */
+    private fun findViaWebViewEditableNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var best: AccessibilityNodeInfo? = null
+        var bestBottom = Int.MIN_VALUE
+        var visited = 0
+
+        fun visit(node: AccessibilityNodeInfo, insideWebView: Boolean) {
+            if (++visited > MAX_NODES) return
+            try {
+                val inWebView = insideWebView ||
+                    node.className?.toString()?.contains("WebView", ignoreCase = true) == true
+                if (inWebView && node.isEditable && node.isEnabled && node.isVisibleToUser) {
+                    val bounds = android.graphics.Rect()
+                    node.getBoundsInScreen(bounds)
+                    if (!bounds.isEmpty && bounds.height() > 0 && bounds.bottom > bestBottom) {
+                        best?.recycle()
+                        best = AccessibilityNodeInfo.obtain(node)
+                        bestBottom = bounds.bottom
+                    }
+                }
+                for (index in 0 until node.childCount) {
+                    if (visited >= MAX_NODES) break
+                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
+                    try { visit(child, inWebView) } finally { child.recycle() }
+                }
+            } catch (_: RuntimeException) {
+                // Ignore stale Via WebView nodes while the page is redrawn.
+            }
+        }
+
+        visit(root, false)
+        if (visited > MAX_NODES) {
+            best?.recycle()
+            return null
+        }
+        return best
+    }
+
+    /**
      * Chrome can replace its accessibility window ID when split-screen focus
      * changes. Prefer the original window, then fall back to a currently exposed
      * Chrome window. This does not require Chrome to be the focused window.
@@ -613,7 +656,7 @@ abstract class AccessibilityAppProfile(
     private fun findViaComposerSendControl(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         // Use the same composer selection as Via injection. The first editable
         // node may be browser chrome (for example, the address bar).
-        val composer = findLowestEditableNode(root) ?: return null
+        val composer = findViaWebViewEditableNode(root) ?: return null
         val composerBounds = android.graphics.Rect()
         try {
             composer.getBoundsInScreen(composerBounds)
