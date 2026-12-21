@@ -24,6 +24,7 @@ class AutoFollowController(
     private var nativeTick: Runnable? = null
     private var nativeGenerationSeenAt = 0L
     private val browserTasks = mutableMapOf<String, Runnable>()
+    private val browserRoots = mutableMapOf<String, AccessibilityNodeInfo>()
 
     private fun isEnabled(): Boolean =
         service.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
@@ -56,10 +57,14 @@ class AutoFollowController(
         nativeGenerationSeenAt = 0L
         browserTasks.values.forEach(handler::removeCallbacks)
         browserTasks.clear()
+        browserRoots.values.forEach(::release)
+        browserRoots.clear()
     }
 
     private fun scheduleBrowserScroll(packageName: String) {
         if (browserTasks.containsKey(packageName)) return
+        val retainedRoot = obtainLargestAppWindow(packageName) ?: return
+        browserRoots[packageName] = retainedRoot
 
         // Keep pushing the browser toward the bottom. A single accepted
         // ACTION_SCROLL_FORWARD only means Android accepted the request; it
@@ -71,12 +76,12 @@ class AutoFollowController(
 
             override fun run() {
                 if (!isEnabled()) {
-                    if (browserTasks[packageName] === this) browserTasks.remove(packageName)
+                    finishBrowserTask(packageName, this)
                     return
                 }
 
                 attempts += 1
-                val pass = scrollBrowserContainers(packageName)
+                val pass = scrollBrowserContainers(packageName, retainedRoot)
                 if (pass == null || !pass.hasScrollableTarget) {
                     // A missing window or missing scroll target is not proof
                     // that the page reached its bottom.
@@ -102,7 +107,7 @@ class AutoFollowController(
                         "SCROLL",
                         "BOTTOM REACHED · browser viewport unchanged for $unchangedPasses checks after $attempts passes · $packageName"
                     )
-                    if (browserTasks[packageName] === this) browserTasks.remove(packageName)
+                    finishBrowserTask(packageName, this)
                     return
                 }
 
@@ -112,7 +117,7 @@ class AutoFollowController(
                         "SCROLL",
                         "Browser scroll stopped without bottom confirmation after $attempts passes · $packageName"
                     )
-                    if (browserTasks[packageName] === this) browserTasks.remove(packageName)
+                    finishBrowserTask(packageName, this)
                     return
                 }
 
@@ -123,6 +128,13 @@ class AutoFollowController(
 
         browserTasks[packageName] = task
         handler.postDelayed(task, BROWSER_LAYOUT_SETTLE_MS)
+    }
+
+    private fun finishBrowserTask(packageName: String, task: Runnable) {
+        if (browserTasks[packageName] === task) {
+            browserTasks.remove(packageName)
+            browserRoots.remove(packageName)?.let(::release)
+        }
     }
 
     private fun postNativeTick(delayMillis: Long) {
@@ -181,9 +193,18 @@ class AutoFollowController(
     private fun scanWindow(
         packageName: String,
         includeVisibleFingerprint: Boolean = false,
-        maxNodes: Int = MAX_NODES
+        maxNodes: Int = MAX_NODES,
+        retainedRoot: AccessibilityNodeInfo? = null
     ): WindowScan? {
-        val root = obtainLargestAppWindow(packageName) ?: return null
+        val root = if (retainedRoot == null) {
+            obtainLargestAppWindow(packageName)
+        } else {
+            try {
+                if (retainedRoot.refresh()) AccessibilityNodeInfo.obtain(retainedRoot) else null
+            } catch (_: RuntimeException) {
+                null
+            }
+        } ?: return null
         var generating = false
         val targets = mutableListOf<AccessibilityNodeInfo>()
         val visibleContent = StringBuilder()
@@ -239,11 +260,15 @@ class AutoFollowController(
         return WindowScan(generating, targets, visibleContent.toString().hashCode().toString())
     }
 
-    private fun scrollBrowserContainers(packageName: String): BrowserScrollPass? {
+    private fun scrollBrowserContainers(
+        packageName: String,
+        retainedRoot: AccessibilityNodeInfo
+    ): BrowserScrollPass? {
         val scan = scanWindow(
             packageName,
             includeVisibleFingerprint = true,
-            maxNodes = BROWSER_MAX_SCAN_NODES
+            maxNodes = BROWSER_MAX_SCAN_NODES,
+            retainedRoot = retainedRoot
         ) ?: return null
         var acceptedActions = 0
         try {
