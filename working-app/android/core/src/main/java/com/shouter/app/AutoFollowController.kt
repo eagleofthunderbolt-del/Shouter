@@ -178,7 +178,10 @@ class AutoFollowController(
         val hasScrollableTarget: Boolean
     )
 
-    private fun scanWindow(packageName: String): WindowScan? {
+    private fun scanWindow(
+        packageName: String,
+        includeVisibleFingerprint: Boolean = false
+    ): WindowScan? {
         val root = obtainLargestAppWindow(packageName) ?: return null
         var generating = false
         val targets = mutableListOf<AccessibilityNodeInfo>()
@@ -199,7 +202,7 @@ class AutoFollowController(
                 ) {
                     generating = true
                 }
-                if (node.isVisibleToUser && !node.isEditable) {
+                if (includeVisibleFingerprint && node.isVisibleToUser && !node.isEditable) {
                     val visibleText = listOfNotNull(
                         node.text?.toString(),
                         node.contentDescription?.toString()
@@ -236,7 +239,7 @@ class AutoFollowController(
     }
 
     private fun scrollBrowserContainers(packageName: String): BrowserScrollPass? {
-        val scan = scanWindow(packageName) ?: return null
+        val scan = scanWindow(packageName, includeVisibleFingerprint = true) ?: return null
         var acceptedActions = 0
         try {
             // Try the largest page container first, then nested scrollable
