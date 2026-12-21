@@ -25,18 +25,28 @@ class AutoFollowController(
     private var nativeGenerationSeenAt = 0L
     private val browserTasks = mutableMapOf<String, Runnable>()
     private val browserRoots = mutableMapOf<String, AccessibilityNodeInfo>()
+    private val browserScrollPositions = mutableMapOf<String, Pair<Int, Int>>()
 
     private fun isEnabled(): Boolean =
         service.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
             .getBoolean(ShouterState.AUTO_SCROLL_ENABLED, true)
 
-    fun onAccessibilityEvent(packageName: String?, eventType: Int?) {
+    fun onAccessibilityEvent(
+        packageName: String?,
+        eventType: Int?,
+        scrollY: Int? = null,
+        maxScrollY: Int? = null
+    ) {
         if (!isEnabled() || packageName == null || packageName !in ALLOWED_PACKAGES) return
 
         if (packageName in BROWSER_PACKAGES) {
-            // Browser follow is driven only by content changes. Scroll events and
-            // unrelated accessibility events never start a scroll operation.
-            if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            // Keep the browser's own scroll range from TYPE_VIEW_SCROLLED events.
+            // This survives changes to transient response banners and composer UI.
+            if (eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED &&
+                scrollY != null && maxScrollY != null && maxScrollY > 0
+            ) {
+                browserScrollPositions[packageName] = scrollY to maxScrollY
+            } else if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
                 scheduleBrowserScroll(packageName)
             }
             return
@@ -59,10 +69,12 @@ class AutoFollowController(
         browserTasks.clear()
         browserRoots.values.forEach(::release)
         browserRoots.clear()
+        browserScrollPositions.clear()
     }
 
     private fun scheduleBrowserScroll(packageName: String) {
         if (browserTasks.containsKey(packageName)) return
+        browserScrollPositions.remove(packageName)
         val retainedRoot = obtainLargestAppWindow(packageName) ?: return
         browserRoots[packageName] = retainedRoot
 
@@ -307,13 +319,9 @@ class AutoFollowController(
             } else {
                 scan.targets.sortedByDescending(::visibleArea)
             }
-            if (packageName == "mark.via.gp" || packageName == "com.android.chrome") {
-                val primary = ordered.firstOrNull()
-                if (primary != null) {
-                    val maxY = try { primary.maxScrollY } catch (_: RuntimeException) { 0 }
-                    val currentY = try { primary.scrollY } catch (_: RuntimeException) { 0 }
-                    if (maxY > 0) isAtBottom = currentY >= maxY
-                }
+            val position = browserScrollPositions[packageName]
+            if (position != null && position.second > 0) {
+                isAtBottom = position.first >= position.second
             }
             for (target in ordered) {
                 try {
