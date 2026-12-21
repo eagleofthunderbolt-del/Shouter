@@ -25,28 +25,18 @@ class AutoFollowController(
     private var nativeGenerationSeenAt = 0L
     private val browserTasks = mutableMapOf<String, Runnable>()
     private val browserRoots = mutableMapOf<String, AccessibilityNodeInfo>()
-    private val browserScrollPositions = mutableMapOf<String, Pair<Int, Int>>()
 
     private fun isEnabled(): Boolean =
         service.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
             .getBoolean(ShouterState.AUTO_SCROLL_ENABLED, true)
 
-    fun onAccessibilityEvent(
-        packageName: String?,
-        eventType: Int?,
-        scrollY: Int? = null,
-        maxScrollY: Int? = null
-    ) {
+    fun onAccessibilityEvent(packageName: String?, eventType: Int?) {
         if (!isEnabled() || packageName == null || packageName !in ALLOWED_PACKAGES) return
 
         if (packageName in BROWSER_PACKAGES) {
-            // Keep the browser's own scroll range from TYPE_VIEW_SCROLLED events.
-            // This survives changes to transient response banners and composer UI.
-            if (eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED &&
-                scrollY != null && maxScrollY != null && maxScrollY > 0
-            ) {
-                browserScrollPositions[packageName] = scrollY to maxScrollY
-            } else if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            // Browser follow is driven only by content changes. Scroll events and
+            // unrelated accessibility events never start a scroll operation.
+            if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
                 scheduleBrowserScroll(packageName)
             }
             return
@@ -69,12 +59,10 @@ class AutoFollowController(
         browserTasks.clear()
         browserRoots.values.forEach(::release)
         browserRoots.clear()
-        browserScrollPositions.clear()
     }
 
     private fun scheduleBrowserScroll(packageName: String) {
         if (browserTasks.containsKey(packageName)) return
-        browserScrollPositions.remove(packageName)
         val retainedRoot = obtainLargestAppWindow(packageName) ?: return
         browserRoots[packageName] = retainedRoot
 
@@ -101,7 +89,11 @@ class AutoFollowController(
                 }
 
                 attempts += 1
-                val pass = scrollBrowserContainers(packageName, retainedRoot)
+                val pass = scrollBrowserContainers(
+                    packageName,
+                    retainedRoot,
+                    viaTryOuterContainer = packageName == "mark.via.gp" && unchangedPasses >= 1
+                )
                 if (pass == null || !pass.hasScrollableTarget) {
                     // A missing window or missing scroll target is not proof
                     // that the page reached its bottom.
@@ -119,22 +111,10 @@ class AutoFollowController(
                     if (pass.noForwardScrollPossible) noForwardScrollPasses++ else noForwardScrollPasses = 0
                 }
 
-                // Android may report ACTION_SCROLL_FORWARD as accepted even
-                // when the viewport did not move. Compare visible response
-                // text and its screen bounds across passes; only call the
-                // bottom after the viewport has stopped changing repeatedly.
-                // Via can expose an outer browser container that accepts scroll
-                // actions while the page itself stays still. For Via, stable text
-                // alone is not enough: require the primary WebView to report its
-                // actual scroll range at the bottom.
-                val bottomConfirmed = when (packageName) {
-                    "mark.via.gp" -> pass?.isAtBottom == true
-                    "com.android.chrome" -> pass?.isAtBottom == true ||
-                        noForwardScrollPasses >= BROWSER_BOTTOM_STABLE_PASSES &&
-                        unchangedPasses >= BROWSER_BOTTOM_STABLE_PASSES
-                    else -> false
-                }
-                if (unchangedPasses >= BROWSER_BOTTOM_STABLE_PASSES && bottomConfirmed) {
+                // Keep the established viewport-stability stop rule. The Via-specific
+                // fallback below addresses containers that accept a scroll without moving
+                // the WebView; Chrome keeps its original target selection and behavior.
+                if (unchangedPasses >= BROWSER_BOTTOM_STABLE_PASSES) {
                     ShouterDiagnostics.record(
                         service,
                         "SCROLL",
@@ -221,8 +201,6 @@ class AutoFollowController(
         val acceptedActions: Int,
         val fingerprint: String,
         val hasScrollableTarget: Boolean,
-        val isAtBottom: Boolean? = null,
-        val noForwardScrollPossible: Boolean = false
     )
 
     private fun scanWindow(
@@ -297,7 +275,8 @@ class AutoFollowController(
 
     private fun scrollBrowserContainers(
         packageName: String,
-        retainedRoot: AccessibilityNodeInfo
+        retainedRoot: AccessibilityNodeInfo,
+        viaTryOuterContainer: Boolean = false
     ): BrowserScrollPass? {
         val scan = scanWindow(
             packageName,
@@ -319,11 +298,13 @@ class AutoFollowController(
             } else {
                 scan.targets.sortedByDescending(::visibleArea)
             }
-            val position = browserScrollPositions[packageName]
-            if (position != null && position.second > 0) {
-                isAtBottom = position.first >= position.second
-            }
-            for (target in ordered) {
+            val viaTargets = if (packageName == "mark.via.gp" && viaTryOuterContainer) {
+                ordered.filterNot(::isWebView).ifEmpty { ordered }
+            } else ordered
+            val targetsToTry = if (packageName == "mark.via.gp" && !viaTryOuterContainer) {
+                ordered.filter(::isWebView).ifEmpty { ordered }
+            } else viaTargets
+            for (target in targetsToTry) {
                 try {
                     if (target.isVisibleToUser && target.isEnabled &&
                         target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
@@ -341,9 +322,7 @@ class AutoFollowController(
         return BrowserScrollPass(
             acceptedActions,
             scan.visibleContentFingerprint,
-            scan.targets.isNotEmpty(),
-            isAtBottom,
-            noForwardScrollPossible = acceptedActions == 0
+            scan.targets.isNotEmpty()
         )
     }
 
