@@ -12,9 +12,9 @@ import android.view.accessibility.AccessibilityWindowInfo
 /**
  * Event-driven scrolling for browser conversations.
  *
- * Browser scrolling is deliberately one-shot: a content-change event may cause
- * one scroll action, but it never starts a repeating timer. Native ChatGPT keeps
- * its generation-gated follow behavior.
+ * Browser scrolling repeats aggressively after a content-change event and
+ * stops only after the visible viewport has remained unchanged across checks.
+ * Native ChatGPT keeps its existing generation-gated follow behavior.
  */
 class AutoFollowController(
     private val service: AccessibilityService
@@ -70,8 +70,10 @@ class AutoFollowController(
             var previousFingerprint: String? = null
 
             override fun run() {
-                browserTasks.remove(packageName)
-                if (!isEnabled()) return
+                if (!isEnabled()) {
+                    if (browserTasks[packageName] === this) browserTasks.remove(packageName)
+                    return
+                }
 
                 attempts += 1
                 val pass = scrollBrowserContainers(packageName)
@@ -100,6 +102,7 @@ class AutoFollowController(
                         "SCROLL",
                         "BOTTOM REACHED · browser viewport unchanged for $unchangedPasses checks after $attempts passes · $packageName"
                     )
+                    if (browserTasks[packageName] === this) browserTasks.remove(packageName)
                     return
                 }
 
@@ -109,6 +112,7 @@ class AutoFollowController(
                         "SCROLL",
                         "Browser scroll stopped without bottom confirmation after $attempts passes · $packageName"
                     )
+                    if (browserTasks[packageName] === this) browserTasks.remove(packageName)
                     return
                 }
 
