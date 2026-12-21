@@ -126,7 +126,9 @@ class AutoFollowController(
                 // Chrome retains its existing viewport-stability behavior. Via does not
                 // use unchanged viewport fingerprints as a bottom signal because that
                 // produced a false positive before the response's final command.
-                if (unchangedPasses >= BROWSER_BOTTOM_STABLE_PASSES) {
+                if (packageName != "mark.via.gp" &&
+                    unchangedPasses >= BROWSER_BOTTOM_STABLE_PASSES
+                ) {
                     ShouterDiagnostics.record(
                         service,
                         "SCROLL",
