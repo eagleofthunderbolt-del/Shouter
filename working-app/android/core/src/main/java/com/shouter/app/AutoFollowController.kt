@@ -72,7 +72,6 @@ class AutoFollowController(
         val task = object : Runnable {
             var attempts = 0
             var unchangedPasses = 0
-            var noForwardScrollPasses = 0
             var previousFingerprint: String? = null
 
             override fun run() {
@@ -98,7 +97,6 @@ class AutoFollowController(
                     // A missing window or missing scroll target is not proof
                     // that the page reached its bottom.
                     unchangedPasses = 0
-                    noForwardScrollPasses = 0
                     previousFingerprint = null
                 } else {
                     val previous = previousFingerprint
@@ -108,7 +106,6 @@ class AutoFollowController(
                         unchangedPasses = 0
                     }
                     previousFingerprint = pass.fingerprint
-                    if (pass.noForwardScrollPossible) noForwardScrollPasses++ else noForwardScrollPasses = 0
                 }
 
                 // Keep the established viewport-stability stop rule. The Via-specific
