@@ -75,8 +75,11 @@ class AutoFollowController(
 
                 attempts += 1
                 val pass = scrollBrowserContainers(packageName)
-                if (pass == null) {
-                    unchangedPasses++
+                if (pass == null || !pass.hasScrollableTarget) {
+                    // A missing window or missing scroll target is not proof
+                    // that the page reached its bottom.
+                    unchangedPasses = 0
+                    previousFingerprint = null
                 } else {
                     val previous = previousFingerprint
                     if (previous != null && previous == pass.fingerprint) {
@@ -167,7 +170,8 @@ class AutoFollowController(
 
     private data class BrowserScrollPass(
         val acceptedActions: Int,
-        val fingerprint: String
+        val fingerprint: String,
+        val hasScrollableTarget: Boolean
     )
 
     private fun scanWindow(packageName: String): WindowScan? {
@@ -249,7 +253,11 @@ class AutoFollowController(
         } finally {
             releaseAll(scan.targets)
         }
-        return BrowserScrollPass(acceptedActions, scan.visibleContentFingerprint)
+        return BrowserScrollPass(
+            acceptedActions,
+            scan.visibleContentFingerprint,
+            scan.targets.isNotEmpty()
+        )
     }
 
     private fun scroll(targets: MutableList<AccessibilityNodeInfo>): Boolean {
