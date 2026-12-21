@@ -75,6 +75,7 @@ class AutoFollowController(
             var unchangedPasses = 0
             var noAcceptedPasses = 0
             var previousFingerprint: String? = null
+            var postGenerationScrollAttempts = 0
 
             override fun run() {
                 if (!isEnabled()) {
@@ -109,11 +110,17 @@ class AutoFollowController(
                 // An unchanged viewport during generation is not evidence of the bottom.
                 if (generating) {
                     unchangedPasses = 0
+                    postGenerationScrollAttempts = 0
                     previousFingerprint = null
                 } else if (pass == null || !pass.hasScrollableTarget) {
                     unchangedPasses = 0
                     previousFingerprint = null
                 } else {
+                    // Do not interpret an initially unchanged viewport as the bottom.
+                    // Generation may have finished before the first scheduled swipe.
+                    if (packageName == "mark.via.gp" && pass.acceptedActions > 0) {
+                        postGenerationScrollAttempts++
+                    }
                     val previous = previousFingerprint
                     if (previous != null && previous == pass.fingerprint) {
                         unchangedPasses++
@@ -123,12 +130,16 @@ class AutoFollowController(
                     previousFingerprint = pass.fingerprint
                 }
 
-                // Chrome retains its existing viewport-stability behavior. Via does not
-                // use unchanged viewport fingerprints as a bottom signal because that
-                // produced a false positive before the response's final command.
-                if (packageName != "mark.via.gp" &&
+                // Chrome retains its existing viewport-stability behavior. Via may
+                // confirm the bottom only after at least two post-generation scroll
+                // attempts, so a fast response cannot be mistaken for an untouched
+                // viewport before the first swipe has had a chance to run.
+                val viaBottomConfirmed = packageName == "mark.via.gp" &&
+                    postGenerationScrollAttempts >= VIA_MIN_POST_GENERATION_SCROLL_ATTEMPTS &&
                     unchangedPasses >= BROWSER_BOTTOM_STABLE_PASSES
-                ) {
+                val chromeBottomConfirmed = packageName != "mark.via.gp" &&
+                    unchangedPasses >= BROWSER_BOTTOM_STABLE_PASSES
+                if (viaBottomConfirmed || chromeBottomConfirmed) {
                     ShouterDiagnostics.record(
                         service,
                         "SCROLL",
@@ -476,6 +487,7 @@ class AutoFollowController(
         const val BROWSER_CATCH_UP_INTERVAL_MS = 280L
         const val BROWSER_SWIPE_DURATION_MS = 160L
         const val BROWSER_BOTTOM_STABLE_PASSES = 3
+        const val VIA_MIN_POST_GENERATION_SCROLL_ATTEMPTS = 2
         const val BROWSER_MAX_PASSES = 40
         const val BROWSER_MAX_SCAN_NODES = 700
         const val NATIVE_FOLLOW_INTERVAL_MS = 200L
