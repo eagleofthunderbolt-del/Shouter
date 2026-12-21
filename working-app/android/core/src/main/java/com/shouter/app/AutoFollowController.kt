@@ -72,6 +72,7 @@ class AutoFollowController(
         val task = object : Runnable {
             var attempts = 0
             var unchangedPasses = 0
+            var noAcceptedPasses = 0
             var previousFingerprint: String? = null
 
             override fun run() {
@@ -93,9 +94,16 @@ class AutoFollowController(
                     retainedRoot,
                     viaTryOuterContainer = packageName == "mark.via.gp" && unchangedPasses >= 1
                 )
-                if (pass == null || !pass.hasScrollableTarget) {
-                    // A missing window or missing scroll target is not proof
-                    // that the page reached its bottom.
+                if (packageName == "mark.via.gp") {
+                    // Via can expose a browser-shell container that accepts scroll actions
+                    // while the actual page remains stationary. Never call that "bottom".
+                    // Keep issuing page-scroll actions through the full bounded pass window.
+                    if (pass == null || pass.acceptedActions == 0) {
+                        noAcceptedPasses++
+                    } else {
+                        noAcceptedPasses = 0
+                    }
+                } else if (pass == null || !pass.hasScrollableTarget) {
                     unchangedPasses = 0
                     previousFingerprint = null
                 } else {
@@ -108,10 +116,12 @@ class AutoFollowController(
                     previousFingerprint = pass.fingerprint
                 }
 
-                // Keep the established viewport-stability stop rule. The Via-specific
-                // fallback below addresses containers that accept a scroll without moving
-                // the WebView; Chrome keeps its original target selection and behavior.
-                if (unchangedPasses >= BROWSER_BOTTOM_STABLE_PASSES) {
+                // Chrome retains its existing viewport-stability behavior. Via does not
+                // use unchanged viewport fingerprints as a bottom signal because that
+                // produced a false positive before the response's final command.
+                if (packageName != "mark.via.gp" &&
+                    unchangedPasses >= BROWSER_BOTTOM_STABLE_PASSES
+                ) {
                     ShouterDiagnostics.record(
                         service,
                         "SCROLL",
@@ -125,7 +135,11 @@ class AutoFollowController(
                     ShouterDiagnostics.record(
                         service,
                         "SCROLL",
-                        "Browser scroll stopped without bottom confirmation after $attempts passes · $packageName"
+                        if (packageName == "mark.via.gp") {
+                            "Via scroll pass limit reached after $attempts passes · bottom not verified · no-accept passes=$noAcceptedPasses"
+                        } else {
+                            "Browser scroll stopped without bottom confirmation after $attempts passes · $packageName"
+                        }
                     )
                     finishBrowserTask(packageName, this)
                     return
@@ -307,7 +321,10 @@ class AutoFollowController(
                         target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
                     ) {
                         acceptedActions++
-                        break
+                        // Chrome's original behavior: stop at the first accepted target.
+                        // Via tries every exposed scroll container because its outer shell
+                        // may accept the action without moving the embedded page.
+                        if (packageName != "mark.via.gp") break
                     }
                 } catch (_: RuntimeException) {
                     // Ignore a container that disappeared during the action.
