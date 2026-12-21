@@ -108,7 +108,12 @@ class AutoFollowController(
                 // when the viewport did not move. Compare visible response
                 // text and its screen bounds across passes; only call the
                 // bottom after the viewport has stopped changing repeatedly.
-                if (unchangedPasses >= BROWSER_BOTTOM_STABLE_PASSES) {
+                // Via can expose an outer browser container that accepts scroll
+                // actions while the page itself stays still. For Via, stable text
+                // alone is not enough: require the primary WebView to report its
+                // actual scroll range at the bottom.
+                val bottomConfirmed = packageName != "mark.via.gp" || pass?.isAtBottom == true
+                if (unchangedPasses >= BROWSER_BOTTOM_STABLE_PASSES && bottomConfirmed) {
                     ShouterDiagnostics.record(
                         service,
                         "SCROLL",
@@ -194,7 +199,8 @@ class AutoFollowController(
     private data class BrowserScrollPass(
         val acceptedActions: Int,
         val fingerprint: String,
-        val hasScrollableTarget: Boolean
+        val hasScrollableTarget: Boolean,
+        val isAtBottom: Boolean? = null
     )
 
     private fun scanWindow(
@@ -278,10 +284,27 @@ class AutoFollowController(
             retainedRoot = retainedRoot
         ) ?: return null
         var acceptedActions = 0
+        var isAtBottom: Boolean? = null
         try {
-            // Try the largest page container first, then nested scrollable
-            // surfaces only when the earlier container rejects the action.
-            val ordered = scan.targets.sortedByDescending(::visibleArea)
+            // Via renders page content in a WebView. Prefer that page surface
+            // over the larger browser shell, which can accept scroll actions
+            // without moving the actual webpage.
+            val ordered = if (packageName == "mark.via.gp") {
+                scan.targets.sortedWith(
+                    compareByDescending<AccessibilityNodeInfo> { isWebView(it) }
+                        .thenByDescending(::visibleArea)
+                )
+            } else {
+                scan.targets.sortedByDescending(::visibleArea)
+            }
+            if (packageName == "mark.via.gp") {
+                val primary = ordered.firstOrNull()
+                if (primary != null) {
+                    val maxY = try { primary.maxScrollY } catch (_: RuntimeException) { 0 }
+                    val currentY = try { primary.scrollY } catch (_: RuntimeException) { 0 }
+                    if (maxY > 0) isAtBottom = currentY >= maxY
+                }
+            }
             for (target in ordered) {
                 try {
                     if (target.isVisibleToUser && target.isEnabled &&
@@ -300,7 +323,8 @@ class AutoFollowController(
         return BrowserScrollPass(
             acceptedActions,
             scan.visibleContentFingerprint,
-            scan.targets.isNotEmpty()
+            scan.targets.isNotEmpty(),
+            isAtBottom
         )
     }
 
@@ -351,6 +375,9 @@ class AutoFollowController(
         }
         return selected
     }
+
+    private fun isWebView(node: AccessibilityNodeInfo): Boolean =
+        node.className?.toString()?.contains("WebView", ignoreCase = true) == true
 
     private fun visibleArea(node: AccessibilityNodeInfo): Long {
         val bounds = android.graphics.Rect()
