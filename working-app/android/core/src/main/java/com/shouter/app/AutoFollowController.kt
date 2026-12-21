@@ -180,7 +180,8 @@ class AutoFollowController(
 
     private fun scanWindow(
         packageName: String,
-        includeVisibleFingerprint: Boolean = false
+        includeVisibleFingerprint: Boolean = false,
+        maxNodes: Int = MAX_NODES
     ): WindowScan? {
         val root = obtainLargestAppWindow(packageName) ?: return null
         var generating = false
@@ -189,7 +190,7 @@ class AutoFollowController(
         var visited = 0
 
         fun visit(node: AccessibilityNodeInfo) {
-            if (visited++ >= MAX_NODES) return
+            if (visited++ >= maxNodes) return
             try {
                 val label = listOfNotNull(
                     node.text?.toString(),
@@ -239,7 +240,11 @@ class AutoFollowController(
     }
 
     private fun scrollBrowserContainers(packageName: String): BrowserScrollPass? {
-        val scan = scanWindow(packageName, includeVisibleFingerprint = true) ?: return null
+        val scan = scanWindow(
+            packageName,
+            includeVisibleFingerprint = true,
+            maxNodes = BROWSER_MAX_SCAN_NODES
+        ) ?: return null
         var acceptedActions = 0
         try {
             // Try the largest page container first, then nested scrollable
@@ -343,9 +348,10 @@ class AutoFollowController(
     private companion object {
         const val MAX_NODES = 2500
         const val BROWSER_LAYOUT_SETTLE_MS = 100L
-        const val BROWSER_REPEAT_INTERVAL_MS = 55L
+        const val BROWSER_REPEAT_INTERVAL_MS = 250L
         const val BROWSER_BOTTOM_STABLE_PASSES = 3
-        const val BROWSER_MAX_PASSES = 160
+        const val BROWSER_MAX_PASSES = 40
+        const val BROWSER_MAX_SCAN_NODES = 700
         const val NATIVE_FOLLOW_INTERVAL_MS = 200L
         const val NATIVE_GENERATION_END_GRACE_MS = 2_000L
         val ACTIVE_GENERATION_LABELS = listOf(
