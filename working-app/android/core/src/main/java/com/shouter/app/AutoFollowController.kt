@@ -95,15 +95,21 @@ class AutoFollowController(
                     retainedRoot,
                     viaTryOuterContainer = packageName == "mark.via.gp" && unchangedPasses >= 1
                 )
+                val generating = pass?.generating == true
                 if (packageName == "mark.via.gp") {
                     // Via can expose a browser-shell container that accepts scroll actions
                     // while the actual page remains stationary. Never call that "bottom".
-                    // Keep issuing page-scroll actions through the full bounded pass window.
                     if (pass == null || pass.acceptedActions == 0) {
                         noAcceptedPasses++
                     } else {
                         noAcceptedPasses = 0
                     }
+                }
+
+                // An unchanged viewport during generation is not evidence of the bottom.
+                if (generating) {
+                    unchangedPasses = 0
+                    previousFingerprint = null
                 } else if (pass == null || !pass.hasScrollableTarget) {
                     unchangedPasses = 0
                     previousFingerprint = null
@@ -120,9 +126,7 @@ class AutoFollowController(
                 // Chrome retains its existing viewport-stability behavior. Via does not
                 // use unchanged viewport fingerprints as a bottom signal because that
                 // produced a false positive before the response's final command.
-                if (packageName != "mark.via.gp" &&
-                    unchangedPasses >= BROWSER_BOTTOM_STABLE_PASSES
-                ) {
+                if (unchangedPasses >= BROWSER_BOTTOM_STABLE_PASSES) {
                     ShouterDiagnostics.record(
                         service,
                         "SCROLL",
@@ -147,7 +151,11 @@ class AutoFollowController(
                 }
 
                 browserTasks[packageName] = this
-                handler.postDelayed(this, BROWSER_REPEAT_INTERVAL_MS)
+                // Follow faster while text is streaming, then allow the final layout to settle.
+                handler.postDelayed(
+                    this,
+                    if (generating) BROWSER_GENERATING_INTERVAL_MS else BROWSER_CATCH_UP_INTERVAL_MS
+                )
             }
         }
 
@@ -212,6 +220,7 @@ class AutoFollowController(
     private data class BrowserScrollPass(
         val acceptedActions: Int,
         val fingerprint: String,
+        val generating: Boolean,
         val hasScrollableTarget: Boolean,
     )
 
@@ -335,6 +344,7 @@ class AutoFollowController(
             return BrowserScrollPass(
                 acceptedActions,
                 scan.visibleContentFingerprint,
+                scan.generating,
                 scan.targets.isNotEmpty()
             )
         } finally {
@@ -460,8 +470,9 @@ class AutoFollowController(
         const val MAX_NODES = 2500
         const val BROWSER_LAYOUT_SETTLE_MS = 100L
         const val SEND_PRIORITY_RETRY_MS = 350L
-        const val BROWSER_REPEAT_INTERVAL_MS = 450L
-        const val BROWSER_SWIPE_DURATION_MS = 300L
+        const val BROWSER_GENERATING_INTERVAL_MS = 220L
+        const val BROWSER_CATCH_UP_INTERVAL_MS = 280L
+        const val BROWSER_SWIPE_DURATION_MS = 160L
         const val BROWSER_BOTTOM_STABLE_PASSES = 3
         const val BROWSER_MAX_PASSES = 40
         const val BROWSER_MAX_SCAN_NODES = 700
