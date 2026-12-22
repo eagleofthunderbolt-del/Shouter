@@ -135,7 +135,7 @@ internal class InternalBrowserCommandMonitor(
                     } else {
                         val command = parsed.firstOrNull { candidate ->
                             !isHandledOrInFlight(candidate.id) &&
-                                (retryAfterByCommand[candidate.id] ?: 0L) <= now
+                                retryAfter(candidate.id) <= now
                         }
                         if (command != null) {
                             record("DETECTED", "${command.type} UUID=${command.id} URL=${safeUrl(page.url)}")
@@ -225,7 +225,7 @@ internal class InternalBrowserCommandMonitor(
             if (!result.inserted) {
                 record("INSERT", "Text insertion FAILED · reason=${result.reason} · UUID=$commandId URL=${safeUrl(page.url)}")
                 if (result.reason == "target_not_visible" || result.reason == "target_missing_or_stale") {
-                    retryAfterByCommand[commandId] = System.currentTimeMillis() + INSERT_RETRY_BACKOFF_MS
+                    scheduleRetry(commandId)
                     record("RETRY", "Composer target was stale or not visible; same UUID paused before retry")
                 }
                 onStatus("Command detected, but text insertion failed (${result.reason}). Will retry after a short pause.")
@@ -332,6 +332,22 @@ internal class InternalBrowserCommandMonitor(
             .apply()
     }
 
+    private fun retryAfter(id: String): Long = maxOf(
+        retryAfterByCommand[id] ?: 0L,
+        prefs.getLong(RETRY_AFTER_PREFIX + id, 0L)
+    )
+
+    private fun scheduleRetry(id: String) {
+        val until = System.currentTimeMillis() + INSERT_RETRY_BACKOFF_MS
+        retryAfterByCommand[id] = until
+        prefs.edit().putLong(RETRY_AFTER_PREFIX + id, until).apply()
+    }
+
+    private fun clearRetry(id: String) {
+        retryAfterByCommand.remove(id)
+        prefs.edit().remove(RETRY_AFTER_PREFIX + id).apply()
+    }
+
     private fun isHandledOrInFlight(id: String): Boolean = synchronized(HANDLED_LOCK) {
         if (id in readIds(HANDLED_IDS_KEY)) return@synchronized true
         val now = System.currentTimeMillis()
@@ -365,6 +381,7 @@ internal class InternalBrowserCommandMonitor(
         val inFlight = readInFlight().filterKeys { it != id }
         val handled = readIds(HANDLED_IDS_KEY).toMutableList()
         if (succeeded && id !in handled) handled.add(id)
+        if (succeeded) clearRetry(id)
         prefs.edit()
             .putString(
                 IN_FLIGHT_IDS_KEY,
@@ -470,6 +487,7 @@ internal class InternalBrowserCommandMonitor(
         const val IN_FLIGHT_IDS_KEY = "internal_browser_in_flight_ids"
         const val PENDING_SEND_IDS_KEY = "internal_browser_pending_send_ids"
         const val PENDING_SEND_URL_PREFIX = "internal_browser_pending_send_url_"
+        const val RETRY_AFTER_PREFIX = "internal_browser_retry_after_"
         const val IN_FLIGHT_TTL_MS = 30_000L
         val SEND_LABELS = setOf("send", "send message", "send prompt", "submit")
         val HANDLED_LOCK = Any()
