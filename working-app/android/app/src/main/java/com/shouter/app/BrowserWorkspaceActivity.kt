@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -18,6 +19,7 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.GridLayout
 import android.widget.ScrollView
@@ -25,6 +27,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
  * Multi-panel workspace for isolated browser profiles.
@@ -103,12 +107,6 @@ class BrowserWorkspaceActivity : Activity() {
         }
         topRow.addView(text("SHOUTER BROWSER WORKSPACE", 10f, accentColor, true),
             LinearLayout.LayoutParams(0, -2, 1f))
-        topRow.addView(actionButton("Log", false) {
-            showInternalBrowserDiagnostics()
-        }, LinearLayout.LayoutParams(dp(58), dp(36)).apply { rightMargin = dp(4) })
-        topRow.addView(actionButton("Copy diagnostics", false) {
-            copyInternalBrowserDiagnostics()
-        }, LinearLayout.LayoutParams(dp(116), dp(36)).apply { rightMargin = dp(6) })
         topBarToggle = actionButton("⌃", false) { toggleTopBar() }.apply {
             contentDescription = "Collapse workspace top bar"
         }
@@ -187,31 +185,34 @@ class BrowserWorkspaceActivity : Activity() {
         refreshPanelLayout()
     }
 
-    private fun showInternalBrowserDiagnostics() {
-        val report = InternalBrowserDiagnostics.read(this).ifBlank { "No internal browser events recorded." }
+    private fun showBrowserDiagnostics(panel: Panel) {
+        val report = InternalBrowserDiagnostics.read(this, panel.profile.id)
+            .ifBlank { "No events recorded for this browser yet." }
         AlertDialog.Builder(this)
-            .setTitle("Internal browser diagnostics")
+            .setTitle("${panel.profile.label} · browser log")
             .setMessage(report)
-            .setPositiveButton("Copy") { _, _ -> copyInternalBrowserDiagnostics() }
-            .setNeutralButton("Clear") { _, _ ->
-                InternalBrowserDiagnostics.clear(this)
-                Toast.makeText(this, "Internal browser diagnostics cleared.", Toast.LENGTH_SHORT).show()
+            .setPositiveButton("Copy this browser's log") { _, _ -> copyBrowserDiagnostics(panel) }
+            .setNeutralButton("Clear this browser's log") { _, _ ->
+                InternalBrowserDiagnostics.clear(this, panel.profile.id)
+                Toast.makeText(this, "${panel.profile.label} log cleared.", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Close", null)
             .show()
     }
 
-    private fun copyInternalBrowserDiagnostics() {
+    private fun copyBrowserDiagnostics(panel: Panel) {
         val report = buildString {
-            appendLine("SHOUTER INTERNAL BROWSER DIAGNOSTICS")
+            appendLine("SHOUTER BROWSER DIAGNOSTICS")
+            appendLine("Browser: ${panel.profile.label}")
+            appendLine("Profile: ${panel.profile.id}")
             appendLine("Captured: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date()))
             appendLine()
-            append(InternalBrowserDiagnostics.read(this@BrowserWorkspaceActivity)
-                .ifBlank { "No internal browser events recorded." })
+            append(InternalBrowserDiagnostics.read(this@BrowserWorkspaceActivity, panel.profile.id)
+                .ifBlank { "No events recorded for this browser yet." })
         }
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("Shouter internal browser diagnostics", report))
-        Toast.makeText(this, "Internal browser diagnostics copied.", Toast.LENGTH_LONG).show()
+        clipboard.setPrimaryClip(ClipData.newPlainText("${panel.profile.label} browser diagnostics", report))
+        Toast.makeText(this, "${panel.profile.label} log copied.", Toast.LENGTH_LONG).show()
     }
     private fun toggleTopBar() {
         topBarCollapsed = !topBarCollapsed
@@ -275,19 +276,92 @@ class BrowserWorkspaceActivity : Activity() {
     }
     private fun addBrowser() {
         val sites = AiChatbotCatalog.sites
-        val choices = (sites.map { "${it.name}  ·  ${it.description}" } + "Custom website…").toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Choose an AI chatbot")
-            .setItems(choices) { _, which ->
-                if (which == sites.size) {
-                    addCustomWebsite()
-                } else {
-                    val site = sites[which]
-                    createBrowserPanel(site.name, site.url)
-                }
-            }
+        val grid = GridLayout(this).apply {
+            columnCount = 4
+            useDefaultMargins = false
+            alignmentMode = GridLayout.ALIGN_BOUNDS
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Choose an AI")
+            .setView(grid)
             .setNegativeButton("Cancel", null)
-            .show()
+            .create()
+
+        sites.forEach { site ->
+            val tile = LinearLayout(this).apply {
+                gravity = Gravity.CENTER
+                background = rounded(surfaceColor, dp(12), borderColor)
+                contentDescription = site.name
+                isClickable = true
+                isFocusable = true
+            }
+            val logo = ImageView(this).apply {
+                contentDescription = site.name
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setImageResource(android.R.drawable.ic_menu_search)
+            }
+            tile.addView(logo, LinearLayout.LayoutParams(dp(42), dp(42)))
+            tile.setOnClickListener {
+                dialog.dismiss()
+                createBrowserPanel(site.name, site.url)
+            }
+            grid.addView(tile, logoTileParams())
+            loadAiLogo(site.url, logo)
+        }
+
+        val customTile = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            background = rounded(raisedColor, dp(12), borderColor)
+            contentDescription = "Custom website"
+            isClickable = true
+            isFocusable = true
+        }
+        customTile.addView(ImageView(this).apply {
+            contentDescription = "Add custom website"
+            setImageResource(android.R.drawable.ic_menu_add)
+            imageTintList = android.content.res.ColorStateList.valueOf(textColor)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }, LinearLayout.LayoutParams(dp(42), dp(42)))
+        customTile.setOnClickListener {
+            dialog.dismiss()
+            addCustomWebsite()
+        }
+        grid.addView(customTile, logoTileParams())
+        dialog.show()
+    }
+
+    private fun logoTileParams() = GridLayout.LayoutParams(
+        GridLayout.spec(GridLayout.UNDEFINED, 1f),
+        GridLayout.spec(GridLayout.UNDEFINED, 1f)
+    ).apply {
+        width = 0
+        height = dp(76)
+        setMargins(dp(4), dp(4), dp(4), dp(4))
+    }
+
+    private fun loadAiLogo(siteUrl: String, target: ImageView) {
+        val host = Uri.parse(siteUrl).host ?: return
+        target.tag = host
+        Thread {
+            var connection: HttpURLConnection? = null
+            try {
+                val logoUrl = URL("https://www.google.com/s2/favicons?domain=${Uri.encode(host)}&sz=128")
+                connection = (logoUrl.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                    instanceFollowRedirects = true
+                }
+                val bitmap = connection.inputStream.use { BitmapFactory.decodeStream(it) }
+                if (bitmap != null) runOnUiThread {
+                    if (target.tag == host) target.setImageBitmap(bitmap)
+                }
+            } catch (_: Exception) {
+                // Keep the neutral built-in fallback icon if a favicon is unavailable.
+            } finally {
+                connection?.disconnect()
+            }
+        }.apply { isDaemon = true }.start()
     }
 
     private fun addCustomWebsite() {
@@ -366,9 +440,9 @@ class BrowserWorkspaceActivity : Activity() {
         val addressRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(address, LinearLayout.LayoutParams(0, dp(44), 1f))
+            addView(address, LinearLayout.LayoutParams(0, dp(36), 1f))
             addView(actionButton("Go", true) { navigate(panel) },
-                LinearLayout.LayoutParams(dp(62), dp(44)).apply { leftMargin = dp(6) })
+                LinearLayout.LayoutParams(dp(48), dp(36)).apply { leftMargin = dp(5) })
         }
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -382,6 +456,12 @@ class BrowserWorkspaceActivity : Activity() {
         }, equalButton())
         nav.addView(iconButton(android.R.drawable.ic_popup_sync, "Refresh") { panel.webView?.reload() }, equalButton())
         nav.addView(iconButton(android.R.drawable.ic_menu_view, "Understand page", primary = true) { inspectPage(panel) }, equalButton())
+        nav.addView(iconButton(android.R.drawable.ic_menu_info_details, "This browser's diagnostics") {
+            showBrowserDiagnostics(panel)
+        }, equalButton())
+        nav.addView(iconButton(android.R.drawable.ic_menu_save, "Copy this browser's diagnostics") {
+            copyBrowserDiagnostics(panel)
+        }, equalButton())
 
         val status = text("Page interpreter ready", 11f, mutedColor)
         webView.settings.apply {
@@ -462,7 +542,7 @@ class BrowserWorkspaceActivity : Activity() {
         expandedOrder.remove(panel.profile.id)
         expandedOrder.add(panel.profile.id)
 
-        panel.monitor = InternalBrowserCommandMonitor(this, webView) { message ->
+        panel.monitor = InternalBrowserCommandMonitor(this, webView, panel.profile.id) { message ->
             runOnUiThread {
                 if (panel.webView === webView) {
                     status.text = message
@@ -762,9 +842,13 @@ class BrowserWorkspaceActivity : Activity() {
             imageTintList = android.content.res.ColorStateList.valueOf(
                 if (primary) if (dark) Color.rgb(24, 22, 18) else Color.WHITE else textColor
             )
-            background = rounded(if (primary) accentColor else raisedColor, dp(10), if (primary) accentColor else borderColor)
-            setPadding(dp(7), dp(7), dp(7), dp(7))
-            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            background = rounded(if (primary) accentColor else raisedColor, dp(8), if (primary) accentColor else borderColor)
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            minimumWidth = 0
+            minimumHeight = 0
+            minWidth = 0
+            minHeight = 0
             setOnClickListener { action() }
         }
 
@@ -785,7 +869,7 @@ class BrowserWorkspaceActivity : Activity() {
         setStroke(dp(1), stroke)
     }
     private fun matchWrap() = LinearLayout.LayoutParams(-1, -2)
-    private fun equalButton() = LinearLayout.LayoutParams(0, dp(38), 1f).apply { rightMargin = dp(4) }
+    private fun equalButton() = LinearLayout.LayoutParams(0, dp(32), 1f).apply { rightMargin = dp(3) }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     companion object {
