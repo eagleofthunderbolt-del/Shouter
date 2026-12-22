@@ -1,0 +1,294 @@
+package com.shouter.app
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.webkit.WebView
+
+/**
+ * Watches the page DOM, not Android accessibility events, for Shouter commands.
+ * UUIDs are reserved while an action is running and committed only after success,
+ * so a failed composer/send attempt can be retried by a later poll.
+ */
+internal class InternalBrowserCommandMonitor(
+    private val context: Context,
+    private val webView: WebView,
+    private val onStatus: (String) -> Unit
+) {
+    private val handler = Handler(Looper.getMainLooper())
+    private val prefs = context.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
+    private var active = false
+
+    private val pollRunnable: Runnable = object : Runnable {
+        override fun run() {
+            if (!active) return
+            if (!prefs.getBoolean(ShouterState.SHOUTER_ENABLED, true)) {
+                stop()
+                return
+            }
+            BrowserAutomationEngine.inspect(webView) { page ->
+                if (!active) return@inspect
+                val command = page?.visibleText
+                    ?.lineSequence()
+                    ?.mapNotNull(CommandParser::parse)
+                    ?.distinctBy { it.id }
+                    ?.firstOrNull { candidate -> !isHandledOrInFlight(candidate.id) }
+                if (command != null && page != null) handle(command, page)
+                if (active) handler.postDelayed(pollRunnable, POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    fun start() {
+        if (active) return
+        active = true
+        handler.removeCallbacks(pollRunnable)
+        handler.post(pollRunnable)
+    }
+
+    fun stop() {
+        active = false
+        handler.removeCallbacks(pollRunnable)
+    }
+
+    private fun handle(command: ShouterCommand, page: BrowserPageModel) {
+        if (!reserve(command.id)) return
+        when (command.type) {
+            CommandType.IM_DEACTIVATING -> {
+                activateComposer(commandId = command.id, page = page) { succeeded -> finishAttempt(command.id, succeeded) }
+            }
+            CommandType.NOTIFY_BUT_CONTINUE -> {
+                notifyOwnerOnce(command.id, command.message.orEmpty())
+                activateComposer(commandId = command.id, page = page) { succeeded -> finishAttempt(command.id, succeeded) }
+            }
+            CommandType.NOTIFY_OWNER -> {
+                notifyOwnerOnce(command.id, command.message.orEmpty())
+                prefs.edit().putBoolean(ShouterState.SHOUTER_ENABLED, false).apply()
+                finishAttempt(command.id, true)
+                onStatus("Owner notified. Shouter automation is OFF.")
+                stop()
+            }
+        }
+    }
+
+    private fun activateComposer(commandId: String, page: BrowserPageModel, completion: (Boolean) -> Unit) {
+        if (pendingSendUrl(commandId) == page.url) {
+            attemptSend(commandId, page.url, completion)
+            return
+        }
+
+        val composerCandidates = page.controls.filter { control ->
+            if (!control.enabled || !control.editable) return@filter false
+            val description = (control.label + " " + control.placeholder).lowercase()
+            description.contains("message") || description.contains("prompt") ||
+                description.contains("chat") || description.contains("reply") ||
+                description.contains("ask")
+        }
+        if (composerCandidates.size != 1) {
+            onStatus("Command detected, but the page composer was not uniquely identified. Will retry.")
+            completion(false)
+            return
+        }
+
+        BrowserAutomationEngine.enterText(
+            webView,
+            composerCandidates.single().selector,
+            prefs.getString(
+                ShouterState.ACTIVATION_TEXT,
+                ShouterState.DEFAULT_ACTIVATION_TEXT
+            ).orEmpty()
+        ) { inserted ->
+            if (!inserted) {
+                onStatus("Command detected, but text insertion failed. Will retry.")
+                completion(false)
+                return@enterText
+            }
+            savePendingSend(commandId, page.url)
+            handler.postDelayed({
+                if (!active) {
+                    completion(false)
+                    return@postDelayed
+                }
+                attemptSend(commandId, page.url, completion)
+            }, SEND_REFRESH_DELAY_MS)
+        }
+    }
+
+    private fun attemptSend(commandId: String, expectedUrl: String, completion: (Boolean) -> Unit) {
+        BrowserAutomationEngine.inspect(webView) { refreshed ->
+            if (!active) {
+                // Activity pause is not evidence that the pending composer text vanished.
+                // Keep the URL marker so the next active poll retries Send without reinserting.
+                completion(false)
+                return@inspect
+            }
+            if (refreshed == null) {
+                onStatus("Page inspection is temporarily unavailable. Will retry Send detection.")
+                completion(false)
+                return@inspect
+            }
+            if (refreshed.url != expectedUrl) {
+                clearPendingSend(commandId)
+                onStatus("Page changed before Send could be confirmed. Will retry.")
+                completion(false)
+                return@inspect
+            }
+            val sendCandidates = refreshed.controls.filter { control ->
+                control.enabled &&
+                    (control.tag == "button" || control.role == "button") &&
+                    control.label.trim().lowercase() in SEND_LABELS
+            }
+            if (sendCandidates.size != 1) {
+                onStatus("Text is ready, but a unique Send control was not identified. Will retry Send detection.")
+                completion(false)
+                return@inspect
+            }
+            BrowserAutomationEngine.click(webView, sendCandidates.single().selector) { clicked ->
+                if (clicked) clearPendingSend(commandId)
+                onStatus(
+                    if (clicked) "Internal browser Send click dispatched."
+                    else "Internal browser Send click failed. Will retry Send detection."
+                )
+                completion(clicked)
+            }
+        }
+    }
+
+    private fun pendingSendUrl(id: String): String? =
+        prefs.getString(PENDING_SEND_URL_PREFIX + id, null)
+
+    private fun savePendingSend(id: String, url: String) = synchronized(HANDLED_LOCK) {
+        val ids = readIds(PENDING_SEND_IDS_KEY).filterNot { it == id } + id
+        prefs.edit()
+            .putString(PENDING_SEND_IDS_KEY, ids.takeLast(MAX_REMEMBERED_IDS).joinToString("\n"))
+            .putString(PENDING_SEND_URL_PREFIX + id, url)
+            .apply()
+    }
+
+    private fun clearPendingSend(id: String) = synchronized(HANDLED_LOCK) {
+        val ids = readIds(PENDING_SEND_IDS_KEY).filterNot { it == id }
+        prefs.edit()
+            .putString(PENDING_SEND_IDS_KEY, ids.joinToString("\n"))
+            .remove(PENDING_SEND_URL_PREFIX + id)
+            .apply()
+    }
+
+    private fun isHandledOrInFlight(id: String): Boolean = synchronized(HANDLED_LOCK) {
+        if (id in readIds(HANDLED_IDS_KEY)) return@synchronized true
+        val now = System.currentTimeMillis()
+        val inFlight = readInFlight().filterValues { now - it < IN_FLIGHT_TTL_MS }
+        if (id in inFlight) return@synchronized true
+        false
+    }
+
+    private fun reserve(id: String): Boolean = synchronized(HANDLED_LOCK) {
+        val handled = readIds(HANDLED_IDS_KEY)
+        val now = System.currentTimeMillis()
+        val inFlight = readInFlight().filterValues { now - it < IN_FLIGHT_TTL_MS }.toMutableMap()
+        if (id in handled || id in inFlight) {
+            prefs.edit().putString(
+                IN_FLIGHT_IDS_KEY,
+                inFlight.entries.joinToString("\n") { "${it.key}|${it.value}" }
+            ).apply()
+            false
+        } else {
+            inFlight[id] = now
+            prefs.edit().putString(
+                IN_FLIGHT_IDS_KEY,
+                inFlight.entries.toList().takeLast(MAX_REMEMBERED_IDS)
+                    .joinToString("\n") { "${it.key}|${it.value}" }
+            ).apply()
+            true
+        }
+    }
+
+    private fun finishAttempt(id: String, succeeded: Boolean) = synchronized(HANDLED_LOCK) {
+        val inFlight = readInFlight().filterKeys { it != id }
+        val handled = readIds(HANDLED_IDS_KEY).toMutableList()
+        if (succeeded && id !in handled) handled.add(id)
+        prefs.edit()
+            .putString(
+                IN_FLIGHT_IDS_KEY,
+                inFlight.entries.joinToString("\n") { "${it.key}|${it.value}" }
+            )
+            .putString(HANDLED_IDS_KEY, handled.takeLast(MAX_REMEMBERED_IDS).joinToString("\n"))
+            .apply()
+    }
+
+    private fun notifyOwnerOnce(id: String, message: String) {
+        val alreadyNotified = synchronized(HANDLED_LOCK) {
+            id in readIds(NOTIFIED_IDS_KEY)
+        }
+        if (alreadyNotified) return
+        // Notification IDs are stable, so a process restart between notify and
+        // persistence replaces the same notification rather than duplicating it.
+        notifyOwner(id, message)
+        markNotified(id)
+    }
+
+    private fun markNotified(id: String): Boolean = synchronized(HANDLED_LOCK) {
+        val notified = readIds(NOTIFIED_IDS_KEY)
+        if (id in notified) false else {
+            prefs.edit().putString(
+                NOTIFIED_IDS_KEY,
+                (notified + id).takeLast(MAX_REMEMBERED_IDS).joinToString("\n")
+            ).apply()
+            true
+        }
+    }
+
+    private fun readIds(key: String): List<String> =
+        prefs.getString(key, "").orEmpty().split('\n').filter(String::isNotBlank)
+
+    private fun readInFlight(): Map<String, Long> =
+        prefs.getString(IN_FLIGHT_IDS_KEY, "").orEmpty()
+            .lineSequence()
+            .mapNotNull { line ->
+                val separator = line.lastIndexOf('|')
+                if (separator <= 0) null
+                else {
+                    val id = line.substring(0, separator)
+                    val timestamp = line.substring(separator + 1).toLongOrNull()
+                    timestamp?.let { id to it }
+                }
+            }.toMap()
+
+
+    private fun notifyOwner(commandId: String, message: String) {
+        val channelId = "shouter_commands"
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(
+                NotificationChannel(channelId, "Shouter", NotificationManager.IMPORTANCE_DEFAULT)
+            )
+        }
+        val receivedAt = System.currentTimeMillis()
+        val notification = Notification.Builder(context, channelId)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Shouter")
+            .setContentText(message)
+            .setWhen(receivedAt)
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .build()
+        manager.notify(commandId.hashCode(), notification)
+    }
+
+    private companion object {
+        const val POLL_INTERVAL_MS = 1_500L
+        const val SEND_REFRESH_DELAY_MS = 700L
+        const val MAX_REMEMBERED_IDS = 500
+        const val HANDLED_IDS_KEY = "internal_browser_handled_ids"
+        const val NOTIFIED_IDS_KEY = "internal_browser_notified_ids"
+        const val IN_FLIGHT_IDS_KEY = "internal_browser_in_flight_ids"
+        const val PENDING_SEND_IDS_KEY = "internal_browser_pending_send_ids"
+        const val PENDING_SEND_URL_PREFIX = "internal_browser_pending_send_url_"
+        const val IN_FLIGHT_TTL_MS = 30_000L
+        val SEND_LABELS = setOf("send", "send message", "send prompt", "submit")
+        val HANDLED_LOCK = Any()
+    }
+}

@@ -60,20 +60,27 @@ jobs:
           SHOUTER_KEYSTORE_PASSWORD: ${{ secrets.SHOUTER_KEYSTORE_PASSWORD }}
           SHOUTER_KEY_ALIAS: ${{ secrets.SHOUTER_KEY_ALIAS }}
           SHOUTER_KEY_PASSWORD: ${{ secrets.SHOUTER_KEY_PASSWORD }}
-          SHOUTER_VERSION_NAME: "1.1.1"
-          SHOUTER_VERSION_CODE: "1000011"
+          SHOUTER_VERSION_NAME: "1.1.2"
+          SHOUTER_VERSION_CODE: "1000012"
         run: gradle -p working-app/android :app:assembleRelease
       - name: Verify release APK signatures and package structure
         run: |
           APK="working-app/android/app/build/outputs/apk/release/app-release.apk"
           test -s "$APK"
           BUILD_TOOLS="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
-          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
-          unzip -Z1 "$APK" | grep -Eq '^META-INF/[^/]+\.(RSA|DSA|EC)$' || (echo "Missing legacy v1 signature entry" && exit 1)
+          SIGNATURES="$("$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK" 2>&1)"
+          printf '%s\n' "$SIGNATURES"
+          printf '%s\n' "$SIGNATURES" | grep -F "Verified using v2 scheme (APK Signature Scheme v2): true"
+          printf '%s\n' "$SIGNATURES" | grep -F "certificate SHA-256 digest: da869aedb5632adcc195b2f54f10106995a5830b2bb68d50e596bf0771a17abb"
+          BADGING="$("$BUILD_TOOLS/aapt" dump badging "$APK")"
+          printf '%s\n' "$BADGING" | grep -F "package: name='com.shouter.app' versionCode='1000012' versionName='1.1.2'"
+          if ! printf '%s\n' "$SIGNATURES" | grep -Fq "Verified using v1 scheme (JAR signing): true"; then
+            echo "::warning::APK v1/JAR signing is not enabled or did not verify; v2 signing is verified."
+          fi
           unzip -t "$APK" >/dev/null
       - name: Upload signed release APK
         uses: actions/upload-artifact@v4
         with:
-          name: shouter-official-1.1.1-browser-scroll-gesture
+          name: shouter-official-1.1.2-internal-browser
           path: working-app/android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error

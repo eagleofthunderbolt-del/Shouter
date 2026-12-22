@@ -6,8 +6,8 @@ plugins {
 val releaseStoreFile = System.getenv("SHOUTER_KEYSTORE_FILE")
 val releaseStorePassword = System.getenv("SHOUTER_KEYSTORE_PASSWORD")
 val releaseKeyAlias = System.getenv("SHOUTER_KEY_ALIAS")
-val shouterVersionName = System.getenv("SHOUTER_VERSION_NAME") ?: "1.1.1"
-val shouterVersionCode = System.getenv("SHOUTER_VERSION_CODE")?.toIntOrNull() ?: 1000011
+val shouterVersionName = System.getenv("SHOUTER_VERSION_NAME") ?: "1.1.2"
+val shouterVersionCode = System.getenv("SHOUTER_VERSION_CODE")?.toIntOrNull() ?: 1000012
 
 val releaseKeyPassword = System.getenv("SHOUTER_KEY_PASSWORD")
     ?.takeIf { it.isNotBlank() }
@@ -61,6 +61,7 @@ android {
 
 dependencies {
     implementation("androidx.core:core:1.13.1")
+    implementation("androidx.webkit:webkit:1.9.0")
     implementation(project(":core"))
     implementation(project(":plugin-gpt-android"))
     implementation(project(":plugin-gpt-web"))

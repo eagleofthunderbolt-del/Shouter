@@ -8,6 +8,8 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name=".BrowserWorkspaceActivity" android:exported="false" />
+        <activity android:name=".BrowserManagerActivity" android:exported="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true">
