@@ -89,7 +89,7 @@ object ContextWindowRecovery {
         val normalized = visibleText.joinToString(" ")
             .lowercase(Locale.ROOT)
             .replace(Regex("\\s+"), " ")
-        return normalized.contains("continued from your past chat")
+        return normalized.contains("continued from")
     }
 
     /** Short diagnostic snapshot of visible labels related to continuation. */
