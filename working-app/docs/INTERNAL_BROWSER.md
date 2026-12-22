@@ -35,7 +35,10 @@ InternalBrowserCommandMonitor polls the local page model for Shouter command lin
 
 ## Workspace and lifecycle behavior
 
-- Expanded panels are currently stacked vertically in the workspace; arbitrary side-by-side resizing is not implemented.
+- Expanded panels are arranged in a two-column grid. On the target tablet, the panel height is sized so four panels can fit in a 2×2 view after the workspace top bar is collapsed; additional profiles continue below in the same grid. Physical-device confirmation is still required.
+- Each panel uses the available card height for its WebView instead of a fixed-height browser viewport. Touch gestures inside a WebView are kept within that browser so the workspace scroll container does not steal page scrolling.
+- The workspace heading and profile-management top bar can be collapsed independently. The address field and browser navigation controls remain inside each panel.
+- Back, forward, refresh, and page-understanding controls are icon-only, with accessibility descriptions for screen readers.
 - There is no software maximum for saved profiles or expanded panels. Each expanded panel owns a WebView, so device memory remains the practical constraint.
 - Collapsing a panel saves its current URL, stops its command monitor, and destroys the WebView. Cleanup deliberately avoids calling `WebViewCompat.getProfile()`: AndroidX documents that `ProfileStore.deleteProfile()` rejects profiles explicitly loaded through `getProfile()` or `getOrCreateProfile()`. WebView profile storage remains provider-managed.
 - Opening **Manage** first collapses every expanded panel. This releases WebViews before the manager attempts to delete a named profile.

@@ -14,7 +14,9 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.GridLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -35,8 +37,11 @@ class BrowserWorkspaceActivity : Activity() {
     private var mutedColor = Color.rgb(111, 105, 94)
     private var accentColor = Color.rgb(148, 117, 68)
     private var borderColor = Color.rgb(224, 216, 199)
-    private lateinit var panelList: LinearLayout
+    private lateinit var panelList: GridLayout
     private lateinit var emptyState: TextView
+    private lateinit var workspaceTopBar: LinearLayout
+    private lateinit var topBarToggle: Button
+    private var topBarCollapsed = false
     private val panels = linkedMapOf<String, Panel>()
     private val expandedOrder = mutableListOf<String>()
 
@@ -81,15 +86,26 @@ class BrowserWorkspaceActivity : Activity() {
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(18), dp(14), dp(24))
+            setPadding(dp(10), dp(8), dp(10), dp(12))
         }
         scroll.addView(content)
-        content.addView(text("SHOUTER BROWSER WORKSPACE", 11f, accentColor, true), matchWrap())
-        content.addView(text("Your browser panels", 27f, textColor, true), matchWrap().apply { topMargin = dp(5) })
-        content.addView(text(
-            "Each panel has its own login session. Add and open as many browser profiles as you need.",
-            13f, mutedColor
-        ), matchWrap().apply { topMargin = dp(5); bottomMargin = dp(12) })
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        topRow.addView(text("SHOUTER BROWSER WORKSPACE", 10f, accentColor, true),
+            LinearLayout.LayoutParams(0, -2, 1f))
+        topBarToggle = actionButton("⌃", false) { toggleTopBar() }.apply {
+            contentDescription = "Collapse workspace top bar"
+        }
+        topRow.addView(topBarToggle, LinearLayout.LayoutParams(dp(42), dp(36)))
+        content.addView(topRow, matchWrap())
+
+        workspaceTopBar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        workspaceTopBar.addView(text("Your browser panels", 21f, textColor, true), matchWrap())
+        workspaceTopBar.addView(text(
+            "Each panel has its own login session.", 12f, mutedColor
+        ), matchWrap().apply { topMargin = dp(3); bottomMargin = dp(8) })
 
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -106,7 +122,8 @@ class BrowserWorkspaceActivity : Activity() {
             }
             startActivity(android.content.Intent(this@BrowserWorkspaceActivity, BrowserManagerActivity::class.java))
         }, LinearLayout.LayoutParams(dp(104), dp(46)).apply { leftMargin = dp(8) })
-        content.addView(actions, matchWrap().apply { bottomMargin = dp(12) })
+        workspaceTopBar.addView(actions, matchWrap().apply { bottomMargin = dp(8) })
+        content.addView(workspaceTopBar, matchWrap())
 
         emptyState = text(
             "No browsers yet. Add a browser to create an independent website login.",
@@ -117,7 +134,11 @@ class BrowserWorkspaceActivity : Activity() {
             background = rounded(surfaceColor, dp(14), borderColor)
         }
         content.addView(emptyState, matchWrap())
-        panelList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panelList = GridLayout(this).apply {
+            columnCount = 2
+            useDefaultMargins = false
+            alignmentMode = GridLayout.ALIGN_BOUNDS
+        }
         content.addView(panelList, matchWrap())
         setContentView(scroll)
     }
@@ -135,9 +156,24 @@ class BrowserWorkspaceActivity : Activity() {
         header.addView(panel.toggle, LinearLayout.LayoutParams(dp(94), dp(40)))
         panel.card.addView(header, matchWrap())
         panel.body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        panel.card.addView(panel.body, matchWrap())
-        panelList.addView(panel.card, matchWrap().apply { bottomMargin = dp(10) })
+        panel.card.addView(panel.body, LinearLayout.LayoutParams(-1, 0, 1f))
+        val panelHeight = ((resources.displayMetrics.heightPixels / resources.displayMetrics.density).toInt() / 2 - 68).coerceAtLeast(300)
+        panelList.addView(panel.card, GridLayout.LayoutParams(
+            GridLayout.spec(GridLayout.UNDEFINED, 1f),
+            GridLayout.spec(GridLayout.UNDEFINED, 1f)
+        ).apply {
+            width = 0
+            height = dp(panelHeight)
+            setMargins(dp(4), dp(4), dp(4), dp(4))
+        })
         panels[profile.id] = panel
+    }
+
+    private fun toggleTopBar() {
+        topBarCollapsed = !topBarCollapsed
+        workspaceTopBar.visibility = if (topBarCollapsed) android.view.View.GONE else android.view.View.VISIBLE
+        topBarToggle.text = if (topBarCollapsed) "⌄" else "⌃"
+        topBarToggle.contentDescription = if (topBarCollapsed) "Expand workspace top bar" else "Collapse workspace top bar"
     }
 
     private fun updateEmptyState() {
@@ -245,15 +281,14 @@ class BrowserWorkspaceActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        nav.addView(actionButton("Back", false) {
+        nav.addView(iconButton(android.R.drawable.ic_media_previous, "Back") {
             panel.webView?.let { if (it.canGoBack()) it.goBack() }
         }, equalButton())
-        nav.addView(actionButton("Forward", false) {
+        nav.addView(iconButton(android.R.drawable.ic_media_next, "Forward") {
             panel.webView?.let { if (it.canGoForward()) it.goForward() }
         }, equalButton())
-        nav.addView(actionButton("Reload", false) { panel.webView?.reload() }, equalButton())
-        nav.addView(actionButton("Understand", true) { inspectPage(panel) },
-            LinearLayout.LayoutParams(0, dp(38), 1.35f))
+        nav.addView(iconButton(android.R.drawable.ic_popup_sync, "Refresh") { panel.webView?.reload() }, equalButton())
+        nav.addView(iconButton(android.R.drawable.ic_menu_view, "Understand page", primary = true) { inspectPage(panel) }, equalButton())
 
         val status = text("Page interpreter ready", 11f, mutedColor)
         webView.settings.apply {
@@ -314,8 +349,17 @@ class BrowserWorkspaceActivity : Activity() {
         panel.body.removeAllViews()
         panel.body.addView(addressRow, matchWrap().apply { topMargin = dp(10) })
         panel.body.addView(nav, matchWrap().apply { topMargin = dp(6) })
-        panel.body.addView(webView, LinearLayout.LayoutParams(-1, dp(360)).apply { topMargin = dp(6) })
-        panel.body.addView(status, matchWrap().apply { topMargin = dp(5) })
+        panel.body.addView(webView, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(5) })
+        panel.body.addView(status, matchWrap().apply { topMargin = dp(3) })
+        webView.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN,
+                android.view.MotionEvent.ACTION_MOVE -> view.parent?.requestDisallowInterceptTouchEvent(true)
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL -> view.parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            false
+        }
         panel.webView = webView
         panel.address = address
         panel.status = status
@@ -598,6 +642,19 @@ class BrowserWorkspaceActivity : Activity() {
             if (bold) setTypeface(typeface, Typeface.BOLD)
             includeFontPadding = true
         }
+    private fun iconButton(icon: Int, description: String, primary: Boolean = false, action: () -> Unit) =
+        ImageButton(this).apply {
+            contentDescription = description
+            setImageResource(icon)
+            imageTintList = android.content.res.ColorStateList.valueOf(
+                if (primary) if (dark) Color.rgb(24, 22, 18) else Color.WHITE else textColor
+            )
+            background = rounded(if (primary) accentColor else raisedColor, dp(10), if (primary) accentColor else borderColor)
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            setOnClickListener { action() }
+        }
+
     private fun actionButton(label: String, primary: Boolean, action: () -> Unit) =
         Button(this).apply {
             text = label
