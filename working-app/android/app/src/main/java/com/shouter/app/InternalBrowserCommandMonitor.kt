@@ -25,6 +25,8 @@ internal class InternalBrowserCommandMonitor(
     private var active = false
     private var pollCount = 0
     private var contextRecoveryStartedAt = 0L
+    private var contextRecoveryFailed = false
+    private var contextNewChatLookupAfter = 0L
     private var pendingContextCommand: ShouterCommand? = null
     private val retryAfterByCommand = mutableMapOf<String, Long>()
 
@@ -52,7 +54,7 @@ internal class InternalBrowserCommandMonitor(
                                 !isHandledOrInFlight(candidate.id)
                             }
                         }
-                        if (contextRecoveryStartedAt == 0L) {
+                        if (!contextRecoveryFailed && contextRecoveryStartedAt == 0L && now >= contextNewChatLookupAfter) {
                             val newChat = page.controls.firstOrNull { control ->
                                 control.enabled &&
                                     (control.tag == "button" || control.role == "button") &&
@@ -60,6 +62,7 @@ internal class InternalBrowserCommandMonitor(
                             }
                             if (newChat == null) {
                                 record("CONTEXT", "Context limit detected, but no unique visible New Chat control was found")
+                                contextNewChatLookupAfter = now + NEW_CHAT_LOOKUP_BACKOFF_MS
                                 onStatus("Context window is full, but the New Chat control could not be identified.")
                             } else {
                                 contextRecoveryStartedAt = now
@@ -79,9 +82,14 @@ internal class InternalBrowserCommandMonitor(
                         } else if (now - contextRecoveryStartedAt > CONTEXT_RECOVERY_TIMEOUT_MS) {
                             record("CONTEXT", "Continuation banner not detected before timeout; recovery stopped")
                             contextRecoveryStartedAt = 0L
+                            contextRecoveryFailed = true
                             pendingContextCommand = null
                             onStatus("New Chat recovery could not be confirmed. No command was sent.")
                         }
+                    } else if (contextRecoveryFailed) {
+                        contextRecoveryFailed = false
+                        contextNewChatLookupAfter = 0L
+                        pendingContextCommand = null
                     } else if (contextRecoveryStartedAt != 0L) {
                         if (isContinuationBanner(page.visibleText)) {
                             record("CONTEXT", "Continuation banner confirmed; refreshing page before resuming command")
@@ -95,6 +103,7 @@ internal class InternalBrowserCommandMonitor(
                         } else if (now - contextRecoveryStartedAt > CONTEXT_RECOVERY_TIMEOUT_MS) {
                             record("CONTEXT", "Continuation banner not detected before timeout; recovery stopped")
                             contextRecoveryStartedAt = 0L
+                            contextRecoveryFailed = true
                             pendingContextCommand = null
                             onStatus("New Chat recovery could not be confirmed. No command was sent.")
                         }
@@ -260,8 +269,7 @@ internal class InternalBrowserCommandMonitor(
 
     private fun isContinuationBanner(text: String): Boolean {
         val normalized = normalizeLabel(text)
-        return normalized.contains("continued from your past chat") ||
-            normalized.contains("continued from")
+        return normalized.contains("continued from your past chat")
     }
 
     private fun normalizeLabel(value: String): String =
@@ -401,6 +409,7 @@ internal class InternalBrowserCommandMonitor(
         const val SEND_REFRESH_DELAY_MS = 700L
         const val INSERT_RETRY_BACKOFF_MS = 8_000L
         const val CONTEXT_RECOVERY_TIMEOUT_MS = 45_000L
+        const val NEW_CHAT_LOOKUP_BACKOFF_MS = 5_000L
         val NEW_CHAT_LABELS = setOf("new chat", "start new chat", "start a new chat")
         val CONTEXT_LIMIT_PHRASES = listOf(
             "context window full",
