@@ -272,7 +272,7 @@ abstract class AccessibilityAppProfile(
                             )
                             rescheduled = true
                             scheduleGptAndroidSendCheck(
-                                service, context, windowId, originatingRoot, attempt + 1, onComplete
+                                context, windowId, originatingRoot, attempt + 1, onComplete
                             )
                         } else {
                             ShouterDiagnostics.record(
@@ -295,7 +295,7 @@ abstract class AccessibilityAppProfile(
                         if (!clicked && attempt < MAX_GPT_ANDROID_SEND_ATTEMPTS) {
                             rescheduled = true
                             scheduleGptAndroidSendCheck(
-                                service, context, windowId, originatingRoot, attempt + 1, onComplete
+                                context, windowId, originatingRoot, attempt + 1, onComplete
                             )
                         }
                     }
