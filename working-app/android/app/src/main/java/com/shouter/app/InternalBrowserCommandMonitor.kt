@@ -26,6 +26,7 @@ internal class InternalBrowserCommandMonitor(
     private var pollCount = 0
     private var contextRecoveryStartedAt = 0L
     private var contextRecoveryFailed = false
+    private var shouterControlPageLogged = false
     private var contextNewChatLookupAfter = 0L
     private var pendingContextCommand: ShouterCommand? = null
     private val retryAfterByCommand = mutableMapOf<String, Long>()
@@ -40,9 +41,16 @@ internal class InternalBrowserCommandMonitor(
             }
             BrowserAutomationEngine.inspect(webView) { page ->
                 if (!active) return@inspect
-                if (page == null) {
+                if (page != null && isShouterControlConversation(page.url)) {
+                    if (!shouterControlPageLogged) {
+                        record("MONITOR", "Skipped Shouter control conversation; this page belongs to the user-facing layer")
+                        shouterControlPageLogged = true
+                    }
+                } else if (page == null) {
+                    shouterControlPageLogged = false
                     record("INSPECT", "Page snapshot unavailable")
                 } else {
+                    shouterControlPageLogged = false
                     val parsed = page.visibleText.lineSequence()
                         .mapNotNull(CommandParser::parse)
                         .distinctBy { it.id }
@@ -55,14 +63,39 @@ internal class InternalBrowserCommandMonitor(
                             }
                         }
                         if (!contextRecoveryFailed && contextRecoveryStartedAt == 0L && now >= contextNewChatLookupAfter) {
-                            val newChatCandidates = page.controls.filter { control ->
-                                control.enabled &&
-                                    (control.tag == "button" || control.role == "button") &&
-                                    normalizeLabel(control.label) in NEW_CHAT_LABELS
+                            val newChatCandidates = page.controls.mapNotNull { control ->
+                                if (!control.enabled ||
+                                    (control.tag != "button" && control.role !in setOf("button", "menuitem", "link") && control.tag != "a")
+                                ) return@mapNotNull null
+                                val label = normalizeLabel(control.label + " " + control.placeholder)
+                                val score = when {
+                                    label == "new chat" || label == "start new chat" ||
+                                        label == "start a new chat" -> 100
+                                    label.contains("new chat") -> 90
+                                    label.contains("new conversation") -> 85
+                                    label.contains("start new") || label.contains("start a new") -> 80
+                                    label.contains("new thread") || label.contains("new session") -> 70
+                                    else -> 0
+                                }
+                                if (score == 0) null else control to score
                             }
-                            val newChat = newChatCandidates.singleOrNull()
+                            val bestScore = newChatCandidates.maxOfOrNull { it.second } ?: 0
+                            val bestCandidates = newChatCandidates.filter { it.second == bestScore }
+                            val newChat = bestCandidates.singleOrNull()?.first
                             if (newChat == null) {
-                                record("CONTEXT", "Context limit detected, but no unique visible New Chat control was found")
+                                val visibleActions = page.controls
+                                    .filter { control ->
+                                        control.enabled &&
+                                            (control.tag == "button" || control.role in setOf("button", "menuitem", "link") || control.tag == "a")
+                                    }
+                                    .take(16)
+                                    .joinToString(" | ") { control ->
+                                        "${control.tag}/${control.role}:${normalizeLabel(control.label).take(48)}"
+                                    }
+                                record(
+                                    "CONTEXT",
+                                    "Context limit detected, but no unique visible New Chat control was found · action labels=${visibleActions.ifBlank { "none" }}"
+                                )
                                 contextNewChatLookupAfter = now + NEW_CHAT_LOOKUP_BACKOFF_MS
                                 onStatus("Context window is full, but the New Chat control could not be identified.")
                             } else {
@@ -96,8 +129,15 @@ internal class InternalBrowserCommandMonitor(
                         contextNewChatLookupAfter = 0L
                         pendingContextCommand = null
                     } else if (contextRecoveryStartedAt != 0L) {
-                        if (isContinuationBanner(page.visibleText)) {
-                            record("CONTEXT", "Continuation banner confirmed; refreshing page before resuming command")
+                        if (isContinuationBanner(page.visibleText) || hasReadyComposer(page)) {
+                            record(
+                                "CONTEXT",
+                                if (isContinuationBanner(page.visibleText)) {
+                                    "Continuation banner confirmed; resuming command"
+                                } else {
+                                    "Context notice cleared and a ready composer appeared after New Chat; resuming command"
+                                }
+                            )
                             contextRecoveryStartedAt = 0L
                             val pending = pendingContextCommand
                             pendingContextCommand = null
@@ -115,7 +155,7 @@ internal class InternalBrowserCommandMonitor(
                     } else {
                         val command = parsed.firstOrNull { candidate ->
                             !isHandledOrInFlight(candidate.id) &&
-                                (retryAfterByCommand[candidate.id] ?: 0L) <= now
+                                retryAfter(candidate.id) <= now
                         }
                         if (command != null) {
                             record("DETECTED", "${command.type} UUID=${command.id} URL=${safeUrl(page.url)}")
@@ -205,7 +245,7 @@ internal class InternalBrowserCommandMonitor(
             if (!result.inserted) {
                 record("INSERT", "Text insertion FAILED · reason=${result.reason} · UUID=$commandId URL=${safeUrl(page.url)}")
                 if (result.reason == "target_not_visible" || result.reason == "target_missing_or_stale") {
-                    retryAfterByCommand[commandId] = System.currentTimeMillis() + INSERT_RETRY_BACKOFF_MS
+                    scheduleRetry(commandId)
                     record("RETRY", "Composer target was stale or not visible; same UUID paused before retry")
                 }
                 onStatus("Command detected, but text insertion failed (${result.reason}). Will retry after a short pause.")
@@ -267,18 +307,45 @@ internal class InternalBrowserCommandMonitor(
         }
     }
 
+    /**
+     * The Shouter GPT conversation is the user's control surface, not an AI
+     * target. Never parse commands or run page automation inside that page.
+     */
+    private fun isShouterControlConversation(rawUrl: String): Boolean = try {
+        android.net.Uri.parse(rawUrl).pathSegments.any { segment ->
+            segment.equals("shouter", ignoreCase = true) ||
+                (segment.startsWith("g-", ignoreCase = true) &&
+                    segment.endsWith("-shouter", ignoreCase = true))
+        }
+    } catch (_: Exception) {
+        false
+    }
+
     private fun isContextLimitNotice(text: String): Boolean {
         val normalized = normalizeLabel(text)
-        return CONTEXT_LIMIT_PHRASES.any { phrase -> normalized.contains(phrase) }
+        return CONTEXT_LIMIT_PHRASES.any { phrase -> normalized.contains(normalizeLabel(phrase)) }
     }
+
+    private fun hasReadyComposer(page: BrowserPageModel): Boolean =
+        page.controls.any { control ->
+            if (!control.enabled || !control.editable) return@any false
+            val descriptor = normalizeLabel(control.label + " " + control.placeholder)
+            descriptor.contains("message") || descriptor.contains("prompt") ||
+                descriptor.contains("ask") || descriptor.contains("reply") ||
+                descriptor.contains("chat")
+        }
 
     private fun isContinuationBanner(text: String): Boolean {
         val normalized = normalizeLabel(text)
-        return normalized.contains("continued from your past chat")
+        return normalized.contains("continued from") ||
+            normalized.contains("continuing from") ||
+            normalized.contains("past conversation") ||
+            normalized.contains("previous conversation") ||
+            normalized.contains("new chat started")
     }
 
     private fun normalizeLabel(value: String): String =
-        value.lowercase().replace(Regex("\\s+"), " ").trim()
+        value.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim().replace(Regex("\\s+"), " ")
 
     private fun pendingSendUrl(id: String): String? =
         prefs.getString(PENDING_SEND_URL_PREFIX + id, null)
@@ -297,6 +364,22 @@ internal class InternalBrowserCommandMonitor(
             .putString(PENDING_SEND_IDS_KEY, ids.joinToString("\n"))
             .remove(PENDING_SEND_URL_PREFIX + id)
             .apply()
+    }
+
+    private fun retryAfter(id: String): Long = maxOf(
+        retryAfterByCommand[id] ?: 0L,
+        prefs.getLong(RETRY_AFTER_PREFIX + id, 0L)
+    )
+
+    private fun scheduleRetry(id: String) {
+        val until = System.currentTimeMillis() + INSERT_RETRY_BACKOFF_MS
+        retryAfterByCommand[id] = until
+        prefs.edit().putLong(RETRY_AFTER_PREFIX + id, until).apply()
+    }
+
+    private fun clearRetry(id: String) {
+        retryAfterByCommand.remove(id)
+        prefs.edit().remove(RETRY_AFTER_PREFIX + id).apply()
     }
 
     private fun isHandledOrInFlight(id: String): Boolean = synchronized(HANDLED_LOCK) {
@@ -332,6 +415,15 @@ internal class InternalBrowserCommandMonitor(
         val inFlight = readInFlight().filterKeys { it != id }
         val handled = readIds(HANDLED_IDS_KEY).toMutableList()
         if (succeeded && id !in handled) handled.add(id)
+        if (succeeded) {
+            clearRetry(id)
+        } else {
+            // Every failed attempt gets the same persistent backoff. This covers
+            // ambiguous composer/Send lookups as well as stale DOM selectors, so
+            // one visible UUID cannot monopolize every 1.5-second monitor poll.
+            scheduleRetry(id)
+            record("RETRY", "Failed internal-browser attempt paused for ${INSERT_RETRY_BACKOFF_MS / 1000}s · UUID=$id")
+        }
         prefs.edit()
             .putString(
                 IN_FLIGHT_IDS_KEY,
@@ -423,7 +515,13 @@ internal class InternalBrowserCommandMonitor(
             "context length exceeded",
             "this conversation is too long",
             "conversation is too long",
-            "start a new chat"
+            "conversation is full",
+            "chat is too long",
+            "maximum conversation length",
+            "you have reached the maximum",
+            "you've reached the maximum",
+            "start a new chat",
+            "start a new conversation"
         )
         const val MAX_REMEMBERED_IDS = 500
         const val HANDLED_IDS_KEY = "internal_browser_handled_ids"
@@ -431,6 +529,7 @@ internal class InternalBrowserCommandMonitor(
         const val IN_FLIGHT_IDS_KEY = "internal_browser_in_flight_ids"
         const val PENDING_SEND_IDS_KEY = "internal_browser_pending_send_ids"
         const val PENDING_SEND_URL_PREFIX = "internal_browser_pending_send_url_"
+        const val RETRY_AFTER_PREFIX = "internal_browser_retry_after_"
         const val IN_FLIGHT_TTL_MS = 30_000L
         val SEND_LABELS = setOf("send", "send message", "send prompt", "submit")
         val HANDLED_LOCK = Any()

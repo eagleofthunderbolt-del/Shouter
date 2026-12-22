@@ -52,16 +52,21 @@ class BrowserWorkspaceActivity : Activity() {
     private var focusedPanelId: String? = null
     private val panels = linkedMapOf<String, Panel>()
     private val expandedOrder = mutableListOf<String>()
+    private val hiddenChromePanelIds = mutableSetOf<String>()
 
     private inner class Panel(var profile: BrowserProfile) {
         lateinit var card: LinearLayout
         lateinit var body: LinearLayout
         lateinit var toggle: Button
         lateinit var focusButton: Button
+        lateinit var chromeToggle: Button
         var webView: WebView? = null
         var address: EditText? = null
+        var addressRow: LinearLayout? = null
+        var navRow: LinearLayout? = null
         var status: TextView? = null
         var monitor: InternalBrowserCommandMonitor? = null
+        var chromeHidden = false
         var expanded = false
     }
 
@@ -78,6 +83,8 @@ class BrowserWorkspaceActivity : Activity() {
             return
         }
         buildShell()
+        hiddenChromePanelIds.clear()
+        hiddenChromePanelIds.addAll(savedInstanceState?.getStringArrayList(STATE_HIDDEN).orEmpty())
         BrowserProfileRepository.profiles(this).forEach { addPanel(it) }
         updateEmptyState()
         val restoreIds = savedInstanceState?.getStringArrayList(STATE_EXPANDED)
@@ -176,6 +183,15 @@ class BrowserWorkspaceActivity : Activity() {
         })
         panel.toggle = actionButton("Open", true) { togglePanel(profile.id) }
         header.addView(panel.toggle, LinearLayout.LayoutParams(dp(68), dp(38)).apply {
+            leftMargin = dp(4)
+        })
+        panel.chromeHidden = profile.id in hiddenChromePanelIds
+        panel.chromeToggle = actionButton(if (panel.chromeHidden) "Show" else "Hide", false) {
+            toggleBrowserChrome(profile.id)
+        }.apply {
+            contentDescription = if (panel.chromeHidden) "Show browser URL and toolbar" else "Hide browser URL and toolbar"
+        }
+        header.addView(panel.chromeToggle, LinearLayout.LayoutParams(dp(64), dp(38)).apply {
             leftMargin = dp(4)
         })
         panel.card.addView(header, matchWrap())
@@ -562,8 +578,11 @@ class BrowserWorkspaceActivity : Activity() {
         }
 
         panel.body.removeAllViews()
+        panel.addressRow = addressRow
+        panel.navRow = nav
         panel.body.addView(addressRow, matchWrap().apply { topMargin = dp(10) })
         panel.body.addView(nav, matchWrap().apply { topMargin = dp(6) })
+        applyBrowserChromeVisibility(panel)
         panel.body.addView(webView, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(5) })
         panel.body.addView(status, matchWrap().apply { topMargin = dp(3) })
         webView.setOnTouchListener { view, event ->
@@ -600,6 +619,25 @@ class BrowserWorkspaceActivity : Activity() {
         panel.monitor?.start()
     }
 
+    private fun toggleBrowserChrome(id: String) {
+        val panel = panels[id] ?: return
+        panel.chromeHidden = !panel.chromeHidden
+        if (panel.chromeHidden) hiddenChromePanelIds.add(id) else hiddenChromePanelIds.remove(id)
+        applyBrowserChromeVisibility(panel)
+    }
+
+    private fun applyBrowserChromeVisibility(panel: Panel) {
+        val visibility = if (panel.chromeHidden) android.view.View.GONE else android.view.View.VISIBLE
+        panel.addressRow?.visibility = visibility
+        panel.navRow?.visibility = visibility
+        panel.chromeToggle.text = if (panel.chromeHidden) "Show" else "Hide"
+        panel.chromeToggle.contentDescription = if (panel.chromeHidden) {
+            "Show browser URL and toolbar"
+        } else {
+            "Hide browser URL and toolbar"
+        }
+    }
+
     private fun collapsePanel(panel: Panel) {
         val webView = panel.webView ?: return
         panel.monitor?.stop()
@@ -612,6 +650,8 @@ class BrowserWorkspaceActivity : Activity() {
         panel.body.removeAllViews()
         panel.webView = null
         panel.address = null
+        panel.addressRow = null
+        panel.navRow = null
         panel.status = null
         panel.expanded = false
         panel.toggle.text = "Open"
@@ -635,6 +675,8 @@ class BrowserWorkspaceActivity : Activity() {
         panel.body.removeAllViews()
         panel.webView = null
         panel.address = null
+        panel.addressRow = null
+        panel.navRow = null
         panel.status = null
         panel.expanded = false
         panel.toggle.text = "Open"
@@ -818,6 +860,7 @@ class BrowserWorkspaceActivity : Activity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putStringArrayList(STATE_EXPANDED, ArrayList(expandedOrder))
+        outState.putStringArrayList(STATE_HIDDEN, ArrayList(hiddenChromePanelIds))
         outState.putString(STATE_FOCUSED, focusedPanelId)
         super.onSaveInstanceState(outState)
     }
@@ -915,6 +958,7 @@ class BrowserWorkspaceActivity : Activity() {
     companion object {
         const val EXTRA_PROFILE_ID = "com.shouter.app.extra.WORKSPACE_PROFILE_ID"
         private const val STATE_EXPANDED = "workspace_expanded_profiles"
+        private const val STATE_HIDDEN = "workspace_hidden_browser_chrome"
         private const val STATE_FOCUSED = "workspace_focused_profile"
     }
 }
