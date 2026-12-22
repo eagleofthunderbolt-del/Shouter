@@ -17,7 +17,7 @@ object ContextWindowRecovery {
         windowId: Int,
         onNewChatClicked: () -> Unit
     ): Boolean {
-        if (packageName != "com.openai.chatgpt" && packageName != "com.android.chrome" && packageName != "mark.via.gp") return false
+        if (packageName != "com.openai.chatgpt" && packageName != "com.android.chrome" && packageName != "mark.via.gp" && packageName != "agogo.browser") return false
         val key = "$packageName:$windowId"
         val notice = findContextLimitMessage(root)
         if (notice == null) {
