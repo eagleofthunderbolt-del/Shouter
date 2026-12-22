@@ -57,7 +57,7 @@ internal class InternalBrowserCommandMonitor(
                         if (!contextRecoveryFailed && contextRecoveryStartedAt == 0L && now >= contextNewChatLookupAfter) {
                             val newChatCandidates = page.controls.mapNotNull { control ->
                                 if (!control.enabled ||
-                                    (control.tag != "button" && control.role != "button" && control.tag != "a")
+                                    (control.tag != "button" && control.role !in setOf("button", "menuitem", "link") && control.tag != "a")
                                 ) return@mapNotNull null
                                 val label = normalizeLabel(control.label + " " + control.placeholder)
                                 val score = when {
@@ -109,8 +109,15 @@ internal class InternalBrowserCommandMonitor(
                         contextNewChatLookupAfter = 0L
                         pendingContextCommand = null
                     } else if (contextRecoveryStartedAt != 0L) {
-                        if (isContinuationBanner(page.visibleText)) {
-                            record("CONTEXT", "Continuation banner confirmed; refreshing page before resuming command")
+                        if (isContinuationBanner(page.visibleText) || hasReadyComposer(page)) {
+                            record(
+                                "CONTEXT",
+                                if (isContinuationBanner(page.visibleText)) {
+                                    "Continuation banner confirmed; resuming command"
+                                } else {
+                                    "Context notice cleared and a ready composer appeared after New Chat; resuming command"
+                                }
+                            )
                             contextRecoveryStartedAt = 0L
                             val pending = pendingContextCommand
                             pendingContextCommand = null
@@ -282,8 +289,17 @@ internal class InternalBrowserCommandMonitor(
 
     private fun isContextLimitNotice(text: String): Boolean {
         val normalized = normalizeLabel(text)
-        return CONTEXT_LIMIT_PHRASES.any { phrase -> normalized.contains(phrase) }
+        return CONTEXT_LIMIT_PHRASES.any { phrase -> normalized.contains(normalizeLabel(phrase)) }
     }
+
+    private fun hasReadyComposer(page: BrowserPageModel): Boolean =
+        page.controls.any { control ->
+            if (!control.enabled || !control.editable) return@any false
+            val descriptor = normalizeLabel(control.label + " " + control.placeholder)
+            descriptor.contains("message") || descriptor.contains("prompt") ||
+                descriptor.contains("ask") || descriptor.contains("reply") ||
+                descriptor.contains("chat")
+        }
 
     private fun isContinuationBanner(text: String): Boolean {
         val normalized = normalizeLabel(text)
