@@ -79,7 +79,7 @@ internal class InternalBrowserCommandMonitor(
                                     )
                                 }
                             }
-                        } else if (now - contextRecoveryStartedAt > CONTEXT_RECOVERY_TIMEOUT_MS) {
+                        } else if (contextRecoveryStartedAt != 0L && now - contextRecoveryStartedAt > CONTEXT_RECOVERY_TIMEOUT_MS) {
                             record("CONTEXT", "Continuation banner not detected before timeout; recovery stopped")
                             contextRecoveryStartedAt = 0L
                             contextRecoveryFailed = true
