@@ -323,8 +323,9 @@ class ShouterAccessibilityService : AccessibilityService() {
                 recordAction("Command detected, but activation could not be sent · ${command.id}")
             }
             ActivationResult.PENDING -> {
-                ShouterDiagnostics.record(this, "ACTION", "Browser Send identification scheduled; waiting for refreshed accessibility tree · ${command.id}")
-                recordAction("Waiting for Chrome Send control · ${command.id}")
+                val target = if (profile.packageName == "com.openai.chatgpt") "GPT Android" else "browser"
+                ShouterDiagnostics.record(this, "ACTION", "$target Send check scheduled; waiting for refreshed accessibility tree · ${command.id}")
+                recordAction("Waiting for $target Send control · ${command.id}")
             }
         }
     }
