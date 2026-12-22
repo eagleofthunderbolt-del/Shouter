@@ -24,6 +24,9 @@ internal class InternalBrowserCommandMonitor(
     private val prefs = context.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
     private var active = false
     private var pollCount = 0
+    private var contextRecoveryStartedAt = 0L
+    private var pendingContextCommand: ShouterCommand? = null
+    private val retryAfterByCommand = mutableMapOf<String, Long>()
 
     private val pollRunnable: Runnable = object : Runnable {
         override fun run() {
@@ -42,17 +45,75 @@ internal class InternalBrowserCommandMonitor(
                         .mapNotNull(CommandParser::parse)
                         .distinctBy { it.id }
                         .toList()
-                    val command = parsed.firstOrNull { candidate -> !isHandledOrInFlight(candidate.id) }
-                    if (command != null) {
-                        record("DETECTED", "${command.type} UUID=${command.id} URL=${safeUrl(page.url)}")
-                        handle(command, page)
-                    } else if (pollCount++ % SCAN_LOG_EVERY == 0) {
-                        val markerLines = page.visibleText.lineSequence()
-                            .count { it.contains("Shouter-", ignoreCase = true) }
-                        record(
-                            "SCAN",
-                            "No new command · parsed=${parsed.size} markerLines=$markerLines chars=${page.visibleText.length} URL=${safeUrl(page.url)}"
-                        )
+                    val now = System.currentTimeMillis()
+                    if (isContextLimitNotice(page.visibleText)) {
+                        if (pendingContextCommand == null) {
+                            pendingContextCommand = parsed.firstOrNull { candidate ->
+                                !isHandledOrInFlight(candidate.id)
+                            }
+                        }
+                        if (contextRecoveryStartedAt == 0L) {
+                            val newChat = page.controls.firstOrNull { control ->
+                                control.enabled &&
+                                    (control.tag == "button" || control.role == "button") &&
+                                    normalizeLabel(control.label) in NEW_CHAT_LABELS
+                            }
+                            if (newChat == null) {
+                                record("CONTEXT", "Context limit detected, but no unique visible New Chat control was found")
+                                onStatus("Context window is full, but the New Chat control could not be identified.")
+                            } else {
+                                contextRecoveryStartedAt = now
+                                record("CONTEXT", "Context limit detected; clicking visible New Chat control")
+                                BrowserAutomationEngine.click(webView, newChat.selector) { clicked ->
+                                    record(
+                                        "CONTEXT",
+                                        if (clicked) "New Chat click dispatched; waiting for continuation banner"
+                                        else "New Chat click was rejected; waiting for page update before retry"
+                                    )
+                                    onStatus(
+                                        if (clicked) "Starting a new chat and waiting for continuation confirmation."
+                                        else "Could not click New Chat."
+                                    )
+                                }
+                            }
+                        } else if (now - contextRecoveryStartedAt > CONTEXT_RECOVERY_TIMEOUT_MS) {
+                            record("CONTEXT", "Continuation banner not detected before timeout; recovery stopped")
+                            contextRecoveryStartedAt = 0L
+                            pendingContextCommand = null
+                            onStatus("New Chat recovery could not be confirmed. No command was sent.")
+                        }
+                    } else if (contextRecoveryStartedAt != 0L) {
+                        if (isContinuationBanner(page.visibleText)) {
+                            record("CONTEXT", "Continuation banner confirmed; refreshing page before resuming command")
+                            contextRecoveryStartedAt = 0L
+                            val pending = pendingContextCommand
+                            pendingContextCommand = null
+                            if (pending != null && !isHandledOrInFlight(pending.id)) {
+                                record("DETECTED", "${pending.type} UUID=${pending.id} resumed after New Chat confirmation")
+                                handle(pending, page)
+                            }
+                        } else if (now - contextRecoveryStartedAt > CONTEXT_RECOVERY_TIMEOUT_MS) {
+                            record("CONTEXT", "Continuation banner not detected before timeout; recovery stopped")
+                            contextRecoveryStartedAt = 0L
+                            pendingContextCommand = null
+                            onStatus("New Chat recovery could not be confirmed. No command was sent.")
+                        }
+                    } else {
+                        val command = parsed.firstOrNull { candidate ->
+                            !isHandledOrInFlight(candidate.id) &&
+                                (retryAfterByCommand[candidate.id] ?: 0L) <= now
+                        }
+                        if (command != null) {
+                            record("DETECTED", "${command.type} UUID=${command.id} URL=${safeUrl(page.url)}")
+                            handle(command, page)
+                        } else if (pollCount++ % SCAN_LOG_EVERY == 0) {
+                            val markerLines = page.visibleText.lineSequence()
+                                .count { it.contains("Shouter-", ignoreCase = true) }
+                            record(
+                                "SCAN",
+                                "No new command · parsed=${parsed.size} markerLines=$markerLines chars=${page.visibleText.length} URL=${safeUrl(page.url)}"
+                            )
+                        }
                     }
                 }
                 if (active) handler.postDelayed(pollRunnable, POLL_INTERVAL_MS)
@@ -129,7 +190,11 @@ internal class InternalBrowserCommandMonitor(
         ) { result ->
             if (!result.inserted) {
                 record("INSERT", "Text insertion FAILED · reason=${result.reason} · UUID=$commandId URL=${safeUrl(page.url)}")
-                onStatus("Command detected, but text insertion failed (${result.reason}). Will retry.")
+                if (result.reason == "target_not_visible" || result.reason == "target_missing_or_stale") {
+                    retryAfterByCommand[commandId] = System.currentTimeMillis() + INSERT_RETRY_BACKOFF_MS
+                    record("RETRY", "Composer target was stale or not visible; same UUID paused before retry")
+                }
+                onStatus("Command detected, but text insertion failed (${result.reason}). Will retry after a short pause.")
                 completion(false)
                 return@enterText
             }
@@ -187,6 +252,20 @@ internal class InternalBrowserCommandMonitor(
             }
         }
     }
+
+    private fun isContextLimitNotice(text: String): Boolean {
+        val normalized = normalizeLabel(text)
+        return CONTEXT_LIMIT_PHRASES.any(normalized::contains)
+    }
+
+    private fun isContinuationBanner(text: String): Boolean {
+        val normalized = normalizeLabel(text)
+        return normalized.contains("continued from your past chat") ||
+            normalized.contains("continued from")
+    }
+
+    private fun normalizeLabel(value: String): String =
+        value.lowercase().replace(Regex("\\s+"), " ").trim()
 
     private fun pendingSendUrl(id: String): String? =
         prefs.getString(PENDING_SEND_URL_PREFIX + id, null)
