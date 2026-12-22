@@ -230,6 +230,12 @@ class MainActivity : Activity() {
         )
         addAction(
             toolsCard,
+            makeButton("Open browser workspace", true) {
+                startActivity(Intent(this@MainActivity, BrowserWorkspaceActivity::class.java))
+            }
+        )
+        addAction(
+            toolsCard,
             makeButton("Check for updates", true) { checkForUpdates() }
         )
         addAction(
