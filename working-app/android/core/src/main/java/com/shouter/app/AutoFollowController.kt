@@ -609,10 +609,10 @@ class AutoFollowController(
     }
 
     private companion object {
-        const val FOLLOW_INTERVAL_MS = 200L
-        const val BROWSER_SCROLL_INTERVAL_MS = 180L
-        const val MEDIUM_BROWSER_SCROLL_INTERVAL_MS = 150L
-        const val FAST_BROWSER_SCROLL_INTERVAL_MS = 120L
+        const val FOLLOW_INTERVAL_MS = 350L
+        const val BROWSER_SCROLL_INTERVAL_MS = 400L
+        const val MEDIUM_BROWSER_SCROLL_INTERVAL_MS = 320L
+        const val FAST_BROWSER_SCROLL_INTERVAL_MS = 260L
         const val MEDIUM_GROWTH_CHARS_PER_SECOND = 220.0
         const val FAST_GROWTH_CHARS_PER_SECOND = 450.0
         const val MAX_CATCH_UP_ACTIONS = 4
@@ -633,7 +633,7 @@ class AutoFollowController(
         const val MIN_RESPONSE_TEXT_CHARS = 24
         const val BOTTOM_DISCLAIMER_LABEL = "chatgpt can make mistakes. check important info."
         const val GENERATION_END_GRACE_MS = 2_000L
-        const val MAX_NODES = 2500
+        const val MAX_NODES = 1000
         const val CHROME_PACKAGE = "com.android.chrome"
         const val VIA_BROWSER_PACKAGE = "mark.via.gp"
         val BROWSER_PACKAGES = setOf(CHROME_PACKAGE, VIA_BROWSER_PACKAGE)
