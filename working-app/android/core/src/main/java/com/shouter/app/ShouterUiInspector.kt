@@ -10,7 +10,7 @@ import android.view.accessibility.AccessibilityNodeInfo
  * Reports are kept separately per accessibility window, then combined for the existing Copy UI Inspection button.
  */
 object ShouterUiInspector {
-    private const val MAX_VISITED = 2500
+    private const val MAX_VISITED = 1200
     private const val MAX_ROWS = 120
     private const val MAX_WINDOWS = 8
     private const val MIN_CAPTURE_INTERVAL_MS = 1_000L
@@ -78,8 +78,12 @@ object ShouterUiInspector {
 
             for (index in 0 until node.childCount) {
                 if (visited >= MAX_VISITED || rows.size >= MAX_ROWS) break
-                val child = node.getChild(index) ?: continue
-                visit(child, if (path.isEmpty()) index.toString() else "$path.$index", className)
+                val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
+                try {
+                    visit(child, if (path.isEmpty()) index.toString() else "$path.$index", className)
+                } finally {
+                    try { child.recycle() } catch (_: RuntimeException) { }
+                }
             }
         }
 

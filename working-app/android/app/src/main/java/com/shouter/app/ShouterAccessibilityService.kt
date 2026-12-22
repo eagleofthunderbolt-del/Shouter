@@ -142,7 +142,7 @@ class ShouterAccessibilityService : AccessibilityService() {
     }
 
     /** Wait for ChatGPT's continuation banner before sending anything. */
-    private fun attemptContextRecovery(profile: AppProfile, windowId: Int, retry: Int) {
+    private fun attemptContextRecovery(profile: AppProfile, windowId: Int, retry: Int, composerRetry: Int = 0) {
         if (activeInstance !== this || !isShouterEnabled()) return
         val root = findTargetWindow(windowId, profile.packageName)
         if (root == null) {
@@ -169,11 +169,30 @@ class ShouterAccessibilityService : AccessibilityService() {
             return
         }
 
+        // The continuation banner can render before ChatGPT restores its composer.
+        // Do not inject into the transition screen: wait for the native GPT composer.
+        // This is deliberately limited to GPT Android; browser recovery stays unchanged.
+        if (profile.packageName == "com.openai.chatgpt" && !hasEditableComposer(root)) {
+            root.recycle()
+            if (composerRetry < 20) {
+                if (composerRetry == 0) {
+                    ShouterDiagnostics.record(this, "CONTEXT", "Continuation confirmed; waiting for GPT Android composer")
+                }
+                Handler(Looper.getMainLooper()).postDelayed({
+                    attemptContextRecovery(profile, windowId, retry, composerRetry + 1)
+                }, 300L)
+            } else {
+                ShouterDiagnostics.record(this, "FAILURE", "GPT Android continuation banner appeared, but composer did not become available; activation was not inserted")
+                recordAction("New chat opened, but GPT Android composer was not ready")
+            }
+            return
+        }
+
         try {
             ShouterDiagnostics.record(
                 this,
                 "CONTEXT",
-                "Continuation banner visibly confirmed"
+                "Continuation banner visibly confirmed and target composer is ready"
             )
             val pending = pendingRecoveryCommands.remove(recoveryKey(profile.packageName, windowId)).orEmpty()
             if (pending.isNotEmpty()) {
@@ -204,9 +223,15 @@ class ShouterAccessibilityService : AccessibilityService() {
 
     /** True when the refreshed native ChatGPT window exposes an editable composer. */
     private fun hasEditableComposer(root: android.view.accessibility.AccessibilityNodeInfo): Boolean {
+        var visited = 0
+        val maxNodes = 800
+
         fun visit(node: android.view.accessibility.AccessibilityNodeInfo): Boolean {
+            if (visited >= maxNodes) return false
+            visited++
             if (node.isVisibleToUser && node.isEnabled && node.isEditable) return true
             for (index in 0 until node.childCount) {
+                if (visited >= maxNodes) break
                 val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
                 val found = try { visit(child) } finally { child.recycle() }
                 if (found) return true
