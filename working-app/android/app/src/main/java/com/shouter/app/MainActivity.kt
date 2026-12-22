@@ -45,7 +45,8 @@ class MainActivity : Activity() {
     private val uiInspectionApps = listOf(
         "GPT Android" to "com.openai.chatgpt",
         "GPT Web (Chrome)" to "com.android.chrome",
-        "GPT Web (Via Browser)" to "mark.via.gp"
+        "GPT Web (Via Browser)" to "mark.via.gp",
+        "Claude Android" to "com.anthropic.claude"
     )
     private lateinit var statusView: TextView
     private lateinit var detailView: TextView
@@ -208,7 +209,8 @@ class MainActivity : Activity() {
             Triple("ChatGPT app", "gpt_android", AppPluginRegistry.isEnabled(this, "gpt_android")),
             Triple("ChatGPT in Chrome", "gpt_web", AppPluginRegistry.isEnabled(this, "gpt_web")),
             Triple("ChatGPT in Via Browser", "via_browser", AppPluginRegistry.isEnabled(this, "via_browser")),
-            Triple("ChatGPT in Agogo Browser", "agogo_browser", AppPluginRegistry.isEnabled(this, "agogo_browser"))
+            Triple("ChatGPT in Agogo Browser", "agogo_browser", AppPluginRegistry.isEnabled(this, "agogo_browser")),
+            Triple("Claude app", "claude_android", AppPluginRegistry.isEnabled(this, "claude_android"))
         )
         appSwitches.forEachIndexed { index, item ->
             if (index > 0) addDivider(appsCard)
@@ -300,6 +302,7 @@ class MainActivity : Activity() {
         addCard(advancedContent, uiInspectionSection("ChatGPT in Chrome", "com.android.chrome"))
         addCard(advancedContent, uiInspectionSection("ChatGPT in Via Browser", "mark.via.gp"))
         addCard(advancedContent, uiInspectionSection("ChatGPT in Agogo Browser", "agogo.browser"))
+        addCard(advancedContent, uiInspectionSection("Claude Android", "com.anthropic.claude"))
 
         addSpace(advancedContent, 8)
         addAction(
@@ -690,6 +693,7 @@ class MainActivity : Activity() {
             "com.android.chrome" -> "No inspection captured yet. Open ChatGPT in Chrome while Shouter monitoring is running."
             "mark.via.gp" -> "No inspection captured yet. Open ChatGPT in Via Browser while Shouter monitoring is running."
             "agogo.browser" -> "No inspection captured yet. Open ChatGPT in Agogo Browser while Shouter monitoring is running."
+            "com.anthropic.claude" -> "No inspection captured yet. Open Claude Android while Shouter monitoring is running."
             else -> "No inspection captured for this app."
         }
         return buildString {
