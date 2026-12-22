@@ -14,6 +14,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.GridLayout
 import android.widget.ScrollView
@@ -280,14 +281,14 @@ class BrowserWorkspaceActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        nav.addView(iconButton("‹", "Back") {
+        nav.addView(iconButton(android.R.drawable.ic_media_previous, "Back") {
             panel.webView?.let { if (it.canGoBack()) it.goBack() }
         }, equalButton())
-        nav.addView(iconButton("›", "Forward") {
+        nav.addView(iconButton(android.R.drawable.ic_media_next, "Forward") {
             panel.webView?.let { if (it.canGoForward()) it.goForward() }
         }, equalButton())
-        nav.addView(iconButton("⟳", "Refresh") { panel.webView?.reload() }, equalButton())
-        nav.addView(iconButton("◎", "Understand page", primary = true) { inspectPage(panel) }, equalButton())
+        nav.addView(iconButton(android.R.drawable.ic_popup_sync, "Refresh") { panel.webView?.reload() }, equalButton())
+        nav.addView(iconButton(android.R.drawable.ic_menu_view, "Understand page", primary = true) { inspectPage(panel) }, equalButton())
 
         val status = text("Page interpreter ready", 11f, mutedColor)
         webView.settings.apply {
@@ -641,16 +642,16 @@ class BrowserWorkspaceActivity : Activity() {
             if (bold) setTypeface(typeface, Typeface.BOLD)
             includeFontPadding = true
         }
-    private fun iconButton(symbol: String, description: String, primary: Boolean = false, action: () -> Unit) =
-        Button(this).apply {
-            text = symbol
+    private fun iconButton(icon: Int, description: String, primary: Boolean = false, action: () -> Unit) =
+        ImageButton(this).apply {
             contentDescription = description
-            isAllCaps = false
-            textSize = 21f
-            setTextColor(if (primary) if (dark) Color.rgb(24, 22, 18) else Color.WHITE else textColor)
+            setImageResource(icon)
+            imageTintList = android.content.res.ColorStateList.valueOf(
+                if (primary) if (dark) Color.rgb(24, 22, 18) else Color.WHITE else textColor
+            )
             background = rounded(if (primary) accentColor else raisedColor, dp(10), if (primary) accentColor else borderColor)
-            minimumHeight = dp(38)
-            stateListAnimator = null
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
             setOnClickListener { action() }
         }
 
