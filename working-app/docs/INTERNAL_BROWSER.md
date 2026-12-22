@@ -35,7 +35,7 @@ InternalBrowserCommandMonitor polls the local page model for Shouter command lin
 
 ## Workspace and lifecycle behavior
 
-- Expanded panels are arranged in a two-column grid, so four browser panels are visible together when the screen has sufficient height; additional profiles continue below in the same grid.
+- Expanded panels are arranged in a two-column grid. On the target tablet, the panel height is sized so four panels can fit in a 2×2 view after the workspace top bar is collapsed; additional profiles continue below in the same grid. Physical-device confirmation is still required.
 - Each panel uses the available card height for its WebView instead of a fixed-height browser viewport. Touch gestures inside a WebView are kept within that browser so the workspace scroll container does not steal page scrolling.
 - The workspace heading and profile-management top bar can be collapsed independently. The address field and browser navigation controls remain inside each panel.
 - Back, forward, refresh, and page-understanding controls are icon-only, with accessibility descriptions for screen readers.
