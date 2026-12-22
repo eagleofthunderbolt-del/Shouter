@@ -253,6 +253,7 @@ internal class InternalBrowserCommandMonitor(
                 return@enterText
             }
             record("INSERT", "Activation text inserted · method=${result.reason} · UUID=$commandId URL=${safeUrl(page.url)}")
+            onStatus("Activation text inserted in the target AI. Preparing Send.")
             savePendingSend(commandId, page.url)
             handler.postDelayed({
                 if (!active) {
@@ -281,6 +282,16 @@ internal class InternalBrowserCommandMonitor(
             if (refreshed.url != expectedUrl) {
                 clearPendingSend(commandId)
                 onStatus("Page changed before Send could be confirmed. Will retry.")
+                completion(false)
+                return@inspect
+            }
+            // A context-limit notice outranks the ordinary Send path. Do not
+            // dispatch Send into a blocked/full conversation; let the monitor's
+            // context-recovery branch start New Chat and resume this UUID there.
+            if (isContextLimitNotice(refreshed.visibleText)) {
+                clearPendingSend(commandId)
+                record("CONTEXT", "Context window full before Send; pausing command for New Chat recovery · UUID=$commandId")
+                onStatus("Context window is full. New Chat recovery takes priority; Send is paused.")
                 completion(false)
                 return@inspect
             }
