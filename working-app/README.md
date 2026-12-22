@@ -53,3 +53,10 @@ This is an initial Android implementation, not a verified working integration ye
 - Handled UUIDs are held in memory while the service process is running. Failed commands are not retried automatically.
 
 Do not treat a successful build as proof that either target integration works. Test the actual ChatGPT Android app first, then ChatGPT in Chrome on the target tablet.
+
+
+## Internal browser workspace
+
+Shouter includes an optional internal browser workspace with independent named WebKit profiles. Add a popular AI chatbot from the built-in catalog or enter a custom HTTP/HTTPS address. Each profile has its own website session and can be reopened from the workspace. The browser reads and operates on page DOM locally; it does not use Android accessibility to inspect its own WebViews.
+
+The feature requires Android System WebView multi-profile support. If the provider lacks that capability, Shouter blocks the browser rather than mixing account sessions. Multiple panels are currently stacked vertically. See [the internal browser notes](docs/INTERNAL_BROWSER.md) for behavior and device-test requirements.
