@@ -756,7 +756,10 @@ class MainActivity : Activity() {
     }
 
     private fun buildDiagnosticsReport(): String = buildString {
+        val packageInfo = packageManager.getPackageInfo(packageName, 0)
         appendLine("SHOUTER DIAGNOSTICS")
+        appendLine("App version: ${packageInfo.versionName ?: "unknown"} (${packageInfo.longVersionCode})")
+        appendLine("GPT Android Send implementation: composer-anchor-v1")
         appendLine("Accessibility enabled: " + isShouterAccessibilityEnabled())
         val prefs = getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE)
         val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
