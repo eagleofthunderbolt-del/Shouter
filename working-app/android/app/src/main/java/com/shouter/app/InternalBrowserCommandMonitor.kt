@@ -125,14 +125,14 @@ internal class InternalBrowserCommandMonitor(
                 ShouterState.ACTIVATION_TEXT,
                 ShouterState.DEFAULT_ACTIVATION_TEXT
             ).orEmpty()
-        ) { inserted ->
-            if (!inserted) {
-                record("INSERT", "Text insertion FAILED · UUID=$commandId URL=${safeUrl(page.url)}")
-                onStatus("Command detected, but text insertion failed. Will retry.")
+        ) { result ->
+            if (!result.inserted) {
+                record("INSERT", "Text insertion FAILED · reason=${result.reason} · UUID=$commandId URL=${safeUrl(page.url)}")
+                onStatus("Command detected, but text insertion failed (${result.reason}). Will retry.")
                 completion(false)
                 return@enterText
             }
-            record("INSERT", "Activation text inserted · UUID=$commandId URL=${safeUrl(page.url)}")
+            record("INSERT", "Activation text inserted · method=${result.reason} · UUID=$commandId URL=${safeUrl(page.url)}")
             savePendingSend(commandId, page.url)
             handler.postDelayed({
                 if (!active) {
