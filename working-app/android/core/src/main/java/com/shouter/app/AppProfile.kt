@@ -212,13 +212,37 @@ abstract class AccessibilityAppProfile(
         Handler(Looper.getMainLooper()).postDelayed({
             var rescheduled = false
             try {
-                // Inspect the retained originating root directly. Do not refresh it
-                // through AccessibilityService or reacquire a different window.
-                // Child lookups remain scoped to this original ChatGPT window.
+                // Refresh the retained native ChatGPT root itself. This updates
+                // its accessibility snapshot without asking AccessibilityService
+                // for another window or changing the originating window identity.
+                val rootRefreshed = try {
+                    originatingRoot.refresh()
+                } catch (_: RuntimeException) {
+                    false
+                }
+                if (!rootRefreshed) {
+                    if (attempt < MAX_GPT_ANDROID_SEND_ATTEMPTS) {
+                        ShouterDiagnostics.record(
+                            context, "RETRY",
+                            "GPT Android retained window root not refreshed on check $attempt/$MAX_GPT_ANDROID_SEND_ATTEMPTS; retrying without reinserting text"
+                        )
+                        rescheduled = true
+                        scheduleGptAndroidSendCheck(
+                            context, windowId, originatingRoot, attempt + 1, onComplete
+                        )
+                    } else {
+                        ShouterDiagnostics.record(
+                            context, "FAILURE",
+                            "GPT Android retained window root could not be refreshed after $attempt checks; text was not reinserted"
+                        )
+                    }
+                    return@postDelayed
+                }
                 val freshRoot = AccessibilityNodeInfo.obtain(originatingRoot)
 
                 try {
-                    ShouterUiInspector.capture(context, freshRoot, packageName, windowId, force = true)
+                    // Send detection is functional, not a full diagnostic capture.
+                    // Avoid a second 2,500-node traversal on every delayed retry.
                     val labelledSend = findUniqueSendControl(freshRoot)
                     val usedGeometryFallback = labelledSend == null
                     val send = labelledSend ?: findChatGptAndroidSendControl(freshRoot)
@@ -295,6 +319,7 @@ abstract class AccessibilityAppProfile(
         val retainedRoot = AccessibilityNodeInfo.obtain(originatingRoot)
         Handler(Looper.getMainLooper()).postDelayed({
             try {
+                try { retainedRoot.refresh() } catch (_: RuntimeException) { }
                 val composer = findNode(retainedRoot) {
                     it.isEditable && it.isEnabled && it.isVisibleToUser
                 }
