@@ -746,8 +746,12 @@ class MainActivity : Activity() {
             appendLine("Last action: " + (action ?: "None"))
             append("Activity: $events events · $detections commands")
         }
-        diagnosticsView.text = ShouterDiagnostics.read(this).ifBlank {
-            "No diagnostic events recorded yet."
+        // Diagnostics can contain many entries and this view is hidden by
+        // default. Avoid rebuilding its text on every one-second status refresh.
+        if (diagnosticsView.isShown) {
+            diagnosticsView.text = ShouterDiagnostics.read(this).ifBlank {
+                "No diagnostic events recorded yet."
+            }
         }
     }
 
