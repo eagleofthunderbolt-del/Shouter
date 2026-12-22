@@ -17,6 +17,7 @@ import android.webkit.WebView
 internal class InternalBrowserCommandMonitor(
     private val context: Context,
     private val webView: WebView,
+    private val browserId: String,
     private val onStatus: (String) -> Unit
 ) {
     private val handler = Handler(Looper.getMainLooper())
@@ -308,7 +309,7 @@ internal class InternalBrowserCommandMonitor(
     }
 
     private fun record(stage: String, detail: String) {
-        InternalBrowserDiagnostics.record(context, stage, detail)
+        InternalBrowserDiagnostics.record(context, browserId, stage, detail)
     }
 
     private fun safeUrl(raw: String): String = try {
@@ -332,30 +333,32 @@ internal class InternalBrowserCommandMonitor(
 }
  
 /**
- * Separate, bounded diagnostics for internal WebView command monitoring.
+ * Bounded, isolated diagnostics for each internal browser profile.
  * Page text and activation-message contents are never stored.
  */
 internal object InternalBrowserDiagnostics {
     private const val PREFS = "shouter_internal_browser_diagnostics"
-    private const val EVENTS = "events"
+    private const val EVENTS_PREFIX = "events_"
     private const val MAX_EVENTS = 120
 
-    fun record(context: Context, stage: String, detail: String) {
+    fun record(context: Context, browserId: String, stage: String, detail: String) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val key = EVENTS_PREFIX + browserId
         val stamp = java.text.DateFormat.getTimeInstance().format(java.util.Date())
         synchronized(this) {
-            val existing = prefs.getString(EVENTS, "").orEmpty()
+            val existing = prefs.getString(key, "").orEmpty()
                 .lineSequence().filter(String::isNotBlank).toList()
             val next = (existing + "$stamp | $stage | $detail").takeLast(MAX_EVENTS)
-            prefs.edit().putString(EVENTS, next.joinToString("\n")).apply()
+            prefs.edit().putString(key, next.joinToString("\n")).apply()
         }
     }
 
-    fun read(context: Context): String =
+    fun read(context: Context, browserId: String): String =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(EVENTS, "").orEmpty()
+            .getString(EVENTS_PREFIX + browserId, "").orEmpty()
 
-    fun clear(context: Context) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(EVENTS).apply()
+    fun clear(context: Context, browserId: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().remove(EVENTS_PREFIX + browserId).apply()
     }
 }
