@@ -77,7 +77,7 @@ object ContextWindowRecovery {
      * accessibility nodes rather than one node containing the whole sentence.
      * Join visible labels before matching so a split banner is still detected.
      */
-    fun isContinuationChat(root: AccessibilityNodeInfo): Boolean {
+    fun isContinuationChat(root: AccessibilityNodeInfo, allowShortBanner: Boolean = false): Boolean {
         val visibleText = mutableListOf<String>()
         walk(root) { node ->
             if (!node.isVisibleToUser) return@walk
@@ -89,7 +89,11 @@ object ContextWindowRecovery {
         val normalized = visibleText.joinToString(" ")
             .lowercase(Locale.ROOT)
             .replace(Regex("\\s+"), " ")
-        return normalized.contains("continued from")
+        return if (allowShortBanner) {
+            normalized.contains("continued from")
+        } else {
+            normalized.contains("continued from your past chat")
+        }
     }
 
     /** Short diagnostic snapshot of visible labels related to continuation. */
