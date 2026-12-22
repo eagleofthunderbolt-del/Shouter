@@ -56,7 +56,7 @@ internal object BrowserAutomationEngine {
             }
             return parts.join(' > ');
           };
-          const selectorList = 'button,[role="button"],a,input,textarea,select,[contenteditable="true"],[role="textbox"]';
+          const selectorList = 'button,[role="button"],[role="menuitem"],[role="link"],a,input,textarea,select,[contenteditable="true"],[role="textbox"]';
           const controls = Array.from(document.querySelectorAll(selectorList))
             .filter(visible).slice(0, 320).map(el => ({
               tag: el.tagName.toLowerCase(),
