@@ -218,6 +218,7 @@ class BrowserWorkspaceActivity : Activity() {
         workspaceTopBar.visibility = if (topBarCollapsed) android.view.View.GONE else android.view.View.VISIBLE
         topBarToggle.text = if (topBarCollapsed) "⌄" else "⌃"
         topBarToggle.contentDescription = if (topBarCollapsed) "Expand workspace top bar" else "Collapse workspace top bar"
+        refreshPanelLayout()
     }
 
     private fun updateEmptyState() {
@@ -234,23 +235,27 @@ class BrowserWorkspaceActivity : Activity() {
         val ids = panels.keys.toList()
         if (focusedPanelId !in panels.keys) focusedPanelId = null
         val focused = focusedPanelId
-        val visibleCount = if (focused != null) 1 else ids.size
-        val columns = if (visibleCount <= 2) 1 else 2
+        val displayIds = if (focused != null) listOf(focused) else ids
+        val columns = if (displayIds.size <= 2) 1 else 2
         panelList.columnCount = columns
         panelList.removeAllViews()
         if (ids.isEmpty()) return
-        val rows = if (focused != null) 1 else (ids.size + columns - 1) / columns
+        val rows = (displayIds.size + columns - 1) / columns
         val screenHeightDp = (resources.displayMetrics.heightPixels / resources.displayMetrics.density).toInt()
         val topChrome = if (topBarCollapsed) 64 else 190
         val availableHeight = (screenHeightDp - topChrome - 24).coerceAtLeast(160)
         val cellHeight = (availableHeight / rows).coerceAtLeast(160)
-        ids.forEach { id ->
-            val panel = panels[id] ?: return@forEach
-            val isFocused = focused == id
-            panel.card.visibility = if (focused == null || isFocused) android.view.View.VISIBLE else android.view.View.GONE
+
+        panels.values.forEach { panel ->
+            val isFocused = focused == panel.profile.id
             panel.focusButton.isEnabled = panel.expanded
             panel.focusButton.text = if (isFocused) "Grid" else "Expand"
-            panel.focusButton.contentDescription = if (isFocused) "Return to browser grid" else "Expand ${panel.profile.label} browser"
+            panel.focusButton.contentDescription =
+                if (isFocused) "Return to browser grid" else "Expand ${panel.profile.label} browser"
+        }
+        displayIds.forEach { id ->
+            val panel = panels[id] ?: return@forEach
+            panel.card.visibility = android.view.View.VISIBLE
             panelList.addView(panel.card, GridLayout.LayoutParams(
                 GridLayout.spec(GridLayout.UNDEFINED, 1f),
                 GridLayout.spec(GridLayout.UNDEFINED, 1f)
