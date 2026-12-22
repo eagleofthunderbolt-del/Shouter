@@ -83,10 +83,10 @@ class BrowserWorkspaceActivity : Activity() {
             return
         }
         buildShell()
-        BrowserProfileRepository.profiles(this).forEach { addPanel(it) }
-        updateEmptyState()
         hiddenChromePanelIds.clear()
         hiddenChromePanelIds.addAll(savedInstanceState?.getStringArrayList(STATE_HIDDEN).orEmpty())
+        BrowserProfileRepository.profiles(this).forEach { addPanel(it) }
+        updateEmptyState()
         val restoreIds = savedInstanceState?.getStringArrayList(STATE_EXPANDED)
         val initialId = intent.getStringExtra(EXTRA_PROFILE_ID)
         val requested = restoreIds ?: listOfNotNull(initialId)
