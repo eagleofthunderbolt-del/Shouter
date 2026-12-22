@@ -22,22 +22,38 @@ internal class InternalBrowserCommandMonitor(
     private val handler = Handler(Looper.getMainLooper())
     private val prefs = context.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
     private var active = false
+    private var pollCount = 0
 
     private val pollRunnable: Runnable = object : Runnable {
         override fun run() {
             if (!active) return
             if (!prefs.getBoolean(ShouterState.SHOUTER_ENABLED, true)) {
+                record("MONITOR", "Stopped because global Shouter monitoring is OFF")
                 stop()
                 return
             }
             BrowserAutomationEngine.inspect(webView) { page ->
                 if (!active) return@inspect
-                val command = page?.visibleText
-                    ?.lineSequence()
-                    ?.mapNotNull(CommandParser::parse)
-                    ?.distinctBy { it.id }
-                    ?.firstOrNull { candidate -> !isHandledOrInFlight(candidate.id) }
-                if (command != null && page != null) handle(command, page)
+                if (page == null) {
+                    record("INSPECT", "Page snapshot unavailable")
+                } else {
+                    val parsed = page.visibleText.lineSequence()
+                        .mapNotNull(CommandParser::parse)
+                        .distinctBy { it.id }
+                        .toList()
+                    val command = parsed.firstOrNull { candidate -> !isHandledOrInFlight(candidate.id) }
+                    if (command != null) {
+                        record("DETECTED", "${command.type} UUID=${command.id} URL=${safeUrl(page.url)}")
+                        handle(command, page)
+                    } else if (pollCount++ % SCAN_LOG_EVERY == 0) {
+                        val markerLines = page.visibleText.lineSequence()
+                            .count { it.contains("Shouter-", ignoreCase = true) }
+                        record(
+                            "SCAN",
+                            "No new command · parsed=${parsed.size} markerLines=$markerLines chars=${page.visibleText.length} URL=${safeUrl(page.url)}"
+                        )
+                    }
+                }
                 if (active) handler.postDelayed(pollRunnable, POLL_INTERVAL_MS)
             }
         }
@@ -46,6 +62,8 @@ internal class InternalBrowserCommandMonitor(
     fun start() {
         if (active) return
         active = true
+        pollCount = 0
+        record("MONITOR", "Started · URL=${safeUrl(webView.url.orEmpty())}")
         handler.removeCallbacks(pollRunnable)
         handler.post(pollRunnable)
     }
@@ -53,10 +71,15 @@ internal class InternalBrowserCommandMonitor(
     fun stop() {
         active = false
         handler.removeCallbacks(pollRunnable)
+        record("MONITOR", "Stopped · URL=${safeUrl(webView.url.orEmpty())}")
     }
 
     private fun handle(command: ShouterCommand, page: BrowserPageModel) {
-        if (!reserve(command.id)) return
+        if (!reserve(command.id)) {
+            record("DUPLICATE", "UUID=${command.id} already handled/in flight")
+            return
+        }
+        record("ACTION", "Handling ${command.type} UUID=${command.id}")
         when (command.type) {
             CommandType.IM_DEACTIVATING -> {
                 activateComposer(commandId = command.id, page = page) { succeeded -> finishAttempt(command.id, succeeded) }
@@ -89,6 +112,7 @@ internal class InternalBrowserCommandMonitor(
                 description.contains("ask")
         }
         if (composerCandidates.size != 1) {
+            record("COMPOSER", "Expected one editable composer, found ${composerCandidates.size} · UUID=$commandId URL=${safeUrl(page.url)}")
             onStatus("Command detected, but the page composer was not uniquely identified. Will retry.")
             completion(false)
             return
@@ -101,12 +125,14 @@ internal class InternalBrowserCommandMonitor(
                 ShouterState.ACTIVATION_TEXT,
                 ShouterState.DEFAULT_ACTIVATION_TEXT
             ).orEmpty()
-        ) { inserted ->
-            if (!inserted) {
-                onStatus("Command detected, but text insertion failed. Will retry.")
+        ) { result ->
+            if (!result.inserted) {
+                record("INSERT", "Text insertion FAILED · reason=${result.reason} · UUID=$commandId URL=${safeUrl(page.url)}")
+                onStatus("Command detected, but text insertion failed (${result.reason}). Will retry.")
                 completion(false)
                 return@enterText
             }
+            record("INSERT", "Activation text inserted · method=${result.reason} · UUID=$commandId URL=${safeUrl(page.url)}")
             savePendingSend(commandId, page.url)
             handler.postDelayed({
                 if (!active) {
@@ -127,6 +153,7 @@ internal class InternalBrowserCommandMonitor(
                 return@inspect
             }
             if (refreshed == null) {
+                record("SEND", "Fresh page snapshot unavailable · UUID=$commandId")
                 onStatus("Page inspection is temporarily unavailable. Will retry Send detection.")
                 completion(false)
                 return@inspect
@@ -143,12 +170,14 @@ internal class InternalBrowserCommandMonitor(
                     control.label.trim().lowercase() in SEND_LABELS
             }
             if (sendCandidates.size != 1) {
+                record("SEND", "Expected one Send control, found ${sendCandidates.size} · UUID=$commandId URL=${safeUrl(refreshed.url)}")
                 onStatus("Text is ready, but a unique Send control was not identified. Will retry Send detection.")
                 completion(false)
                 return@inspect
             }
             BrowserAutomationEngine.click(webView, sendCandidates.single().selector) { clicked ->
                 if (clicked) clearPendingSend(commandId)
+                record("SEND", if (clicked) "Send click dispatched · UUID=$commandId" else "Send click FAILED · UUID=$commandId")
                 onStatus(
                     if (clicked) "Internal browser Send click dispatched."
                     else "Internal browser Send click failed. Will retry Send detection."
@@ -278,8 +307,17 @@ internal class InternalBrowserCommandMonitor(
         manager.notify(commandId.hashCode(), notification)
     }
 
+    private fun record(stage: String, detail: String) {
+        InternalBrowserDiagnostics.record(context, stage, detail)
+    }
+
+    private fun safeUrl(raw: String): String = try {
+        android.net.Uri.parse(raw).buildUpon().clearQuery().fragment(null).build().toString().take(180)
+    } catch (_: Exception) { "unknown" }
+
     private companion object {
         const val POLL_INTERVAL_MS = 1_500L
+        const val SCAN_LOG_EVERY = 10
         const val SEND_REFRESH_DELAY_MS = 700L
         const val MAX_REMEMBERED_IDS = 500
         const val HANDLED_IDS_KEY = "internal_browser_handled_ids"
@@ -290,5 +328,34 @@ internal class InternalBrowserCommandMonitor(
         const val IN_FLIGHT_TTL_MS = 30_000L
         val SEND_LABELS = setOf("send", "send message", "send prompt", "submit")
         val HANDLED_LOCK = Any()
+    }
+}
+ 
+/**
+ * Separate, bounded diagnostics for internal WebView command monitoring.
+ * Page text and activation-message contents are never stored.
+ */
+internal object InternalBrowserDiagnostics {
+    private const val PREFS = "shouter_internal_browser_diagnostics"
+    private const val EVENTS = "events"
+    private const val MAX_EVENTS = 120
+
+    fun record(context: Context, stage: String, detail: String) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val stamp = java.text.DateFormat.getTimeInstance().format(java.util.Date())
+        synchronized(this) {
+            val existing = prefs.getString(EVENTS, "").orEmpty()
+                .lineSequence().filter(String::isNotBlank).toList()
+            val next = (existing + "$stamp | $stage | $detail").takeLast(MAX_EVENTS)
+            prefs.edit().putString(EVENTS, next.joinToString("\n")).apply()
+        }
+    }
+
+    fun read(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(EVENTS, "").orEmpty()
+
+    fun clear(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(EVENTS).apply()
     }
 }

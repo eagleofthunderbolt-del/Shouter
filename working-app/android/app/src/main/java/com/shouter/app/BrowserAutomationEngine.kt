@@ -102,45 +102,57 @@ internal object BrowserAutomationEngine {
         webView.evaluateJavascript(script) { callback(it == "true") }
     }
 
-    fun enterText(webView: WebView, selector: String, value: String, callback: (Boolean) -> Unit) {
+    data class TextEntryResult(val inserted: Boolean, val reason: String)
+
+    fun enterText(
+        webView: WebView,
+        selector: String,
+        value: String,
+        callback: (TextEntryResult) -> Unit
+    ) {
         val quotedSelector = JSONObject.quote(selector)
         val quotedValue = JSONObject.quote(value)
         val script = """
             (function() {
+              const fail = (reason) => 'fail:' + reason;
               const el = document.querySelector($quotedSelector);
-              if (!el || !el.isConnected || el.disabled ||
-                  el.getAttribute('aria-disabled') === 'true' ||
-                  el.getClientRects().length === 0) return false;
+              if (!el || !el.isConnected) return fail('target_missing_or_stale');
+              if (el.disabled || el.getAttribute('aria-disabled') === 'true') return fail('target_disabled');
+              if (el.getClientRects().length === 0) return fail('target_not_visible');
 
               const expected = $quotedValue;
               const normalize = (text) => (text || '').replace(/\s+/g, ' ').trim();
               const isTextControl = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA';
               const isEditable = el.isContentEditable ||
                 el.getAttribute('contenteditable') === 'true' ||
+                el.getAttribute('contenteditable') === 'plaintext-only' ||
                 el.getAttribute('role') === 'textbox';
-
-              if (!isTextControl && !isEditable) return false;
+              if (!isTextControl && !isEditable) return fail('unsupported_element');
               el.focus();
 
               if (isTextControl) {
-                const proto = el.tagName === 'TEXTAREA'
-                  ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-                const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
-                setter.call(el, expected);
-                const event = typeof InputEvent === 'function'
-                  ? new InputEvent('input', { bubbles: true, inputType: 'insertText', data: expected })
-                  : new Event('input', { bubbles: true });
-                el.dispatchEvent(event);
-                el.dispatchEvent(new Event('change', { bubbles: true }));
-                return normalize(el.value).includes(normalize(expected));
+                try {
+                  const proto = el.tagName === 'TEXTAREA'
+                    ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+                  const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
+                  if (!descriptor || !descriptor.set) return fail('native_value_setter_missing');
+                  descriptor.set.call(el, expected);
+                  const event = typeof InputEvent === 'function'
+                    ? new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: expected })
+                    : new Event('input', { bubbles: true });
+                  el.dispatchEvent(event);
+                  el.dispatchEvent(new Event('change', { bubbles: true }));
+                  return normalize(el.value).includes(normalize(expected)) ? 'ok:native_control' : fail('native_value_verification_failed');
+                } catch (_) {
+                  return fail('native_control_exception');
+                }
               }
 
-              // ChatGPT and other modern chat composers may expose a textbox
-              // role on a DIV rather than a native input. Use the editing
-              // command first so framework-managed editors receive native
-              // beforeinput/input events instead of a silent DOM mutation.
+              // Prefer the browser editing command so framework-managed editors
+              // receive a real editing operation rather than only a DOM mutation.
               if (!el.isContentEditable) el.setAttribute('contenteditable', 'true');
               try {
+                el.focus();
                 const selection = window.getSelection();
                 const range = document.createRange();
                 range.selectNodeContents(el);
@@ -151,29 +163,41 @@ internal object BrowserAutomationEngine {
 
               const readEditableText = () => el.innerText || el.textContent || '';
               if (!normalize(readEditableText()).includes(normalize(expected))) {
-                // Fallback for WebView/editor combinations that do not support
-                // execCommand('insertText'). Replace the composer contents and
-                // dispatch an InputEvent so observers can update their state.
-                const range = document.createRange();
-                range.selectNodeContents(el);
-                range.deleteContents();
-                range.insertNode(document.createTextNode(expected));
-                const selection = window.getSelection();
-                selection.removeAllRanges();
-                const caret = document.createRange();
-                caret.selectNodeContents(el);
-                caret.collapse(false);
-                selection.addRange(caret);
-                const event = typeof InputEvent === 'function'
-                  ? new InputEvent('input', { bubbles: true, inputType: 'insertText', data: expected })
-                  : new Event('input', { bubbles: true });
-                el.dispatchEvent(event);
+                try {
+                  const range = document.createRange();
+                  range.selectNodeContents(el);
+                  range.deleteContents();
+                  range.insertNode(document.createTextNode(expected));
+                  const selection = window.getSelection();
+                  selection.removeAllRanges();
+                  const caret = document.createRange();
+                  caret.selectNodeContents(el);
+                  caret.collapse(false);
+                  selection.addRange(caret);
+                } catch (_) {
+                  return fail('contenteditable_dom_insertion_failed');
+                }
+                el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+              } else {
+                // Some embedded editors listen at a shadow boundary.
+                el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
               }
-              el.dispatchEvent(new Event('change', { bubbles: true }));
-              return normalize(readEditableText()).includes(normalize(expected));
+              el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+              return normalize(readEditableText()).includes(normalize(expected))
+                ? 'ok:contenteditable_dom'
+                : fail('contenteditable_verification_failed');
             })()
         """.trimIndent()
-        webView.evaluateJavascript(script) { callback(it == "true") }
+        webView.evaluateJavascript(script) { raw ->
+            val result = try {
+                JSONTokener(raw ?: "").nextValue() as? String
+            } catch (_: Exception) { null }
+            val status = result.orEmpty()
+            callback(
+                if (status.startsWith("ok:")) TextEntryResult(true, status.removePrefix("ok:"))
+                else TextEntryResult(false, status.removePrefix("fail:").ifBlank { "javascript_result_unreadable" })
+            )
+        }
     }
 
     fun scroll(webView: WebView, deltaY: Int, callback: (Boolean) -> Unit = {}) {

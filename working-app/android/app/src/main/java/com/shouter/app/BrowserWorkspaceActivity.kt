@@ -491,11 +491,11 @@ class BrowserWorkspaceActivity : Activity() {
                                 .setView(field)
                                 .setNegativeButton("Cancel", null)
                                 .setPositiveButton("Insert") { _, _ ->
-                                    BrowserAutomationEngine.enterText(webView, control.selector, field.text.toString()) { inserted ->
+                                    BrowserAutomationEngine.enterText(webView, control.selector, field.text.toString()) { result ->
                                         Toast.makeText(
                                             this,
-                                            if (inserted) "Text inserted into page." else "Could not insert text.",
-                                            Toast.LENGTH_SHORT
+                                            if (result.inserted) "Text inserted into page." else "Could not insert text: ${result.reason}",
+                                            Toast.LENGTH_LONG
                                         ).show()
                                     }
                                 }
