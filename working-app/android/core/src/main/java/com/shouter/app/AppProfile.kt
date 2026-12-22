@@ -654,6 +654,55 @@ abstract class AccessibilityAppProfile(
     }
 
     /**
+     * Agogo Browser uses a WebView composer. Recheck that exact WebView-backed
+     * composer after injection and click only one adjacent, explicitly labelled
+     * Send button. Ambiguous or missing controls are rejected.
+     */
+    private fun scheduleAgogoSendCheck(
+        context: Context,
+        windowId: Int,
+        originatingRoot: AccessibilityNodeInfo,
+        onComplete: () -> Unit
+    ) {
+        Handler(Looper.getMainLooper()).postDelayed({
+            try {
+                val refreshed = try {
+                    originatingRoot.refresh() &&
+                        originatingRoot.packageName?.toString() == packageName
+                } catch (_: RuntimeException) {
+                    false
+                }
+                if (!refreshed) {
+                    ShouterDiagnostics.record(context, "FAILURE", "Agogo Browser composer unavailable; Send was not clicked")
+                    return@postDelayed
+                }
+
+                ShouterUiInspector.capture(context, originatingRoot, packageName, windowId, force = true)
+                val send = findViaComposerSendControl(originatingRoot)
+                if (send == null) {
+                    ShouterDiagnostics.record(context, "FAILURE", "Agogo Browser Send button beside composer not uniquely identified; no control clicked")
+                } else {
+                    val clicked = try {
+                        send.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    } finally {
+                        send.recycle()
+                    }
+                    ShouterDiagnostics.record(
+                        context,
+                        if (clicked) "ACTION" else "FAILURE",
+                        "Agogo Browser explicit Send click " +
+                            if (clicked) "accepted by Android UI" else "rejected by Android UI"
+                    )
+                }
+            } catch (_: RuntimeException) {
+                ShouterDiagnostics.record(context, "FAILURE", "Agogo Browser Send attempt failed; no unrelated control clicked")
+            } finally {
+                onComplete()
+            }
+        }, CHROME_SEND_DELAY_MS)
+    }
+
+    /**
      * Match Via's explicit Send button by its observed position beside the
      * editable composer. Avoid whole-tree uniqueness, which can be defeated
      * by unrelated WebView controls with the same label.
