@@ -102,6 +102,9 @@ class BrowserWorkspaceActivity : Activity() {
         }
         topRow.addView(text("SHOUTER BROWSER WORKSPACE", 10f, accentColor, true),
             LinearLayout.LayoutParams(0, -2, 1f))
+        topRow.addView(actionButton("Log", false) {
+            showInternalBrowserDiagnostics()
+        }, LinearLayout.LayoutParams(dp(58), dp(36)).apply { rightMargin = dp(4) })
         topRow.addView(actionButton("Copy diagnostics", false) {
             copyInternalBrowserDiagnostics()
         }, LinearLayout.LayoutParams(dp(116), dp(36)).apply { rightMargin = dp(6) })
@@ -181,6 +184,20 @@ class BrowserWorkspaceActivity : Activity() {
         panel.card.addView(panel.body, LinearLayout.LayoutParams(-1, 0, 1f))
         panels[profile.id] = panel
         refreshPanelLayout()
+    }
+
+    private fun showInternalBrowserDiagnostics() {
+        val report = InternalBrowserDiagnostics.read(this).ifBlank { "No internal browser events recorded." }
+        AlertDialog.Builder(this)
+            .setTitle("Internal browser diagnostics")
+            .setMessage(report)
+            .setPositiveButton("Copy") { _, _ -> copyInternalBrowserDiagnostics() }
+            .setNeutralButton("Clear") { _, _ ->
+                InternalBrowserDiagnostics.clear(this)
+                Toast.makeText(this, "Internal browser diagnostics cleared.", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun copyInternalBrowserDiagnostics() {
