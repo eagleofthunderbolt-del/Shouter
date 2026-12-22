@@ -207,7 +207,8 @@ class MainActivity : Activity() {
         val appSwitches = listOf(
             Triple("ChatGPT app", "gpt_android", AppPluginRegistry.isEnabled(this, "gpt_android")),
             Triple("ChatGPT in Chrome", "gpt_web", AppPluginRegistry.isEnabled(this, "gpt_web")),
-            Triple("ChatGPT in Via Browser", "via_browser", AppPluginRegistry.isEnabled(this, "via_browser"))
+            Triple("ChatGPT in Via Browser", "via_browser", AppPluginRegistry.isEnabled(this, "via_browser")),
+            Triple("ChatGPT in Agogo Browser", "agogo_browser", AppPluginRegistry.isEnabled(this, "agogo_browser"))
         )
         appSwitches.forEachIndexed { index, item ->
             if (index > 0) addDivider(appsCard)
@@ -298,6 +299,7 @@ class MainActivity : Activity() {
         addCard(advancedContent, uiInspectionSection("ChatGPT app", "com.openai.chatgpt"))
         addCard(advancedContent, uiInspectionSection("ChatGPT in Chrome", "com.android.chrome"))
         addCard(advancedContent, uiInspectionSection("ChatGPT in Via Browser", "mark.via.gp"))
+        addCard(advancedContent, uiInspectionSection("ChatGPT in Agogo Browser", "agogo.browser"))
 
         addSpace(advancedContent, 8)
         addAction(
@@ -687,6 +689,7 @@ class MainActivity : Activity() {
             "com.openai.chatgpt" -> "No inspection captured yet. Open ChatGPT Android while Shouter monitoring is running."
             "com.android.chrome" -> "No inspection captured yet. Open ChatGPT in Chrome while Shouter monitoring is running."
             "mark.via.gp" -> "No inspection captured yet. Open ChatGPT in Via Browser while Shouter monitoring is running."
+            "agogo.browser" -> "No inspection captured yet. Open ChatGPT in Agogo Browser while Shouter monitoring is running."
             else -> "No inspection captured for this app."
         }
         return buildString {
