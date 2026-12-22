@@ -316,7 +316,7 @@ internal class InternalBrowserCommandMonitor(
 
     private companion object {
         const val POLL_INTERVAL_MS = 1_500L
-        const val SCAN_LOG_EVERY = 10L
+        const val SCAN_LOG_EVERY = 10
         const val SEND_REFRESH_DELAY_MS = 700L
         const val MAX_REMEMBERED_IDS = 500
         const val HANDLED_IDS_KEY = "internal_browser_handled_ids"
