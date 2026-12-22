@@ -26,6 +26,7 @@ internal class InternalBrowserCommandMonitor(
     private var pollCount = 0
     private var contextRecoveryStartedAt = 0L
     private var contextRecoveryFailed = false
+    private var shouterControlPageLogged = false
     private var contextNewChatLookupAfter = 0L
     private var pendingContextCommand: ShouterCommand? = null
     private val retryAfterByCommand = mutableMapOf<String, Long>()
@@ -40,9 +41,16 @@ internal class InternalBrowserCommandMonitor(
             }
             BrowserAutomationEngine.inspect(webView) { page ->
                 if (!active) return@inspect
-                if (page == null) {
+                if (page != null && isShouterControlConversation(page.url)) {
+                    if (!shouterControlPageLogged) {
+                        record("MONITOR", "Skipped Shouter control conversation; this page belongs to the user-facing layer")
+                        shouterControlPageLogged = true
+                    }
+                } else if (page == null) {
+                    shouterControlPageLogged = false
                     record("INSPECT", "Page snapshot unavailable")
                 } else {
+                    shouterControlPageLogged = false
                     val parsed = page.visibleText.lineSequence()
                         .mapNotNull(CommandParser::parse)
                         .distinctBy { it.id }
@@ -75,7 +83,19 @@ internal class InternalBrowserCommandMonitor(
                             val bestCandidates = newChatCandidates.filter { it.second == bestScore }
                             val newChat = bestCandidates.singleOrNull()?.first
                             if (newChat == null) {
-                                record("CONTEXT", "Context limit detected, but no unique visible New Chat control was found")
+                                val visibleActions = page.controls
+                                    .filter { control ->
+                                        control.enabled &&
+                                            (control.tag == "button" || control.role in setOf("button", "menuitem", "link") || control.tag == "a")
+                                    }
+                                    .take(16)
+                                    .joinToString(" | ") { control ->
+                                        "${control.tag}/${control.role}:${normalizeLabel(control.label).take(48)}"
+                                    }
+                                record(
+                                    "CONTEXT",
+                                    "Context limit detected, but no unique visible New Chat control was found · action labels=${visibleActions.ifBlank { "none" }}"
+                                )
                                 contextNewChatLookupAfter = now + NEW_CHAT_LOOKUP_BACKOFF_MS
                                 onStatus("Context window is full, but the New Chat control could not be identified.")
                             } else {
@@ -285,6 +305,20 @@ internal class InternalBrowserCommandMonitor(
                 completion(clicked)
             }
         }
+    }
+
+    /**
+     * The Shouter GPT conversation is the user's control surface, not an AI
+     * target. Never parse commands or run page automation inside that page.
+     */
+    private fun isShouterControlConversation(rawUrl: String): Boolean = try {
+        android.net.Uri.parse(rawUrl).pathSegments.any { segment ->
+            segment.equals("shouter", ignoreCase = true) ||
+                (segment.startsWith("g-", ignoreCase = true) &&
+                    segment.endsWith("-shouter", ignoreCase = true))
+        }
+    } catch (_: Exception) {
+        false
     }
 
     private fun isContextLimitNotice(text: String): Boolean {
