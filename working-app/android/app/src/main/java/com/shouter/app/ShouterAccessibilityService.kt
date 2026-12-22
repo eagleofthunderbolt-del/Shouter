@@ -150,22 +150,45 @@ class ShouterAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (!ContextWindowRecovery.isContinuationChat(root)) {
+        // The native ChatGPT Android app does not reliably expose the same
+        // continuation banner as the web clients. For that app, confirm that
+        // the refreshed New Chat window has an enabled editable composer.
+        // Keep the stricter continuation-banner check for browser targets.
+        val recoveryReady = if (profile.packageName == "com.openai.chatgpt") {
+            hasEditableComposer(root)
+        } else {
+            ContextWindowRecovery.isContinuationChat(root)
+        }
+        if (!recoveryReady) {
             if (retry == 0) {
-                ShouterDiagnostics.record(
-                    this,
-                    "CONTEXT",
+                val detail = if (profile.packageName == "com.openai.chatgpt") {
+                    "No enabled editable composer is exposed in the new chat window"
+                } else {
                     "Continuation check did not match; visible banner text: " +
                         ContextWindowRecovery.continuationTextDiagnostics(root)
-                )
+                }
+                ShouterDiagnostics.record(this, "CONTEXT", detail)
             }
             root.recycle()
-            retryContextRecovery(profile, windowId, retry, "Waiting for 'Continued from your past chat' banner")
+            val waitReason = if (profile.packageName == "com.openai.chatgpt") {
+                "Waiting for GPT Android composer after New Chat"
+            } else {
+                "Waiting for 'Continued from your past chat' banner"
+            }
+            retryContextRecovery(profile, windowId, retry, waitReason)
             return
         }
 
         try {
-            ShouterDiagnostics.record(this, "CONTEXT", "Continuation banner visibly confirmed")
+            ShouterDiagnostics.record(
+                this,
+                "CONTEXT",
+                if (profile.packageName == "com.openai.chatgpt") {
+                    "New Chat composer visibly confirmed"
+                } else {
+                    "Continuation banner visibly confirmed"
+                }
+            )
             val pending = pendingRecoveryCommands.remove(recoveryKey(profile.packageName, windowId)).orEmpty()
             if (pending.isNotEmpty()) {
                 ShouterDiagnostics.record(this, "CONTEXT", "Resuming ${pending.size} held command(s) after continuation confirmation")
@@ -190,6 +213,24 @@ class ShouterAccessibilityService : AccessibilityService() {
             }
         } finally {
             root.recycle()
+        }
+    }
+
+    /** True when the refreshed native ChatGPT window exposes an editable composer. */
+    private fun hasEditableComposer(root: android.view.accessibility.AccessibilityNodeInfo): Boolean {
+        fun visit(node: android.view.accessibility.AccessibilityNodeInfo): Boolean {
+            if (node.isVisibleToUser && node.isEnabled && node.isEditable) return true
+            for (index in 0 until node.childCount) {
+                val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
+                val found = try { visit(child) } finally { child.recycle() }
+                if (found) return true
+            }
+            return false
+        }
+        return try {
+            visit(root)
+        } catch (_: RuntimeException) {
+            false
         }
     }
 
