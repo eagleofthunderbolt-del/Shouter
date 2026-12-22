@@ -1016,15 +1016,26 @@ abstract class AccessibilityAppProfile(
     }
 
     private fun walk(root: AccessibilityNodeInfo, visit: (AccessibilityNodeInfo) -> Unit) {
-        visit(root)
-        for (index in 0 until root.childCount) {
-            val child = root.getChild(index) ?: continue
-            try { walk(child, visit) } finally { child.recycle() }
+        // Command detection runs on Android's accessibility callback thread.
+        // Bound each pass so a long conversation with a huge virtual tree
+        // cannot monopolize the same process main thread that draws Shouter.
+        var visited = 0
+        fun visitBounded(node: AccessibilityNodeInfo) {
+            if (visited >= MAX_COMMAND_SCAN_NODES) return
+            visited++
+            visit(node)
+            for (index in 0 until node.childCount) {
+                if (visited >= MAX_COMMAND_SCAN_NODES) break
+                val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
+                try { visitBounded(child) } finally { child.recycle() }
+            }
         }
+        visitBounded(root)
     }
 
     private companion object {
         const val MAX_NODES = 3000
+        const val MAX_COMMAND_SCAN_NODES = 1600
         const val GPT_ANDROID_SEND_INITIAL_DELAY_MS = 350L
         const val GPT_ANDROID_SEND_RETRY_DELAY_MS = 400L
         const val MAX_GPT_ANDROID_SEND_ATTEMPTS = 4
