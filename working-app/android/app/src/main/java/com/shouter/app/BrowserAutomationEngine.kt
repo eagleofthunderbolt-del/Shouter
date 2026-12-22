@@ -113,7 +113,7 @@ internal object BrowserAutomationEngine {
                   el.getClientRects().length === 0) return false;
 
               const expected = $quotedValue;
-              const normalize = (text) => (text || '').replace(/\\s+/g, ' ').trim();
+              const normalize = (text) => (text || '').replace(/\s+/g, ' ').trim();
               const isTextControl = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA';
               const isEditable = el.isContentEditable ||
                 el.getAttribute('contenteditable') === 'true' ||
