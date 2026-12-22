@@ -869,7 +869,7 @@ class BrowserWorkspaceActivity : Activity() {
         setStroke(dp(1), stroke)
     }
     private fun matchWrap() = LinearLayout.LayoutParams(-1, -2)
-    private fun equalButton() = LinearLayout.LayoutParams(0, dp(32), 1f).apply { rightMargin = dp(3) }
+    private fun equalButton() = LinearLayout.LayoutParams(dp(36), dp(32)).apply { rightMargin = dp(4) }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     companion object {
