@@ -847,8 +847,6 @@ class BrowserWorkspaceActivity : Activity() {
             scaleType = ImageView.ScaleType.FIT_CENTER
             minimumWidth = 0
             minimumHeight = 0
-            minWidth = 0
-            minHeight = 0
             setOnClickListener { action() }
         }
 
