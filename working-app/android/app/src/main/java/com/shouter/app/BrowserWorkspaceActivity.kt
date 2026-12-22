@@ -2,6 +2,8 @@ package com.shouter.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -95,6 +97,9 @@ class BrowserWorkspaceActivity : Activity() {
         }
         topRow.addView(text("SHOUTER BROWSER WORKSPACE", 10f, accentColor, true),
             LinearLayout.LayoutParams(0, -2, 1f))
+        topRow.addView(actionButton("Copy diagnostics", false) {
+            copyInternalBrowserDiagnostics()
+        }, LinearLayout.LayoutParams(dp(116), dp(36)).apply { rightMargin = dp(6) })
         topBarToggle = actionButton("⌃", false) { toggleTopBar() }.apply {
             contentDescription = "Collapse workspace top bar"
         }
@@ -169,6 +174,18 @@ class BrowserWorkspaceActivity : Activity() {
         panels[profile.id] = panel
     }
 
+    private fun copyInternalBrowserDiagnostics() {
+        val report = buildString {
+            appendLine("SHOUTER INTERNAL BROWSER DIAGNOSTICS")
+            appendLine("Captured: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date()))
+            appendLine()
+            append(InternalBrowserDiagnostics.read(this@BrowserWorkspaceActivity)
+                .ifBlank { "No internal browser events recorded." })
+        }
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Shouter internal browser diagnostics", report))
+        Toast.makeText(this, "Internal browser diagnostics copied.", Toast.LENGTH_LONG).show()
+    }
     private fun toggleTopBar() {
         topBarCollapsed = !topBarCollapsed
         workspaceTopBar.visibility = if (topBarCollapsed) android.view.View.GONE else android.view.View.VISIBLE
