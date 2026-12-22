@@ -40,6 +40,7 @@ internal class InternalBrowserCommandMonitor(
                     val parsed = page.visibleText.lineSequence()
                         .mapNotNull(CommandParser::parse)
                         .distinctBy { it.id }
+                        .toList()
                     val command = parsed.firstOrNull { candidate -> !isHandledOrInFlight(candidate.id) }
                     if (command != null) {
                         record("DETECTED", "${command.type} UUID=${command.id} URL=${safeUrl(page.url)}")
