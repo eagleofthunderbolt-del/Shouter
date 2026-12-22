@@ -145,6 +145,22 @@ abstract class AccessibilityAppProfile(
             return ActivationResult.PENDING
         }
 
+        if (packageName == "com.openai.chatgpt") {
+            // Native GPT redraws the composer action row asynchronously after
+            // ACTION_SET_TEXT. Keep the originating tree and retry Send lookup
+            // against refreshed roots; never reinsert text or click twice.
+            val originatingRoot = AccessibilityNodeInfo.obtain(root)
+            scheduleGptAndroidSendCheck(
+                service,
+                context,
+                windowId,
+                originatingRoot
+            ) {
+                originatingRoot.recycle()
+            }
+            return ActivationResult.PENDING
+        }
+
         val freshRoot = acquireExactWindowRoot(service, windowId)
         if (freshRoot == null) {
             ShouterDiagnostics.record(context, "FAILURE", "Originating app window unavailable after injection; Send was not clicked")
@@ -154,11 +170,6 @@ abstract class AccessibilityAppProfile(
         return try {
             ShouterUiInspector.capture(context, freshRoot, packageName, windowId, force = true)
             val send = findUniqueSendControl(freshRoot)
-                ?: if (packageName == "com.openai.chatgpt") {
-                    findChatGptAndroidSendControl(freshRoot)
-                } else {
-                    null
-                }
             if (send == null) {
                 ShouterDiagnostics.record(
                     context,
@@ -182,6 +193,113 @@ abstract class AccessibilityAppProfile(
         } finally {
             freshRoot.recycle()
         }
+    }
+
+    /**
+     * Native ChatGPT can update the composer text before its Send action row
+     * appears in the accessibility tree. Retry only the lookup/click operation
+     * against refreshed roots. Text is never inserted again, and an accepted
+     * click is never repeated, preventing duplicate submissions.
+     */
+    private fun scheduleGptAndroidSendCheck(
+        service: AccessibilityService,
+        context: Context,
+        windowId: Int,
+        originatingRoot: AccessibilityNodeInfo,
+        attempt: Int = 1,
+        onComplete: () -> Unit
+    ) {
+        val delay = GPT_ANDROID_SEND_INITIAL_DELAY_MS +
+            (attempt - 1) * GPT_ANDROID_SEND_RETRY_DELAY_MS
+        Handler(Looper.getMainLooper()).postDelayed({
+            var rescheduled = false
+            try {
+                var freshRoot = acquireExactWindowRoot(service, windowId)
+                if (freshRoot == null) {
+                    val retained = AccessibilityNodeInfo.obtain(originatingRoot)
+                    val refreshed = try {
+                        retained.refresh() &&
+                            retained.packageName?.toString() == packageName
+                    } catch (_: RuntimeException) {
+                        false
+                    }
+                    if (refreshed) {
+                        freshRoot = retained
+                    } else {
+                        retained.recycle()
+                    }
+                }
+
+                if (freshRoot == null) {
+                    if (attempt < MAX_GPT_ANDROID_SEND_ATTEMPTS) {
+                        ShouterDiagnostics.record(
+                            context, "RETRY",
+                            "GPT Android window unavailable on Send check $attempt/$MAX_GPT_ANDROID_SEND_ATTEMPTS; refreshing again"
+                        )
+                        rescheduled = true
+                        scheduleGptAndroidSendCheck(
+                            service, context, windowId, originatingRoot, attempt + 1, onComplete
+                        )
+                    } else {
+                        ShouterDiagnostics.record(
+                            context, "FAILURE",
+                            "GPT Android window unavailable after $attempt Send checks; text was not reinserted"
+                        )
+                    }
+                    return@postDelayed
+                }
+
+                try {
+                    ShouterUiInspector.capture(context, freshRoot, packageName, windowId, force = true)
+                    val send = findUniqueSendControl(freshRoot)
+                        ?: findChatGptAndroidSendControl(freshRoot)
+                    if (send == null) {
+                        if (attempt < MAX_GPT_ANDROID_SEND_ATTEMPTS) {
+                            ShouterDiagnostics.record(
+                                context, "RETRY",
+                                "GPT Android Send action row not ready on check $attempt/$MAX_GPT_ANDROID_SEND_ATTEMPTS; refreshing without reinserting text"
+                            )
+                            rescheduled = true
+                            scheduleGptAndroidSendCheck(
+                                service, context, windowId, originatingRoot, attempt + 1, onComplete
+                            )
+                        } else {
+                            ShouterDiagnostics.record(
+                                context, "FAILURE",
+                                "GPT Android Send control not identified after $attempt refreshed checks; no control clicked"
+                            )
+                        }
+                    } else {
+                        val clicked = try {
+                            send.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                        } finally {
+                            send.recycle()
+                        }
+                        ShouterDiagnostics.record(
+                            context,
+                            if (clicked) "ACTION" else "FAILURE",
+                            "GPT Android Send click " +
+                                if (clicked) "accepted by Android UI; click will not be repeated" else "rejected by Android UI"
+                        )
+                        if (!clicked && attempt < MAX_GPT_ANDROID_SEND_ATTEMPTS) {
+                            rescheduled = true
+                            scheduleGptAndroidSendCheck(
+                                service, context, windowId, originatingRoot, attempt + 1, onComplete
+                            )
+                        }
+                    }
+                } finally {
+                    freshRoot.recycle()
+                }
+            } catch (_: RuntimeException) {
+                ShouterDiagnostics.record(
+                    context, "FAILURE",
+                    "GPT Android Send check failed while refreshing its accessibility tree"
+                )
+            } finally {
+                if (!rescheduled) onComplete()
+            }
+        }, delay)
     }
 
     /**
@@ -848,6 +966,9 @@ abstract class AccessibilityAppProfile(
 
     private companion object {
         const val MAX_NODES = 3000
+        const val GPT_ANDROID_SEND_INITIAL_DELAY_MS = 350L
+        const val GPT_ANDROID_SEND_RETRY_DELAY_MS = 400L
+        const val MAX_GPT_ANDROID_SEND_ATTEMPTS = 4
         const val CHROME_SEND_DELAY_MS = 2_000L
         const val CHROME_SEND_RETRY_DELAY_MS = 1_000L
         const val CHROME_SEND_VERIFY_DELAY_MS = 700L
