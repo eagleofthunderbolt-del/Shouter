@@ -52,12 +52,16 @@ class BrowserWorkspaceActivity : Activity() {
     private var focusedPanelId: String? = null
     private val panels = linkedMapOf<String, Panel>()
     private val expandedOrder = mutableListOf<String>()
+    private val hiddenToolPanelIds = mutableSetOf<String>()
 
     private inner class Panel(var profile: BrowserProfile) {
         lateinit var card: LinearLayout
         lateinit var body: LinearLayout
         lateinit var toggle: Button
         lateinit var focusButton: Button
+        lateinit var toolsButton: Button
+        lateinit var nav: LinearLayout
+        var toolsVisible = true
         var webView: WebView? = null
         var address: EditText? = null
         var status: TextView? = null
@@ -86,6 +90,8 @@ class BrowserWorkspaceActivity : Activity() {
         requested.distinct().forEach { id ->
             panels[id]?.let(::expandPanel)
         }
+        hiddenToolPanelIds.clear()
+        hiddenToolPanelIds.addAll(savedInstanceState?.getStringArrayList(STATE_HIDDEN_TOOLBARS).orEmpty())
         focusedPanelId = savedInstanceState?.getString(STATE_FOCUSED)
             ?.takeIf { id -> panels[id]?.expanded == true }
         refreshPanelLayout()
@@ -167,6 +173,13 @@ class BrowserWorkspaceActivity : Activity() {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(0, -2, 1f))
+        panel.toolsVisible = profile.id !in hiddenToolPanelIds
+        panel.toolsButton = actionButton("Tools", false) { togglePanelTools(profile.id) }.apply {
+            contentDescription = if (panel.toolsVisible) "Hide browser tools" else "Show browser tools"
+        }
+        header.addView(panel.toolsButton, LinearLayout.LayoutParams(dp(64), dp(38)).apply {
+            leftMargin = dp(4)
+        })
         panel.focusButton = actionButton("Expand", false) { toggleFocusPanel(profile.id) }.apply {
             isEnabled = false
             contentDescription = "Expand ${profile.label} browser"
@@ -265,6 +278,19 @@ class BrowserWorkspaceActivity : Activity() {
                 height = dp(cellHeight)
                 setMargins(dp(4), dp(4), dp(4), dp(4))
             })
+        }
+    }
+
+    private fun togglePanelTools(id: String) {
+        val panel = panels[id] ?: return
+        panel.toolsVisible = !panel.toolsVisible
+        if (panel.toolsVisible) hiddenToolPanelIds.remove(id) else hiddenToolPanelIds.add(id)
+        panel.nav.visibility = if (panel.toolsVisible) android.view.View.VISIBLE else android.view.View.GONE
+        panel.toolsButton.text = "Tools"
+        panel.toolsButton.contentDescription = if (panel.toolsVisible) {
+            "Hide ${panel.profile.label} browser tools"
+        } else {
+            "Show ${panel.profile.label} browser tools"
         }
     }
 
@@ -450,6 +476,7 @@ class BrowserWorkspaceActivity : Activity() {
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            visibility = if (panel.toolsVisible) android.view.View.VISIBLE else android.view.View.GONE
         }
         nav.addView(iconButton(android.R.drawable.ic_media_previous, "Back") {
             panel.webView?.let { if (it.canGoBack()) it.goBack() }
@@ -562,6 +589,7 @@ class BrowserWorkspaceActivity : Activity() {
         }
 
         panel.body.removeAllViews()
+        panel.nav = nav
         panel.body.addView(addressRow, matchWrap().apply { topMargin = dp(10) })
         panel.body.addView(nav, matchWrap().apply { topMargin = dp(6) })
         panel.body.addView(webView, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(5) })
@@ -819,6 +847,7 @@ class BrowserWorkspaceActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putStringArrayList(STATE_EXPANDED, ArrayList(expandedOrder))
         outState.putString(STATE_FOCUSED, focusedPanelId)
+        outState.putStringArrayList(STATE_HIDDEN_TOOLBARS, ArrayList(hiddenToolPanelIds))
         super.onSaveInstanceState(outState)
     }
 
@@ -916,5 +945,6 @@ class BrowserWorkspaceActivity : Activity() {
         const val EXTRA_PROFILE_ID = "com.shouter.app.extra.WORKSPACE_PROFILE_ID"
         private const val STATE_EXPANDED = "workspace_expanded_profiles"
         private const val STATE_FOCUSED = "workspace_focused_profile"
+        private const val STATE_HIDDEN_TOOLBARS = "workspace_hidden_browser_toolbars"
     }
 }
