@@ -111,21 +111,66 @@ internal object BrowserAutomationEngine {
               if (!el || !el.isConnected || el.disabled ||
                   el.getAttribute('aria-disabled') === 'true' ||
                   el.getClientRects().length === 0) return false;
+
+              const expected = $quotedValue;
+              const normalize = (text) => (text || '').replace(/\s+/g, ' ').trim();
+              const isTextControl = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA';
+              const isEditable = el.isContentEditable ||
+                el.getAttribute('contenteditable') === 'true' ||
+                el.getAttribute('role') === 'textbox';
+
+              if (!isTextControl && !isEditable) return false;
               el.focus();
-              if (el.isContentEditable) {
-                el.textContent = $quotedValue;
-              } else if (el.tagName === 'TEXTAREA') {
-                const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-                setter.call(el, $quotedValue);
-              } else if (el.tagName === 'INPUT') {
-                const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-                setter.call(el, $quotedValue);
-              } else {
-                return false;
+
+              if (isTextControl) {
+                const proto = el.tagName === 'TEXTAREA'
+                  ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+                const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+                setter.call(el, expected);
+                const event = typeof InputEvent === 'function'
+                  ? new InputEvent('input', { bubbles: true, inputType: 'insertText', data: expected })
+                  : new Event('input', { bubbles: true });
+                el.dispatchEvent(event);
+                el.dispatchEvent(new Event('change', { bubbles: true }));
+                return normalize(el.value).includes(normalize(expected));
               }
-              el.dispatchEvent(new Event('input', { bubbles: true }));
+
+              // ChatGPT and other modern chat composers may expose a textbox
+              // role on a DIV rather than a native input. Use the editing
+              // command first so framework-managed editors receive native
+              // beforeinput/input events instead of a silent DOM mutation.
+              if (!el.isContentEditable) el.setAttribute('contenteditable', 'true');
+              try {
+                const selection = window.getSelection();
+                const range = document.createRange();
+                range.selectNodeContents(el);
+                selection.removeAllRanges();
+                selection.addRange(range);
+                document.execCommand('insertText', false, expected);
+              } catch (_) {}
+
+              const readEditableText = () => el.innerText || el.textContent || '';
+              if (!normalize(readEditableText()).includes(normalize(expected))) {
+                // Fallback for WebView/editor combinations that do not support
+                // execCommand('insertText'). Replace the composer contents and
+                // dispatch an InputEvent so observers can update their state.
+                const range = document.createRange();
+                range.selectNodeContents(el);
+                range.deleteContents();
+                range.insertNode(document.createTextNode(expected));
+                const selection = window.getSelection();
+                selection.removeAllRanges();
+                const caret = document.createRange();
+                caret.selectNodeContents(el);
+                caret.collapse(false);
+                selection.addRange(caret);
+                const event = typeof InputEvent === 'function'
+                  ? new InputEvent('input', { bubbles: true, inputType: 'insertText', data: expected })
+                  : new Event('input', { bubbles: true });
+                el.dispatchEvent(event);
+              }
               el.dispatchEvent(new Event('change', { bubbles: true }));
-              return true;
+              return normalize(readEditableText()).includes(normalize(expected));
             })()
         """.trimIndent()
         webView.evaluateJavascript(script) { callback(it == "true") }
