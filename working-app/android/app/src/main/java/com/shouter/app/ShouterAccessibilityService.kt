@@ -153,7 +153,10 @@ class ShouterAccessibilityService : AccessibilityService() {
         // ChatGPT displays a visible "Continued from your past chat" banner
         // near the top after New Chat recovery. Use that banner as the explicit
         // confirmation signal before resuming a held command or sending recovery text.
-        val recoveryReady = ContextWindowRecovery.isContinuationChat(root)
+        val recoveryReady = ContextWindowRecovery.isContinuationChat(
+            root,
+            allowShortBanner = profile.packageName == "com.openai.chatgpt"
+        )
         if (!recoveryReady) {
             if (retry == 0) {
                 val detail = "Continuation banner check did not match; visible banner text: " +
