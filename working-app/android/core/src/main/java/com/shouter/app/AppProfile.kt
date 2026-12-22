@@ -1026,7 +1026,7 @@ internal object BrowserSendQueue {
         val item = PendingSend(context.applicationContext, packageName, start)
         when (packageName) {
             "com.android.chrome" -> chromePending.addLast(item)
-            "mark.via.gp" -> viaPending.addLast(item)
+            "mark.via.gp", "agogo.browser" -> viaPending.addLast(item)
             else -> {
                 ShouterDiagnostics.record(context, "FAILURE", "Unsupported browser Send queue target: $packageName")
                 return
