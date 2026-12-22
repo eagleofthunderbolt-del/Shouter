@@ -58,11 +58,12 @@ internal object BrowserAutomationEngine {
           };
           const selectorList = 'button,[role="button"],a,input,textarea,select,[contenteditable="true"],[role="textbox"]';
           const controls = Array.from(document.querySelectorAll(selectorList))
-            .filter(visible).slice(0, 120).map(el => ({
+            .filter(visible).slice(0, 320).map(el => ({
               tag: el.tagName.toLowerCase(),
               role: el.getAttribute('role') || '',
-              label: (el.getAttribute('aria-label') || el.innerText || el.value ||
-                el.getAttribute('title') || el.textContent || '').trim().slice(0, 180),
+              label: (el.getAttribute('aria-label') || el.getAttribute('title') ||
+                el.getAttribute('data-testid') || el.innerText || el.value ||
+                el.textContent || '').trim().slice(0, 220),
               placeholder: el.getAttribute('placeholder') || '',
               type: el.getAttribute('type') || '',
               selector: selectorFor(el),
