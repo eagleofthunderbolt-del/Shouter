@@ -96,6 +96,12 @@ abstract class AccessibilityAppProfile(
                 activationText
             )
         }
+        // Keep a handle to GPT Android's actual editable composer. Its
+        // window root can be replaced during UI redraws even while this node
+        // remains refreshable. Other app integrations retain their old paths.
+        val gptComposerAnchor = if (packageName == "com.openai.chatgpt") {
+            AccessibilityNodeInfo.obtain(input)
+        } else null
         val inserted = try {
             input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
         } finally {
@@ -119,6 +125,7 @@ abstract class AccessibilityAppProfile(
         // Browser targets use their own window reacquisition path below.
         val service = context as? AccessibilityService
         if (service == null) {
+            gptComposerAnchor?.recycle()
             ShouterDiagnostics.record(context, "FAILURE", "Accessibility service unavailable after injection; Send was not clicked")
             return ActivationResult.FAILED
         }
@@ -146,16 +153,13 @@ abstract class AccessibilityAppProfile(
         }
 
         if (packageName == "com.openai.chatgpt") {
-            // Native GPT redraws the composer action row asynchronously after
-            // ACTION_SET_TEXT. Keep the originating tree and retry Send lookup
-            // against refreshed roots; never reinsert text or click twice.
-            val originatingRoot = AccessibilityNodeInfo.obtain(root)
-            scheduleGptAndroidSendCheck(
-                context,
-                windowId,
-                originatingRoot
-            ) {
-                originatingRoot.recycle()
+            // Native GPT can replace its window root while the composer itself
+            // remains refreshable. Anchor Send lookup to that exact composer,
+            // not a retained whole-window root. Never reinsert text or click twice.
+            val composerAnchor = gptComposerAnchor
+                ?: return ActivationResult.FAILED
+            scheduleGptAndroidSendCheck(context, composerAnchor) {
+                composerAnchor.recycle()
             }
             return ActivationResult.PENDING
         }
@@ -195,15 +199,14 @@ abstract class AccessibilityAppProfile(
     }
 
     /**
-     * Native ChatGPT can update the composer text before its Send action row
-     * appears in the accessibility tree. Retry only against the retained
-     * originating root. Text is never inserted again, and an accepted click is
-     * never repeated, preventing duplicate submissions.
+     * Native ChatGPT can replace its window root during redraws. Refresh the
+     * retained editable composer itself and search only its nearby ancestors
+     * for the Send control. This avoids dependence on a stale window root and
+     * does not reacquire another app window.
      */
     private fun scheduleGptAndroidSendCheck(
         context: Context,
-        windowId: Int,
-        originatingRoot: AccessibilityNodeInfo,
+        composerAnchor: AccessibilityNodeInfo,
         attempt: Int = 1,
         onComplete: () -> Unit
     ) {
@@ -212,94 +215,73 @@ abstract class AccessibilityAppProfile(
         Handler(Looper.getMainLooper()).postDelayed({
             var rescheduled = false
             try {
-                // Refresh the retained native ChatGPT root itself. This updates
-                // its accessibility snapshot without asking AccessibilityService
-                // for another window or changing the originating window identity.
-                val rootRefreshed = try {
-                    originatingRoot.refresh()
+                val composerRefreshed = try {
+                    composerAnchor.refresh() &&
+                        composerAnchor.packageName?.toString() == packageName &&
+                        composerAnchor.isEditable
                 } catch (_: RuntimeException) {
                     false
                 }
-                if (!rootRefreshed) {
+                if (!composerRefreshed) {
                     if (attempt < MAX_GPT_ANDROID_SEND_ATTEMPTS) {
                         ShouterDiagnostics.record(
                             context, "RETRY",
-                            "GPT Android retained window root not refreshed on check $attempt/$MAX_GPT_ANDROID_SEND_ATTEMPTS; retrying without reinserting text"
+                            "GPT Android composer anchor not refreshed on Send check $attempt/$MAX_GPT_ANDROID_SEND_ATTEMPTS; retrying without reinserting text"
                         )
                         rescheduled = true
-                        scheduleGptAndroidSendCheck(
-                            context, windowId, originatingRoot, attempt + 1, onComplete
-                        )
+                        scheduleGptAndroidSendCheck(context, composerAnchor, attempt + 1, onComplete)
                     } else {
                         ShouterDiagnostics.record(
                             context, "FAILURE",
-                            "GPT Android retained window root could not be refreshed after $attempt checks; text was not reinserted"
+                            "GPT Android composer anchor unavailable after $attempt Send checks; text was not reinserted"
                         )
                     }
                     return@postDelayed
                 }
-                val freshRoot = AccessibilityNodeInfo.obtain(originatingRoot)
 
-                try {
-                    // Send detection is functional, not a full diagnostic capture.
-                    // Avoid a second 2,500-node traversal on every delayed retry.
-                    val labelledSend = findUniqueSendControl(freshRoot)
-                    val usedGeometryFallback = labelledSend == null
-                    val send = labelledSend ?: findChatGptAndroidSendControl(freshRoot)
-                    if (send == null) {
-                        if (attempt < MAX_GPT_ANDROID_SEND_ATTEMPTS) {
-                            ShouterDiagnostics.record(
-                                context, "RETRY",
-                                "GPT Android Send action row not ready on check $attempt/$MAX_GPT_ANDROID_SEND_ATTEMPTS; refreshing without reinserting text"
-                            )
-                            rescheduled = true
-                            scheduleGptAndroidSendCheck(
-                                context, windowId, originatingRoot, attempt + 1, onComplete
-                            )
-                        } else {
-                            ShouterDiagnostics.record(
-                                context, "FAILURE",
-                                "GPT Android Send control not identified after $attempt refreshed checks; no control clicked"
-                            )
-                        }
+                val send = findGptAndroidSendControl(composerAnchor)
+                if (send == null) {
+                    if (attempt < MAX_GPT_ANDROID_SEND_ATTEMPTS) {
+                        ShouterDiagnostics.record(
+                            context, "RETRY",
+                            "GPT Android Send action not found beside refreshed composer on check $attempt/$MAX_GPT_ANDROID_SEND_ATTEMPTS; retrying without reinserting text"
+                        )
+                        rescheduled = true
+                        scheduleGptAndroidSendCheck(context, composerAnchor, attempt + 1, onComplete)
                     } else {
-                        val clicked = try {
-                            send.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                        } finally {
-                            send.recycle()
-                        }
+                        ShouterDiagnostics.record(
+                            context, "FAILURE",
+                            "GPT Android Send control not identified beside composer after $attempt checks; no control clicked"
+                        )
+                    }
+                } else {
+                    val clicked = try {
+                        send.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    } finally {
+                        send.recycle()
+                    }
+                    ShouterDiagnostics.record(
+                        context,
+                        if (clicked) "ACTION" else "FAILURE",
+                        "GPT Android Send click " +
+                            if (clicked) "accepted by Android UI; click will not be repeated" else "rejected by Android UI"
+                    )
+                    if (clicked) {
                         ShouterDiagnostics.record(
                             context,
-                            if (clicked) "ACTION" else "FAILURE",
-                            "GPT Android Send click " +
-                                if (clicked) "accepted by Android UI; click will not be repeated" else "rejected by Android UI"
+                            "INSPECTION",
+                            "GPT Android Send candidate selected from composer ancestor"
                         )
-                        if (clicked) {
-                            ShouterDiagnostics.record(
-                                context,
-                                "INSPECTION",
-                                if (usedGeometryFallback) {
-                                    "GPT Android Send candidate selected by composer-row geometry fallback"
-                                } else {
-                                    "GPT Android Send candidate selected by explicit accessibility label"
-                                }
-                            )
-                            verifyGptAndroidComposerAfterSend(context, originatingRoot)
-                        }
-                        if (!clicked && attempt < MAX_GPT_ANDROID_SEND_ATTEMPTS) {
-                            rescheduled = true
-                            scheduleGptAndroidSendCheck(
-                                context, windowId, originatingRoot, attempt + 1, onComplete
-                            )
-                        }
+                        verifyGptAndroidComposerAfterSend(context, composerAnchor)
+                    } else if (attempt < MAX_GPT_ANDROID_SEND_ATTEMPTS) {
+                        rescheduled = true
+                        scheduleGptAndroidSendCheck(context, composerAnchor, attempt + 1, onComplete)
                     }
-                } finally {
-                    freshRoot.recycle()
                 }
             } catch (_: RuntimeException) {
                 ShouterDiagnostics.record(
                     context, "FAILURE",
-                    "GPT Android Send check failed while refreshing its accessibility tree"
+                    "GPT Android Send check failed while inspecting the retained composer"
                 )
             } finally {
                 if (!rescheduled) onComplete()
@@ -308,47 +290,70 @@ abstract class AccessibilityAppProfile(
     }
 
     /**
-     * Verify the native ChatGPT composer after an accepted Send click without
-     * reacquiring the app window or clicking again. Only the empty/non-empty
-     * state is logged; message contents are never recorded.
+     * Search the composer and up to four of its ancestors. Each candidate
+     * scope is local to the originating composer, avoiding unrelated controls
+     * elsewhere in the conversation or other split-screen windows.
+     */
+    private fun findGptAndroidSendControl(
+        composer: AccessibilityNodeInfo
+    ): AccessibilityNodeInfo? {
+        var scope: AccessibilityNodeInfo? = try {
+            composer.parent
+        } catch (_: RuntimeException) {
+            null
+        }
+        var depth = 0
+        while (scope != null && depth < MAX_GPT_COMPOSER_ANCESTORS) {
+            val current = scope
+            scope = null
+            try {
+                val labelled = findUniqueSendControl(current)
+                if (labelled != null) return labelled
+
+                val geometric = findChatGptAndroidSendControl(current, composer)
+                if (geometric != null) return geometric
+
+                scope = try {
+                    current.parent
+                } catch (_: RuntimeException) {
+                    null
+                }
+            } finally {
+                current.recycle()
+            }
+            depth++
+        }
+        scope?.recycle()
+        return null
+    }
+
+    /**
+     * Confirm a successful click by refreshing the same retained composer
+     * anchor. Only its empty/non-empty state is logged; message text is never
+     * recorded and Send is never clicked twice.
      */
     private fun verifyGptAndroidComposerAfterSend(
         context: Context,
-        originatingRoot: AccessibilityNodeInfo
+        composerAnchor: AccessibilityNodeInfo
     ) {
-        val retainedRoot = AccessibilityNodeInfo.obtain(originatingRoot)
+        val retainedComposer = AccessibilityNodeInfo.obtain(composerAnchor)
         Handler(Looper.getMainLooper()).postDelayed({
             try {
-                try { retainedRoot.refresh() } catch (_: RuntimeException) { }
-                val composer = findNode(retainedRoot) {
-                    it.isEditable && it.isEnabled && it.isVisibleToUser
-                }
-                if (composer == null) {
-                    ShouterDiagnostics.record(
-                        context, "INSPECTION",
-                        "GPT Android post-Send check could not find the composer; submission remains unconfirmed"
+                val refreshed = try { retainedComposer.refresh() } catch (_: RuntimeException) { false }
+                val empty = retainedComposer.text?.toString().isNullOrBlank()
+                when {
+                    refreshed && empty -> ShouterDiagnostics.record(
+                        context, "CONFIRMED",
+                        "GPT Android composer cleared after Send; UI submission confirmed"
                     )
-                    return@postDelayed
-                }
-                try {
-                    val refreshed = try { composer.refresh() } catch (_: RuntimeException) { false }
-                    val empty = composer.text?.toString().isNullOrBlank()
-                    when {
-                        refreshed && empty -> ShouterDiagnostics.record(
-                            context, "CONFIRMED",
-                            "GPT Android composer cleared after Send; UI submission confirmed"
-                        )
-                        refreshed -> ShouterDiagnostics.record(
-                            context, "FAILURE",
-                            "GPT Android composer still contains text after accepted Send click; submission not confirmed"
-                        )
-                        else -> ShouterDiagnostics.record(
-                            context, "INSPECTION",
-                            "GPT Android composer could not be refreshed for post-Send confirmation"
-                        )
-                    }
-                } finally {
-                    composer.recycle()
+                    refreshed -> ShouterDiagnostics.record(
+                        context, "FAILURE",
+                        "GPT Android composer still contains text after accepted Send click; submission not confirmed"
+                    )
+                    else -> ShouterDiagnostics.record(
+                        context, "INSPECTION",
+                        "GPT Android composer anchor could not be refreshed for post-Send confirmation"
+                    )
                 }
             } catch (_: RuntimeException) {
                 ShouterDiagnostics.record(
@@ -356,7 +361,7 @@ abstract class AccessibilityAppProfile(
                     "GPT Android post-Send verification could not inspect the retained composer"
                 )
             } finally {
-                retainedRoot.recycle()
+                retainedComposer.recycle()
             }
         }, 1_200L)
     }
@@ -905,15 +910,12 @@ abstract class AccessibilityAppProfile(
      * never selected. Chrome continues to use explicit labels only.
      */
     private fun findChatGptAndroidSendControl(
-        root: AccessibilityNodeInfo
+        root: AccessibilityNodeInfo,
+        input: AccessibilityNodeInfo
     ): AccessibilityNodeInfo? {
-        val input = findNode(root) {
-            it.isEditable && it.isEnabled && it.isVisibleToUser
-        } ?: return null
-
+        if (!input.isEditable || !input.isEnabled || !input.isVisibleToUser) return null
         val inputBounds = android.graphics.Rect()
         input.getBoundsInScreen(inputBounds)
-        input.recycle()
         if (inputBounds.isEmpty || inputBounds.width() <= 0 || inputBounds.height() <= 0) {
             return null
         }
@@ -1044,6 +1046,7 @@ abstract class AccessibilityAppProfile(
         const val CHROME_SEND_VERIFY_DELAY_MS = 700L
         const val MAX_CHROME_SEND_ATTEMPTS = 3
         const val MAX_ANCESTOR_DEPTH = 4
+        const val MAX_GPT_COMPOSER_ANCESTORS = 4
         val SEND_LABELS = setOf("send", "send message", "send prompt", "submit")
     }
 }
