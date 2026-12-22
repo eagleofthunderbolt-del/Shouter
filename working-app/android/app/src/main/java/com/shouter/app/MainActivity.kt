@@ -328,6 +328,35 @@ class MainActivity : Activity() {
                 ).show()
             }
         )
+        advancedContent.addView(makeText("Internal browser diagnostics", 16f, uiTextColor, true))
+        addSpace(advancedContent, 4)
+        advancedContent.addView(makeText(
+            "Separate from Android accessibility logs. Tracks each internal WebView's scans, command detection, composer insertion and Send attempts. Page contents are not stored.",
+            13f, uiMutedColor
+        ))
+        addSpace(advancedContent, 6)
+        val internalBrowserDiagnosticsView = makeText("", 13f, uiMutedColor).apply {
+            setTextIsSelectable(true)
+            text = InternalBrowserDiagnostics.read(this@MainActivity)
+                .ifBlank { "No internal browser events recorded yet. Open a browser panel to begin monitoring." }
+        }
+        advancedContent.addView(internalBrowserDiagnosticsView)
+        addAction(advancedContent, makeButton("Refresh internal browser diagnostics") {
+            internalBrowserDiagnosticsView.text = InternalBrowserDiagnostics.read(this@MainActivity)
+                .ifBlank { "No internal browser events recorded yet." }
+        })
+        addAction(advancedContent, makeButton("Copy internal browser diagnostics") {
+            val report = "SHOUTER INTERNAL BROWSER DIAGNOSTICS\\n" +
+                InternalBrowserDiagnostics.read(this@MainActivity).ifBlank { "No events recorded." }
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Internal browser diagnostics", report))
+            Toast.makeText(this@MainActivity, "Internal browser diagnostics copied.", Toast.LENGTH_LONG).show()
+        })
+        addAction(advancedContent, makeButton("Clear internal browser diagnostics") {
+            InternalBrowserDiagnostics.clear(this@MainActivity)
+            internalBrowserDiagnosticsView.text = "No internal browser events recorded."
+        })
+
         advancedContent.addView(makeText("Recent activity", 16f, uiTextColor, true))
         addSpace(advancedContent, 6)
         diagnosticsView = makeText("", 13f, uiMutedColor)
@@ -762,6 +791,10 @@ class MainActivity : Activity() {
         appendLine("Commands detected: " + prefs.getLong(ShouterState.COMMAND_COUNT, 0L))
         appendLine("Last observed app: " + prefs.getString(ShouterState.LAST_EVENT_APP, "None"))
         appendLine()
+        appendLine("=== INTERNAL BROWSER DIAGNOSTICS ===")
+        appendLine(InternalBrowserDiagnostics.read(this@MainActivity).ifBlank { "No internal browser events recorded." })
+        appendLine()
+        appendLine("=== ACCESSIBILITY DIAGNOSTICS ===")
         append(ShouterDiagnostics.read(this@MainActivity).ifBlank { "No diagnostic events recorded." })
     }
 
