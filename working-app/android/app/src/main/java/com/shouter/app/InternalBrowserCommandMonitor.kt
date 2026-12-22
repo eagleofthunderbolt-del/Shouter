@@ -55,12 +55,25 @@ internal class InternalBrowserCommandMonitor(
                             }
                         }
                         if (!contextRecoveryFailed && contextRecoveryStartedAt == 0L && now >= contextNewChatLookupAfter) {
-                            val newChatCandidates = page.controls.filter { control ->
-                                control.enabled &&
-                                    (control.tag == "button" || control.role == "button") &&
-                                    normalizeLabel(control.label) in NEW_CHAT_LABELS
+                            val newChatCandidates = page.controls.mapNotNull { control ->
+                                if (!control.enabled ||
+                                    (control.tag != "button" && control.role != "button" && control.tag != "a")
+                                ) return@mapNotNull null
+                                val label = normalizeLabel(control.label + " " + control.placeholder)
+                                val score = when {
+                                    label == "new chat" || label == "start new chat" ||
+                                        label == "start a new chat" -> 100
+                                    label.contains("new chat") -> 90
+                                    label.contains("new conversation") -> 85
+                                    label.contains("start new") || label.contains("start a new") -> 80
+                                    label.contains("new thread") || label.contains("new session") -> 70
+                                    else -> 0
+                                }
+                                if (score == 0) null else control to score
                             }
-                            val newChat = newChatCandidates.singleOrNull()
+                            val bestScore = newChatCandidates.maxOfOrNull { it.second } ?: 0
+                            val bestCandidates = newChatCandidates.filter { it.second == bestScore }
+                            val newChat = bestCandidates.singleOrNull()?.first
                             if (newChat == null) {
                                 record("CONTEXT", "Context limit detected, but no unique visible New Chat control was found")
                                 contextNewChatLookupAfter = now + NEW_CHAT_LOOKUP_BACKOFF_MS
@@ -274,11 +287,15 @@ internal class InternalBrowserCommandMonitor(
 
     private fun isContinuationBanner(text: String): Boolean {
         val normalized = normalizeLabel(text)
-        return normalized.contains("continued from your past chat")
+        return normalized.contains("continued from") ||
+            normalized.contains("continuing from") ||
+            normalized.contains("past conversation") ||
+            normalized.contains("previous conversation") ||
+            normalized.contains("new chat started")
     }
 
     private fun normalizeLabel(value: String): String =
-        value.lowercase().replace(Regex("\\s+"), " ").trim()
+        value.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim().replace(Regex("\\s+"), " ")
 
     private fun pendingSendUrl(id: String): String? =
         prefs.getString(PENDING_SEND_URL_PREFIX + id, null)
@@ -423,7 +440,13 @@ internal class InternalBrowserCommandMonitor(
             "context length exceeded",
             "this conversation is too long",
             "conversation is too long",
-            "start a new chat"
+            "conversation is full",
+            "chat is too long",
+            "maximum conversation length",
+            "you have reached the maximum",
+            "you've reached the maximum",
+            "start a new chat",
+            "start a new conversation"
         )
         const val MAX_REMEMBERED_IDS = 500
         const val HANDLED_IDS_KEY = "internal_browser_handled_ids"
