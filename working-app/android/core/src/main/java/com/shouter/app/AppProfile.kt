@@ -115,8 +115,8 @@ abstract class AccessibilityAppProfile(
         }
         ShouterDiagnostics.record(context, "ACTION", "Activation text inserted into composer")
 
-        // Match the original Shouter implementation: after injection, reacquire
-        // the exact originating accessibility window and search its refreshed tree.
+        // Native GPT Android keeps the originating accessibility root.
+        // Browser targets use their own window reacquisition path below.
         val service = context as? AccessibilityService
         if (service == null) {
             ShouterDiagnostics.record(context, "FAILURE", "Accessibility service unavailable after injection; Send was not clicked")
@@ -212,53 +212,10 @@ abstract class AccessibilityAppProfile(
         Handler(Looper.getMainLooper()).postDelayed({
             var rescheduled = false
             try {
-                // Native GPT Android keeps the exact originating root.
-                // Unlike browser targets, it must not reacquire another window.
+                // Inspect the retained originating root directly. Do not refresh it
+                // through AccessibilityService or reacquire a different window.
+                // Child lookups remain scoped to this original ChatGPT window.
                 val freshRoot = AccessibilityNodeInfo.obtain(originatingRoot)
-                val refreshed = try {
-                    freshRoot.refresh() &&
-                        freshRoot.packageName?.toString() == packageName
-                } catch (_: RuntimeException) {
-                    false
-                }
-                if (!refreshed) {
-                    freshRoot.recycle()
-                    if (attempt < MAX_GPT_ANDROID_SEND_ATTEMPTS) {
-                        ShouterDiagnostics.record(
-                            context, "RETRY",
-                            "GPT Android originating root not refreshed on Send check $attempt/$MAX_GPT_ANDROID_SEND_ATTEMPTS; retrying same root"
-                        )
-                        rescheduled = true
-                        scheduleGptAndroidSendCheck(
-                            context, windowId, originatingRoot, attempt + 1, onComplete
-                        )
-                    } else {
-                        ShouterDiagnostics.record(
-                            context, "FAILURE",
-                            "GPT Android originating root unavailable after $attempt Send checks; text was not reinserted"
-                        )
-                    }
-                    return@postDelayed
-                }
-
-                if (freshRoot == null) {
-                    if (attempt < MAX_GPT_ANDROID_SEND_ATTEMPTS) {
-                        ShouterDiagnostics.record(
-                            context, "RETRY",
-                            "GPT Android window unavailable on Send check $attempt/$MAX_GPT_ANDROID_SEND_ATTEMPTS; refreshing again"
-                        )
-                        rescheduled = true
-                        scheduleGptAndroidSendCheck(
-                            context, windowId, originatingRoot, attempt + 1, onComplete
-                        )
-                    } else {
-                        ShouterDiagnostics.record(
-                            context, "FAILURE",
-                            "GPT Android window unavailable after $attempt Send checks; text was not reinserted"
-                        )
-                    }
-                    return@postDelayed
-                }
 
                 try {
                     ShouterUiInspector.capture(context, freshRoot, packageName, windowId, force = true)
