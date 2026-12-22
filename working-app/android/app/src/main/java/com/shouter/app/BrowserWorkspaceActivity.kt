@@ -174,7 +174,7 @@ class BrowserWorkspaceActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(0, -2, 1f))
         panel.toolsVisible = profile.id !in hiddenToolPanelIds
-        panel.toolsButton = actionButton("Tools", false) { togglePanelTools(profile.id) }.apply {
+        panel.toolsButton = actionButton(if (panel.toolsVisible) "Hide" else "Show", false) { togglePanelTools(profile.id) }.apply {
             contentDescription = if (panel.toolsVisible) "Hide browser tools" else "Show browser tools"
         }
         header.addView(panel.toolsButton, LinearLayout.LayoutParams(dp(64), dp(38)).apply {
@@ -286,7 +286,7 @@ class BrowserWorkspaceActivity : Activity() {
         panel.toolsVisible = !panel.toolsVisible
         if (panel.toolsVisible) hiddenToolPanelIds.remove(id) else hiddenToolPanelIds.add(id)
         panel.nav.visibility = if (panel.toolsVisible) android.view.View.VISIBLE else android.view.View.GONE
-        panel.toolsButton.text = "Tools"
+        panel.toolsButton.text = if (panel.toolsVisible) "Hide" else "Show"
         panel.toolsButton.contentDescription = if (panel.toolsVisible) {
             "Hide ${panel.profile.label} browser tools"
         } else {
