@@ -157,7 +157,7 @@ class BrowserWorkspaceActivity : Activity() {
         panel.card.addView(header, matchWrap())
         panel.body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         panel.card.addView(panel.body, LinearLayout.LayoutParams(-1, 0, 1f))
-        val panelHeight = ((resources.displayMetrics.heightPixels / resources.displayMetrics.density).toInt() / 2 - 28).coerceAtLeast(320)
+        val panelHeight = ((resources.displayMetrics.heightPixels / resources.displayMetrics.density).toInt() / 2 - 68).coerceAtLeast(300)
         panelList.addView(panel.card, GridLayout.LayoutParams(
             GridLayout.spec(GridLayout.UNDEFINED, 1f),
             GridLayout.spec(GridLayout.UNDEFINED, 1f)
