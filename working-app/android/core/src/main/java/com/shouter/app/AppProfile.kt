@@ -77,7 +77,7 @@ abstract class AccessibilityAppProfile(
         // as well as the page composer. Their composer is the lowest visible
         // editable node. Keep the established selector for native ChatGPT.
         val input = when (packageName) {
-            "mark.via.gp" -> findViaWebViewEditableNode(root)
+            "mark.via.gp", "agogo.browser" -> findViaWebViewEditableNode(root)
             "com.android.chrome" -> findLowestEditableNode(root)
             else ->
             findNode(root) { it.isEditable && it.isEnabled && it.isVisibleToUser }
@@ -123,7 +123,7 @@ abstract class AccessibilityAppProfile(
             ShouterDiagnostics.record(context, "FAILURE", "Accessibility service unavailable after injection; Send was not clicked")
             return ActivationResult.FAILED
         }
-        if (packageName == "com.android.chrome" || packageName == "mark.via.gp") {
+        if (packageName == "com.android.chrome" || packageName == "mark.via.gp" || packageName == "agogo.browser") {
             // Keep the composer tree captured when the command was detected.
             val originatingRoot = AccessibilityNodeInfo.obtain(root)
             BrowserSendQueue.enqueue(context, packageName) { onComplete ->
@@ -136,8 +136,13 @@ abstract class AccessibilityAppProfile(
                         service, context, windowId, originatingRoot,
                         onComplete = releaseOrigin
                     )
-                } else {
+                } else if (packageName == "mark.via.gp") {
                     scheduleViaSendCheck(
+                        context, windowId, originatingRoot,
+                        onComplete = releaseOrigin
+                    )
+                } else {
+                    scheduleAgogoSendCheck(
                         context, windowId, originatingRoot,
                         onComplete = releaseOrigin
                     )
