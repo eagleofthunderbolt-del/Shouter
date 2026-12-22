@@ -76,9 +76,10 @@ abstract class AccessibilityAppProfile(
         // Chrome and Via can expose browser chrome (such as the address bar)
         // as well as the page composer. Their composer is the lowest visible
         // editable node. Keep the established selector for native ChatGPT.
-        val input = if (packageName == "com.android.chrome" || packageName == "mark.via.gp") {
-            findLowestEditableNode(root)
-        } else {
+        val input = when (packageName) {
+            "mark.via.gp", "agogo.browser" -> findViaWebViewEditableNode(root)
+            "com.android.chrome" -> findLowestEditableNode(root)
+            else ->
             findNode(root) { it.isEditable && it.isEnabled && it.isVisibleToUser }
         }
         if (input == null) {
@@ -122,7 +123,7 @@ abstract class AccessibilityAppProfile(
             ShouterDiagnostics.record(context, "FAILURE", "Accessibility service unavailable after injection; Send was not clicked")
             return ActivationResult.FAILED
         }
-        if (packageName == "com.android.chrome" || packageName == "mark.via.gp") {
+        if (packageName == "com.android.chrome" || packageName == "mark.via.gp" || packageName == "agogo.browser") {
             // Keep the composer tree captured when the command was detected.
             val originatingRoot = AccessibilityNodeInfo.obtain(root)
             BrowserSendQueue.enqueue(context, packageName) { onComplete ->
@@ -135,8 +136,13 @@ abstract class AccessibilityAppProfile(
                         service, context, windowId, originatingRoot,
                         onComplete = releaseOrigin
                     )
-                } else {
+                } else if (packageName == "mark.via.gp") {
                     scheduleViaSendCheck(
+                        context, windowId, originatingRoot,
+                        onComplete = releaseOrigin
+                    )
+                } else {
+                    scheduleAgogoSendCheck(
                         context, windowId, originatingRoot,
                         onComplete = releaseOrigin
                     )
@@ -226,7 +232,7 @@ abstract class AccessibilityAppProfile(
 
                 val send = try {
                     ShouterUiInspector.capture(context, freshRoot, packageName, windowId, force = true)
-                    findChromeComposerRowSendControl(freshRoot)?.also {
+                    findChromeComposerRowSendControl(freshRoot, context)?.also {
                         ShouterDiagnostics.record(
                             context,
                             "INSPECTION",
@@ -334,7 +340,8 @@ abstract class AccessibilityAppProfile(
      * composer and is vertically aligned with it. Ambiguous rows are rejected.
      */
     private fun findChromeComposerRowSendControl(
-        root: AccessibilityNodeInfo
+        root: AccessibilityNodeInfo,
+        context: Context
     ): AccessibilityNodeInfo? {
         val input = findLowestEditableNode(root) ?: return null
         val inputBounds = android.graphics.Rect()
@@ -358,6 +365,7 @@ abstract class AccessibilityAppProfile(
         // After confirming the composer still contains text, choose the
         // rightmost visible, enabled, button-sized control aligned with it.
         val candidates = linkedMapOf<String, AccessibilityNodeInfo>()
+        val candidateDetails = linkedMapOf<String, String>()
         var visited = 0
 
         fun visit(node: AccessibilityNodeInfo) {
@@ -381,6 +389,19 @@ abstract class AccessibilityAppProfile(
                         val key = bounds.flattenToString()
                         if (!candidates.containsKey(key)) {
                             candidates[key] = AccessibilityNodeInfo.obtain(node)
+                            // Record only controls in the composer action area, never composer text.
+                            fun safe(value: CharSequence?): String =
+                                value?.toString()?.replace(Regex("[\\r\\n|]"), " ")?.take(80).orEmpty().ifEmpty { "-" }
+                            candidateDetails[key] = listOf(
+                                "class=${safe(node.className)}",
+                                "text=${safe(node.text)}",
+                                "desc=${safe(node.contentDescription)}",
+                                "viewId=${safe(node.viewIdResourceName)}",
+                                "clickable=${node.isClickable}",
+                                "enabled=${node.isEnabled}",
+                                "visible=${node.isVisibleToUser}",
+                                "bounds=${bounds.flattenToString()}"
+                            ).joinToString(" ")
                         }
                     }
                 }
@@ -409,6 +430,20 @@ abstract class AccessibilityAppProfile(
             candidates.values.forEach { it.recycle() }
             return null
         }
+        candidateDetails.values.forEachIndexed { index, details ->
+            ShouterDiagnostics.record(
+                context,
+                "INSPECTION",
+                "Chrome composer action candidate ${index + 1}/${candidateDetails.size}: $details"
+            )
+        }
+        val selectedBounds = android.graphics.Rect()
+        rightmost.getBoundsInScreen(selectedBounds)
+        ShouterDiagnostics.record(
+            context,
+            "INSPECTION",
+            "Chrome composer action selected by current rightmost rule: class=${rightmost.className} viewId=${rightmost.viewIdResourceName ?: "-"} bounds=${selectedBounds.flattenToString()}"
+        )
         val send = AccessibilityNodeInfo.obtain(rightmost)
         candidates.values.forEach { it.recycle() }
         return send
@@ -447,6 +482,48 @@ abstract class AccessibilityAppProfile(
         }
 
         visit(root)
+        if (visited > MAX_NODES) {
+            best?.recycle()
+            return null
+        }
+        return best
+    }
+
+    /**
+     * Via exposes its browser address bar as a native editable control outside
+     * the page WebView. Restrict chat-composer selection to editable descendants
+     * of the WebView so recovery text can never be written into the URL field.
+     */
+    private fun findViaWebViewEditableNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var best: AccessibilityNodeInfo? = null
+        var bestBottom = Int.MIN_VALUE
+        var visited = 0
+
+        fun visit(node: AccessibilityNodeInfo, insideWebView: Boolean) {
+            if (++visited > MAX_NODES) return
+            try {
+                val inWebView = insideWebView ||
+                    node.className?.toString()?.contains("WebView", ignoreCase = true) == true
+                if (inWebView && node.isEditable && node.isEnabled && node.isVisibleToUser) {
+                    val bounds = android.graphics.Rect()
+                    node.getBoundsInScreen(bounds)
+                    if (!bounds.isEmpty && bounds.height() > 0 && bounds.bottom > bestBottom) {
+                        best?.recycle()
+                        best = AccessibilityNodeInfo.obtain(node)
+                        bestBottom = bounds.bottom
+                    }
+                }
+                for (index in 0 until node.childCount) {
+                    if (visited >= MAX_NODES) break
+                    val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
+                    try { visit(child, inWebView) } finally { child.recycle() }
+                }
+            } catch (_: RuntimeException) {
+                // Ignore stale Via WebView nodes while the page is redrawn.
+            }
+        }
+
+        visit(root, false)
         if (visited > MAX_NODES) {
             best?.recycle()
             return null
@@ -577,6 +654,55 @@ abstract class AccessibilityAppProfile(
     }
 
     /**
+     * Agogo Browser uses a WebView composer. Recheck that exact WebView-backed
+     * composer after injection and click only one adjacent, explicitly labelled
+     * Send button. Ambiguous or missing controls are rejected.
+     */
+    private fun scheduleAgogoSendCheck(
+        context: Context,
+        windowId: Int,
+        originatingRoot: AccessibilityNodeInfo,
+        onComplete: () -> Unit
+    ) {
+        Handler(Looper.getMainLooper()).postDelayed({
+            try {
+                val refreshed = try {
+                    originatingRoot.refresh() &&
+                        originatingRoot.packageName?.toString() == packageName
+                } catch (_: RuntimeException) {
+                    false
+                }
+                if (!refreshed) {
+                    ShouterDiagnostics.record(context, "FAILURE", "Agogo Browser composer unavailable; Send was not clicked")
+                    return@postDelayed
+                }
+
+                ShouterUiInspector.capture(context, originatingRoot, packageName, windowId, force = true)
+                val send = findViaComposerSendControl(originatingRoot)
+                if (send == null) {
+                    ShouterDiagnostics.record(context, "FAILURE", "Agogo Browser Send button beside composer not uniquely identified; no control clicked")
+                } else {
+                    val clicked = try {
+                        send.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    } finally {
+                        send.recycle()
+                    }
+                    ShouterDiagnostics.record(
+                        context,
+                        if (clicked) "ACTION" else "FAILURE",
+                        "Agogo Browser explicit Send click " +
+                            if (clicked) "accepted by Android UI" else "rejected by Android UI"
+                    )
+                }
+            } catch (_: RuntimeException) {
+                ShouterDiagnostics.record(context, "FAILURE", "Agogo Browser Send attempt failed; no unrelated control clicked")
+            } finally {
+                onComplete()
+            }
+        }, CHROME_SEND_DELAY_MS)
+    }
+
+    /**
      * Match Via's explicit Send button by its observed position beside the
      * editable composer. Avoid whole-tree uniqueness, which can be defeated
      * by unrelated WebView controls with the same label.
@@ -584,7 +710,7 @@ abstract class AccessibilityAppProfile(
     private fun findViaComposerSendControl(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         // Use the same composer selection as Via injection. The first editable
         // node may be browser chrome (for example, the address bar).
-        val composer = findLowestEditableNode(root) ?: return null
+        val composer = findViaWebViewEditableNode(root) ?: return null
         val composerBounds = android.graphics.Rect()
         try {
             composer.getBoundsInScreen(composerBounds)
@@ -863,7 +989,7 @@ abstract class AccessibilityAppProfile(
  * Each operation keeps its target package and window ID; the next browser
  * is not checked until the current operation has sent or exhausted retries.
  */
-private object BrowserSendQueue {
+internal object BrowserSendQueue {
     private data class PendingSend(
         val context: Context,
         val packageName: String,
@@ -881,21 +1007,35 @@ private object BrowserSendQueue {
         packageName: String,
         start: ((() -> Unit) -> Unit)
     ) {
-        handler.post {
-            val item = PendingSend(context.applicationContext, packageName, start)
-            when (packageName) {
-                "com.android.chrome" -> chromePending.addLast(item)
-                "mark.via.gp" -> viaPending.addLast(item)
-                else -> {
-                    ShouterDiagnostics.record(context, "FAILURE", "Unsupported browser Send queue target: $packageName")
-                    return@post
-                }
-            }
-            if (running) {
-                ShouterDiagnostics.record(context, "QUEUE", "$packageName Send queued; browser queues will alternate")
-            }
-            startNext()
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            enqueueOnMain(context, packageName, start)
+        } else {
+            handler.post { enqueueOnMain(context, packageName, start) }
         }
+    }
+
+    /** Called on the main looper, alongside accessibility event processing. */
+    fun hasPendingWork(): Boolean =
+        running || chromePending.isNotEmpty() || viaPending.isNotEmpty()
+
+    private fun enqueueOnMain(
+        context: Context,
+        packageName: String,
+        start: ((() -> Unit) -> Unit)
+    ) {
+        val item = PendingSend(context.applicationContext, packageName, start)
+        when (packageName) {
+            "com.android.chrome" -> chromePending.addLast(item)
+            "mark.via.gp", "agogo.browser" -> viaPending.addLast(item)
+            else -> {
+                ShouterDiagnostics.record(context, "FAILURE", "Unsupported browser Send queue target: $packageName")
+                return
+            }
+        }
+        if (running) {
+            ShouterDiagnostics.record(context, "QUEUE", "$packageName Send queued; browser queues will alternate")
+        }
+        startNext()
     }
 
     private fun startNext() {

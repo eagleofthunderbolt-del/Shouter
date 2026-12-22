@@ -61,4 +61,6 @@ dependencies {
     implementation(project(":plugin-gpt-android"))
     implementation(project(":plugin-gpt-web"))
     implementation(project(":plugin-via-browser"))
+    implementation(project(":plugin-agogo-browser"))
+    implementation(project(":plugin-claude-android"))
 }

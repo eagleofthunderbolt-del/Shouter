@@ -1,474 +1,461 @@
 package com.shouter.app
 
 import android.accessibilityservice.AccessibilityService
-import android.graphics.Rect
+import android.accessibilityservice.GestureDescription
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
-import java.util.Locale
 
 /**
- * Follows the newest assistant text in browser conversations.
- * Native ChatGPT keeps its existing generation-gated scroll behavior.
+ * Event-driven scrolling for browser conversations.
+ *
+ * Browser scrolling repeats aggressively after a content-change event and
+ * stops only after the visible viewport has remained unchanged across checks.
+ * Native ChatGPT keeps its existing generation-gated follow behavior.
  */
 class AutoFollowController(
     private val service: AccessibilityService
 ) {
     private val handler = Handler(Looper.getMainLooper())
-    private var requestedPackage: String? = null
-    private var pendingTick: Runnable? = null
-    private var lastGenerationSignalAt = 0L
-    private var lastGenerationPackage: String? = null
-    private val pendingBrowserTicks = mutableMapOf<String, Runnable>()
-    private val lastBrowserContentAtByPackage = mutableMapOf<String, Long>()
-    private val lastBrowserEventLogAtByPackage = mutableMapOf<String, Long>()
-    private val responseGrowthByPackage = mutableMapOf<String, ResponseGrowthSample>()
-    private val lastBrowserFollowLogAtByPackage = mutableMapOf<String, Long>()
+    private var nativePackage: String? = null
+    private var nativeTick: Runnable? = null
+    private var nativeGenerationSeenAt = 0L
+    private val browserTasks = mutableMapOf<String, Runnable>()
+    private val browserRoots = mutableMapOf<String, AccessibilityNodeInfo>()
 
-    private fun isAutoScrollEnabled(): Boolean =
-        service.getSharedPreferences(ShouterState.PREFS, android.content.Context.MODE_PRIVATE)
+    private fun isEnabled(): Boolean =
+        service.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
             .getBoolean(ShouterState.AUTO_SCROLL_ENABLED, true)
 
     fun onAccessibilityEvent(packageName: String?, eventType: Int?) {
-        if (!isAutoScrollEnabled() || packageName == null || packageName !in ALLOWED_PACKAGES) return
+        if (!isEnabled() || packageName == null || packageName !in ALLOWED_PACKAGES) return
 
-        // Browser content changes refresh the follow window. Ignore scroll events
-        // so Shouter's own scrolling cannot keep the loop alive.
         if (packageName in BROWSER_PACKAGES) {
-            if (eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
-            val now = SystemClock.uptimeMillis()
-            lastBrowserContentAtByPackage[packageName] = now
-            val lastLogAt = lastBrowserEventLogAtByPackage[packageName] ?: 0L
-            if (now - lastLogAt >= BROWSER_EVENT_LOG_INTERVAL_MS) {
-                ShouterDiagnostics.record(
-                    service, "SCROLL",
-                    "Browser response content changed · " + packageName + " · eventType=" + eventType
-                )
-                lastBrowserEventLogAtByPackage[packageName] = now
+            // Browser follow is driven only by content changes. Scroll events and
+            // unrelated accessibility events never start a scroll operation.
+            if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+                scheduleBrowserScroll(packageName)
             }
-            scheduleBrowserTick(packageName, 0L)
             return
         }
 
-        requestedPackage = packageName
-        if (pendingTick == null) postTick(0L)
+        if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+            eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        ) {
+            nativePackage = packageName
+            if (nativeTick == null) postNativeTick(0L)
+        }
     }
 
     fun cancel() {
-        pendingTick?.let(handler::removeCallbacks)
-        pendingTick = null
-        requestedPackage = null
-        pendingBrowserTicks.values.forEach(handler::removeCallbacks)
-        pendingBrowserTicks.clear()
-        lastGenerationSignalAt = 0L
-        lastGenerationPackage = null
-        lastBrowserContentAtByPackage.clear()
-        lastBrowserEventLogAtByPackage.clear()
-        responseGrowthByPackage.clear()
-        lastBrowserFollowLogAtByPackage.clear()
+        nativeTick?.let(handler::removeCallbacks)
+        nativeTick = null
+        nativePackage = null
+        nativeGenerationSeenAt = 0L
+        browserTasks.values.forEach(handler::removeCallbacks)
+        browserTasks.clear()
+        browserRoots.values.forEach(::release)
+        browserRoots.clear()
     }
 
-    private fun postTick(delayMillis: Long) {
-        if (pendingTick != null) return
-        val task = Runnable {
-            pendingTick = null
-            followOneStep()
-        }
-        pendingTick = task
-        handler.postDelayed(task, delayMillis)
-    }
+    private fun scheduleBrowserScroll(packageName: String) {
+        if (browserTasks.containsKey(packageName)) return
+        val retainedRoot = obtainLargestAppWindow(packageName) ?: return
+        browserRoots[packageName] = retainedRoot
 
-    private fun followOneStep() {
-        if (!isAutoScrollEnabled()) {
-            cancel()
-            return
-        }
-        val packageName = requestedPackage ?: return
-        val now = SystemClock.uptimeMillis()
-        val root = obtainLargestAppWindow(packageName)
-        if (root == null) {
-            retryDuringGenerationGrace(packageName, now)
-            return
-        }
+        // Keep pushing the browser toward the bottom. A single accepted
+        // ACTION_SCROLL_FORWARD only means Android accepted the request; it
+        // does not mean the page reached its bottom.
+        val task = object : Runnable {
+            var attempts = 0
+            var unchangedPasses = 0
+            var noAcceptedPasses = 0
+            var previousFingerprint: String? = null
+            var postGenerationScrollAttempts = 0
 
-        val scan = try {
-            scanWindow(root, false)
-        } finally {
-            root.recycle()
-        }
-
-        if (scan.generating) {
-            lastGenerationSignalAt = now
-            lastGenerationPackage = packageName
-        }
-
-        if (!isGenerationRecentlyActive(packageName, now)) {
-            scan.scrollTargets.forEach(::release)
-            requestedPackage = null
-            lastGenerationSignalAt = 0L
-            lastGenerationPackage = null
-            return
-        }
-
-        // Preserve native ChatGPT's existing scroll-target selection and action.
-        val orderedTargets = scan.scrollTargets.sortedByDescending(::visibleArea)
-        var scrolled = false
-        orderedTargets.forEach { target ->
-            try {
-                if (!scrolled && target.isVisibleToUser && target.isEnabled) {
-                    scrolled = target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+            override fun run() {
+                if (!isEnabled()) {
+                    finishBrowserTask(packageName, this)
+                    return
                 }
-            } catch (_: RuntimeException) {
-                // Accessibility nodes can disappear while the app redraws.
-            } finally {
-                release(target)
-            }
-        }
-        postTick(FOLLOW_INTERVAL_MS)
-    }
 
-    private data class ResponseGrowthSample(
-        var length: Int,
-        var at: Long,
-        var smoothedRate: Double
-    )
+                // Give queued browser Send operations priority over repeated WebView
+                // traversal on the same Android main looper.
+                if (BrowserSendQueue.hasPendingWork()) {
+                    handler.postDelayed(this, SEND_PRIORITY_RETRY_MS)
+                    return
+                }
 
-    /** Each browser gets its own follow loop so split-screen events cannot starve one another. */
-    private fun scheduleBrowserTick(packageName: String, delayMillis: Long) {
-        if (pendingBrowserTicks.containsKey(packageName)) return
-        val task = Runnable {
-            pendingBrowserTicks.remove(packageName)
-            followBrowserOneStep(packageName)
-        }
-        pendingBrowserTicks[packageName] = task
-        handler.postDelayed(task, delayMillis)
-    }
+                attempts += 1
+                val pass = scrollBrowserContainers(
+                    packageName,
+                    retainedRoot,
+                    viaTryOuterContainer = packageName == "mark.via.gp" && unchangedPasses >= 1
+                )
+                val generating = pass?.generating == true
+                if (packageName == "mark.via.gp") {
+                    // Via can expose a browser-shell container that accepts scroll actions
+                    // while the actual page remains stationary. Never call that "bottom".
+                    if (pass == null || pass.acceptedActions == 0) {
+                        noAcceptedPasses++
+                    } else {
+                        noAcceptedPasses = 0
+                    }
+                }
 
-    private fun followBrowserOneStep(packageName: String) {
-        if (!isAutoScrollEnabled()) {
-            cancel()
-            return
-        }
-        val now = SystemClock.uptimeMillis()
-        val root = obtainLargestAppWindow(packageName)
-        if (root == null) {
-            if (isBrowserContentRecentlyActive(packageName, now)) {
-                scheduleBrowserTick(packageName, BROWSER_SCROLL_INTERVAL_MS)
-            } else {
-                clearBrowserState(packageName)
-            }
-            return
-        }
-
-        val scan = try {
-            scanWindow(root, true)
-        } finally {
-            root.recycle()
-        }
-        val growthRate = updateResponseGrowth(packageName, scan.latestResponseTextLength, now)
-        val scrollAccepted = followLatestBrowserText(scan, packageName, now, growthRate)
-        if (isBrowserContentRecentlyActive(packageName, SystemClock.uptimeMillis())) {
-            scheduleBrowserTick(packageName, browserFollowInterval(growthRate, scrollAccepted))
-        } else {
-            clearBrowserState(packageName)
-        }
-    }
-
-    private fun clearBrowserState(packageName: String) {
-        responseGrowthByPackage.remove(packageName)
-        lastBrowserContentAtByPackage.remove(packageName)
-        lastBrowserFollowLogAtByPackage.remove(packageName)
-    }
-
-    /**
-     * Keep the newest response text in view. When generation grows faster than
-     * one scroll step can follow, estimate the overflow in viewport-sized pages
-     * and issue a short catch-up burst. The next tick remeasures the real bounds.
-     */
-    private fun followLatestBrowserText(
-        scan: WindowScan,
-        packageName: String,
-        now: Long,
-        growthCharsPerSecond: Double
-    ): Boolean {
-        val latestText = scan.latestResponseNode
-        val viewport = scan.latestTextViewport
-        var attempted = false
-        var acceptedCount = 0
-        try {
-            if (latestText != null && viewport != null) {
-                val textBounds = Rect()
-                val viewportBounds = Rect()
-                latestText.getBoundsInScreen(textBounds)
-                viewport.getBoundsInScreen(viewportBounds)
-
-                val boundsAvailable = textBounds.width() > 0 && textBounds.height() > 0 &&
-                    viewportBounds.width() > 0 && viewportBounds.height() > 0
-                // Only the newest edge matters. The beginning of a long response
-                // may be above the viewport while its newest text is still visible.
-                val overflowPx = if (boundsAvailable) {
-                    (textBounds.bottom - viewportBounds.bottom).coerceAtLeast(0)
+                // An unchanged viewport during generation is not evidence of the bottom.
+                if (generating) {
+                    unchangedPasses = 0
+                    postGenerationScrollAttempts = 0
+                    previousFingerprint = null
+                } else if (pass == null || !pass.hasScrollableTarget) {
+                    unchangedPasses = 0
+                    previousFingerprint = null
                 } else {
-                    1
+                    // Do not interpret an initially unchanged viewport as the bottom.
+                    // Generation may have finished before the first scheduled swipe.
+                    if (packageName == "mark.via.gp" && pass.acceptedActions > 0) {
+                        postGenerationScrollAttempts++
+                    }
+                    val previous = previousFingerprint
+                    if (previous != null && previous == pass.fingerprint) {
+                        unchangedPasses++
+                    } else {
+                        unchangedPasses = 0
+                    }
+                    previousFingerprint = pass.fingerprint
                 }
 
-                // Browser accessibility text bounds often describe only the visible
-                // fragment, so overflow can remain zero while new response content
-                // is being appended below the viewport. Always request at least one
-                // forward scroll during an active content-change window.
-                attempted = true
-                val viewportHeight = viewportBounds.height().coerceAtLeast(1)
-                val pagesBehind = if (boundsAvailable) {
-                    ((overflowPx + viewportHeight - 1) / viewportHeight).coerceAtLeast(1)
-                } else {
-                    1
-                }
-                val growthBoost = when {
-                    growthCharsPerSecond >= FAST_GROWTH_CHARS_PER_SECOND -> 3
-                    growthCharsPerSecond >= MEDIUM_GROWTH_CHARS_PER_SECOND -> 2
-                    else -> 1
-                }
-                val actionsToCatchUp = minOf(
-                    MAX_CATCH_UP_ACTIONS.toLong(),
-                    maxOf(pagesBehind.toLong(), growthBoost.toLong())
-                ).coerceAtLeast(1).toInt()
-
-                for (step in 0 until actionsToCatchUp) {
-                    if (!viewport.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) break
-                    acceptedCount++
+                // Chrome retains its existing viewport-stability behavior. Via may
+                // confirm the bottom only after at least two post-generation scroll
+                // attempts, so a fast response cannot be mistaken for an untouched
+                // viewport before the first swipe has had a chance to run.
+                val viaBottomConfirmed = packageName == "mark.via.gp" &&
+                    postGenerationScrollAttempts >= VIA_MIN_POST_GENERATION_SCROLL_ATTEMPTS &&
+                    unchangedPasses >= BROWSER_BOTTOM_STABLE_PASSES
+                val chromeBottomConfirmed = packageName != "mark.via.gp" &&
+                    unchangedPasses >= BROWSER_BOTTOM_STABLE_PASSES
+                if (viaBottomConfirmed || chromeBottomConfirmed) {
+                    ShouterDiagnostics.record(
+                        service,
+                        "SCROLL",
+                        "BOTTOM REACHED · browser viewport unchanged for $unchangedPasses checks after $attempts passes · $packageName"
+                    )
+                    finishBrowserTask(packageName, this)
+                    return
                 }
 
-                // Some browsers expose a nested scrollable node as the response
-                // viewport. If that node rejects the action, try the other visible
-                // scroll containers before giving up.
-                if (acceptedCount == 0) {
-                    scan.scrollTargets
-                        .asSequence()
-                        .filter { it.isVisibleToUser && it.isEnabled }
-                        .sortedByDescending(::visibleArea)
-                        .forEach { target ->
-                            if (acceptedCount == 0 &&
-                                target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-                            ) {
-                                acceptedCount++
-                            }
+                if (attempts >= BROWSER_MAX_PASSES) {
+                    ShouterDiagnostics.record(
+                        service,
+                        "SCROLL",
+                        if (packageName == "mark.via.gp") {
+                            "Via scroll pass limit reached after $attempts passes · bottom not verified · no-accept passes=$noAcceptedPasses"
+                        } else {
+                            "Browser scroll stopped without bottom confirmation after $attempts passes · $packageName"
                         }
+                    )
+                    finishBrowserTask(packageName, this)
+                    return
                 }
-            } else {
-                // Fallback only when the browser exposes no identifiable response text.
-                val fallback = scan.scrollTargets.maxByOrNull(::visibleArea)
-                if (fallback != null) {
-                    attempted = true
-                    if (fallback.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
-                        acceptedCount = 1
-                    }
-                }
-            }
 
-            val lastLogAt = lastBrowserFollowLogAtByPackage[packageName] ?: 0L
-            if (attempted && now - lastLogAt >= BROWSER_FOLLOW_LOG_INTERVAL_MS) {
-                val outcome = if (acceptedCount > 0) {
-                    "catch-up scroll accepted x$acceptedCount · growth≈${growthCharsPerSecond.toInt()} chars/s"
-                } else {
-                    "catch-up scroll was not accepted · growth≈${growthCharsPerSecond.toInt()} chars/s"
-                }
-                ShouterDiagnostics.record(service, "SCROLL", "Browser follow · $packageName · $outcome")
-                lastBrowserFollowLogAtByPackage[packageName] = now
+                browserTasks[packageName] = this
+                // Follow faster while text is streaming, then allow the final layout to settle.
+                handler.postDelayed(
+                    this,
+                    if (generating) BROWSER_GENERATING_INTERVAL_MS else BROWSER_CATCH_UP_INTERVAL_MS
+                )
             }
-        } catch (_: RuntimeException) {
-            // The browser may replace virtual nodes while the response is streaming.
-        } finally {
-            latestText?.let(::release)
-            viewport?.let(::release)
-            scan.scrollTargets.forEach(::release)
         }
-        return acceptedCount > 0
+
+        browserTasks[packageName] = task
+        handler.postDelayed(task, BROWSER_LAYOUT_SETTLE_MS)
     }
 
-    private fun updateResponseGrowth(packageName: String, currentLength: Int, now: Long): Double {
-        val sample = responseGrowthByPackage[packageName]
-        if (sample == null || now <= sample.at || currentLength < sample.length) {
-            responseGrowthByPackage[packageName] = ResponseGrowthSample(currentLength, now, 0.0)
-            return 0.0
+    private fun finishBrowserTask(packageName: String, task: Runnable) {
+        if (browserTasks[packageName] === task) {
+            browserTasks.remove(packageName)
+            browserRoots.remove(packageName)?.let(::release)
         }
+    }
 
-        val elapsed = (now - sample.at).coerceAtLeast(1L)
-        val addedCharacters = (currentLength - sample.length).coerceAtLeast(0)
-        val measuredRate = addedCharacters * 1000.0 / elapsed
-        sample.smoothedRate = if (addedCharacters > 0) {
-            if (sample.smoothedRate == 0.0) measuredRate
-            else (sample.smoothedRate * 0.65) + (measuredRate * 0.35)
+    private fun postNativeTick(delayMillis: Long) {
+        if (nativeTick != null) return
+        val task = Runnable {
+            nativeTick = null
+            followNativeGeneration()
+        }
+        nativeTick = task
+        handler.postDelayed(task, delayMillis)
+    }
+
+    private fun followNativeGeneration() {
+        if (!isEnabled()) {
+            cancel()
+            return
+        }
+        val packageName = nativePackage ?: return
+        val scan = scanWindow(packageName) ?: run {
+            stopNativeFollow()
+            return
+        }
+        val now = SystemClock.uptimeMillis()
+        if (scan.generating) {
+            nativeGenerationSeenAt = now
+            scroll(scan.targets)
+            postNativeTick(NATIVE_FOLLOW_INTERVAL_MS)
+        } else if (nativeGenerationSeenAt > 0L &&
+            now - nativeGenerationSeenAt <= NATIVE_GENERATION_END_GRACE_MS
+        ) {
+            scroll(scan.targets)
+            postNativeTick(NATIVE_FOLLOW_INTERVAL_MS)
         } else {
-            sample.smoothedRate * 0.8
-        }
-        sample.length = currentLength
-        sample.at = now
-        return sample.smoothedRate
-    }
-
-    private fun browserFollowInterval(growthCharsPerSecond: Double, scrollAccepted: Boolean): Long =
-        when {
-            scrollAccepted && growthCharsPerSecond >= FAST_GROWTH_CHARS_PER_SECOND -> FAST_BROWSER_SCROLL_INTERVAL_MS
-            scrollAccepted && growthCharsPerSecond >= MEDIUM_GROWTH_CHARS_PER_SECOND -> MEDIUM_BROWSER_SCROLL_INTERVAL_MS
-            else -> BROWSER_SCROLL_INTERVAL_MS
-        }
-
-    private fun isBrowserContentRecentlyActive(packageName: String, now: Long): Boolean {
-        val lastContentAt = lastBrowserContentAtByPackage[packageName] ?: 0L
-        return lastContentAt > 0L && now - lastContentAt <= BROWSER_CONTENT_GRACE_MS
-    }
-
-    private fun retryDuringGenerationGrace(packageName: String, now: Long) {
-        if (isGenerationRecentlyActive(packageName, now)) {
-            postTick(FOLLOW_INTERVAL_MS)
-        } else {
-            requestedPackage = null
-            lastGenerationSignalAt = 0L
-            lastGenerationPackage = null
+            releaseAll(scan.targets)
+            stopNativeFollow()
         }
     }
 
-    private fun isGenerationRecentlyActive(packageName: String, now: Long): Boolean =
-        lastGenerationPackage == packageName && lastGenerationSignalAt > 0L &&
-            now - lastGenerationSignalAt <= GENERATION_END_GRACE_MS
-
-    private fun obtainLargestAppWindow(packageName: String): AccessibilityNodeInfo? {
-        var selectedRoot: AccessibilityNodeInfo? = null
-        var selectedArea = -1L
-        try {
-            service.windows.forEach { window ->
-                var root: AccessibilityNodeInfo? = null
-                try {
-                    val candidateRoot = window.root ?: return@forEach
-                    root = candidateRoot
-                    if (candidateRoot.packageName?.toString() != packageName) return@forEach
-                    val area = visibleArea(candidateRoot)
-                    if (area > selectedArea) {
-                        selectedRoot?.let(::release)
-                        selectedRoot = candidateRoot
-                        root = null
-                        selectedArea = area
-                    }
-                } catch (_: RuntimeException) {
-                    // Window roots are transient during navigation and IME changes.
-                } finally {
-                    root?.let(::release)
-                    recycleWindow(window)
-                }
-            }
-        } catch (_: RuntimeException) {
-            // The next tick retries if the window list is temporarily unavailable.
-        }
-        return selectedRoot
+    private fun stopNativeFollow() {
+        nativePackage = null
+        nativeGenerationSeenAt = 0L
     }
 
     private data class WindowScan(
         val generating: Boolean,
-        val latestResponseNode: AccessibilityNodeInfo?,
-        val latestTextViewport: AccessibilityNodeInfo?,
-        val latestResponseTextLength: Int,
-        val scrollTargets: MutableList<AccessibilityNodeInfo>
+        val targets: MutableList<AccessibilityNodeInfo>,
+        val visibleContentFingerprint: String
     )
 
-    private fun scanWindow(root: AccessibilityNodeInfo, browser: Boolean): WindowScan {
+    private data class BrowserScrollPass(
+        val acceptedActions: Int,
+        val fingerprint: String,
+        val generating: Boolean,
+        val hasScrollableTarget: Boolean,
+    )
+
+    private fun scanWindow(
+        packageName: String,
+        includeVisibleFingerprint: Boolean = false,
+        maxNodes: Int = MAX_NODES,
+        retainedRoot: AccessibilityNodeInfo? = null
+    ): WindowScan? {
+        val root = if (retainedRoot == null) {
+            obtainLargestAppWindow(packageName)
+        } else {
+            try {
+                if (retainedRoot.refresh()) AccessibilityNodeInfo.obtain(retainedRoot) else null
+            } catch (_: RuntimeException) {
+                null
+            }
+        } ?: return null
         var generating = false
-        var visited = 0
         val targets = mutableListOf<AccessibilityNodeInfo>()
-        val scrollablePath = mutableListOf<AccessibilityNodeInfo>()
-        var latestResponseNode: AccessibilityNodeInfo? = null
-        var latestTextViewport: AccessibilityNodeInfo? = null
-        var latestResponseTextLength = 0
+        val visibleContent = StringBuilder()
+        var visited = 0
 
         fun visit(node: AccessibilityNodeInfo) {
-            if (visited >= MAX_NODES) return
-            visited++
-            var addedToScrollablePath = false
+            if (visited++ >= maxNodes) return
             try {
-                val text = node.text?.toString()?.trim().orEmpty()
                 val label = listOfNotNull(
-                    text.takeIf { it.isNotBlank() },
+                    node.text?.toString(),
                     node.contentDescription?.toString()
-                ).joinToString(" ").lowercase(Locale.ROOT)
-                    .replace(Regex("\\s+"), " ").trim()
-
+                ).joinToString(" ").lowercase()
                 val buttonLike = node.isClickable ||
                     node.className?.toString()?.contains("button", ignoreCase = true) == true
-                if (buttonLike && isGenerationActiveLabel(label)) {
+                if (node.isVisibleToUser && node.isEnabled && buttonLike &&
+                    ACTIVE_GENERATION_LABELS.any(label::contains)
+                ) {
                     generating = true
                 }
-
-                if (node.isScrollable && node.isVisibleToUser && node.isEnabled) {
+                if (includeVisibleFingerprint && node.isVisibleToUser && !node.isEditable) {
+                    val visibleText = listOfNotNull(
+                        node.text?.toString(),
+                        node.contentDescription?.toString()
+                    ).joinToString(" ").trim()
+                    if (visibleText.isNotEmpty()) {
+                        val bounds = android.graphics.Rect()
+                        node.getBoundsInScreen(bounds)
+                        visibleContent.append(node.className?.toString().orEmpty())
+                            .append('|').append(bounds.flattenToString())
+                            .append('|').append(visibleText.hashCode())
+                            .append('|').append(visibleText.length).append(';')
+                    }
+                }
+                val isWebView = node.className?.toString()
+                    ?.contains("WebView", ignoreCase = true) == true
+                if ((node.isScrollable || isWebView) && node.isVisibleToUser && node.isEnabled) {
                     targets += AccessibilityNodeInfo.obtain(node)
-                    scrollablePath += AccessibilityNodeInfo.obtain(node)
-                    addedToScrollablePath = true
                 }
-
-                if (browser && scrollablePath.isNotEmpty() &&
-                    isLatestResponseTextCandidate(node, text, label, buttonLike)
-                ) {
-                    latestResponseNode?.let(::release)
-                    latestTextViewport?.let(::release)
-                    latestResponseNode = AccessibilityNodeInfo.obtain(node)
-                    latestResponseTextLength = text.length
-                    latestTextViewport = scrollablePath
-                        .maxByOrNull(::visibleArea)
-                        ?.let { AccessibilityNodeInfo.obtain(it) }
-                }
-
                 for (index in 0 until node.childCount) {
-                    if (visited >= MAX_NODES) break
                     val child = try { node.getChild(index) } catch (_: RuntimeException) { null } ?: continue
                     try { visit(child) } finally { release(child) }
                 }
             } catch (_: RuntimeException) {
-                // Ignore stale virtual nodes and continue scanning.
-            } finally {
-                if (addedToScrollablePath) {
-                    scrollablePath.removeAt(scrollablePath.lastIndex).let(::release)
-                }
+                // Accessibility nodes may become stale while the app redraws.
             }
         }
 
-        visit(root)
-        scrollablePath.forEach(::release)
-        return WindowScan(
-            generating,
-            latestResponseNode,
-            latestTextViewport,
-            latestResponseTextLength,
-            targets
-        )
+        try {
+            visit(root)
+        } finally {
+            release(root)
+        }
+        return WindowScan(generating, targets, visibleContent.toString().hashCode().toString())
     }
 
-    private fun isLatestResponseTextCandidate(
-        node: AccessibilityNodeInfo,
-        text: String,
-        label: String,
-        buttonLike: Boolean
-    ): Boolean {
-        if (text.isBlank() || node.isEditable || buttonLike) return false
-        if (label.contains(BOTTOM_DISCLAIMER_LABEL)) return false
-        if (label == "stop" || label.contains("stop generating") ||
-            label.contains("regenerate") || label == "copy" ||
-            label == "good response" || label == "bad response"
-        ) return false
-        return true
+    private fun scrollBrowserContainers(
+        packageName: String,
+        retainedRoot: AccessibilityNodeInfo,
+        viaTryOuterContainer: Boolean = false
+    ): BrowserScrollPass? {
+        val scan = scanWindow(
+            packageName,
+            includeVisibleFingerprint = true,
+            maxNodes = BROWSER_MAX_SCAN_NODES,
+            retainedRoot = retainedRoot
+        ) ?: return null
+
+        try {
+            // ACTION_SCROLL_FORWARD leaves the distance up to each browser. Both
+            // Chrome and Via were accepting tiny adaptive increments, so use one
+            // viewport-sized gesture on the actual page surface instead.
+            val ordered = if (packageName in BROWSER_PACKAGES) {
+                scan.targets.sortedWith(
+                    compareByDescending<AccessibilityNodeInfo> { isWebView(it) }
+                        .thenByDescending(::visibleArea)
+                )
+            } else {
+                scan.targets.sortedByDescending(::visibleArea)
+            }
+
+            val moved = dispatchBrowserSwipe(ordered)
+            val acceptedActions = if (moved) {
+                1
+            } else {
+                // Keep the accessibility action as a fallback for browser surfaces
+                // that reject gestures or do not expose usable screen bounds.
+                var accepted = 0
+                for (target in ordered) {
+                    try {
+                        if (target.isVisibleToUser && target.isEnabled &&
+                            target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                        ) {
+                            accepted++
+                            break
+                        }
+                    } catch (_: RuntimeException) {
+                        // Ignore a container that disappeared during the action.
+                    }
+                }
+                accepted
+            }
+
+            return BrowserScrollPass(
+                acceptedActions,
+                scan.visibleContentFingerprint,
+                scan.generating,
+                scan.targets.isNotEmpty()
+            )
+        } finally {
+            releaseAll(scan.targets)
+        }
     }
 
-    private fun isGenerationActiveLabel(label: String): Boolean {
-        return label == "stop" ||
-            label.contains("stop generating") ||
-            label.contains("stop generation") ||
-            label.contains("stop streaming") ||
-            label.contains("stop response") ||
-            label.contains("cancel generation")
+    /**
+     * Scroll a browser page by a consistent fraction of its visible viewport.
+     * The browser-specific accessibility action can choose an extremely small
+     * adaptive step; a swipe makes the intended movement explicit.
+     */
+    private fun dispatchBrowserSwipe(targets: List<AccessibilityNodeInfo>): Boolean {
+        val display = service.resources.displayMetrics
+        val screen = android.graphics.Rect(0, 0, display.widthPixels, display.heightPixels)
+
+        for (target in targets) {
+            try {
+                if (!target.isVisibleToUser || !target.isEnabled) continue
+                val bounds = android.graphics.Rect()
+                target.getBoundsInScreen(bounds)
+                if (!bounds.intersect(screen) || bounds.width() < 80 || bounds.height() < 180) continue
+
+                val x = bounds.centerX().toFloat()
+                val startY = (bounds.top + bounds.height() * 0.78f)
+                    .coerceAtMost((bounds.bottom - 24).toFloat())
+                val endY = (bounds.top + bounds.height() * 0.22f)
+                    .coerceAtLeast((bounds.top + 24).toFloat())
+                if (startY - endY < 100f) continue
+
+                val path = android.graphics.Path().apply {
+                    moveTo(x, startY)
+                    lineTo(x, endY)
+                }
+                val gesture = GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(path, 0L, BROWSER_SWIPE_DURATION_MS))
+                    .build()
+                if (service.dispatchGesture(gesture, null, null)) return true
+            } catch (_: RuntimeException) {
+                // A stale accessibility node must not stop the next candidate.
+            }
+        }
+        return false
     }
+
+    private fun scroll(targets: MutableList<AccessibilityNodeInfo>): Boolean {
+        var accepted = false
+        try {
+            val ordered = targets.sortedByDescending(::visibleArea)
+            for (target in ordered) {
+                try {
+                    if (!accepted && target.isVisibleToUser && target.isEnabled) {
+                        accepted = target.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                    }
+                } catch (_: RuntimeException) {
+                    // Ignore a container that disappeared during the action.
+                }
+            }
+        } finally {
+            releaseAll(targets)
+        }
+        return accepted
+    }
+
+    private fun obtainLargestAppWindow(packageName: String): AccessibilityNodeInfo? {
+        var selected: AccessibilityNodeInfo? = null
+        var selectedArea = -1L
+        try {
+            service.windows.forEach { window ->
+                var candidate: AccessibilityNodeInfo? = null
+                try {
+                    candidate = window.root ?: return@forEach
+                    if (candidate.packageName?.toString() != packageName) return@forEach
+                    val area = visibleArea(candidate)
+                    if (area > selectedArea) {
+                        selected?.let(::release)
+                        selected = candidate
+                        candidate = null
+                        selectedArea = area
+                    }
+                } catch (_: RuntimeException) {
+                    // Window roots are transient during focus and IME changes.
+                } finally {
+                    candidate?.let(::release)
+                    recycleWindow(window)
+                }
+            }
+        } catch (_: RuntimeException) {
+            // A later accessibility event can retry when windows are available.
+        }
+        return selected
+    }
+
+    private fun isWebView(node: AccessibilityNodeInfo): Boolean =
+        node.className?.toString()?.contains("WebView", ignoreCase = true) == true
 
     private fun visibleArea(node: AccessibilityNodeInfo): Long {
-        val bounds = Rect()
+        val bounds = android.graphics.Rect()
         return try {
             node.getBoundsInScreen(bounds)
             bounds.width().coerceAtLeast(0).toLong() *
@@ -476,6 +463,10 @@ class AutoFollowController(
         } catch (_: RuntimeException) {
             0L
         }
+    }
+
+    private fun releaseAll(nodes: List<AccessibilityNodeInfo>) {
+        nodes.forEach(::release)
     }
 
     @Suppress("DEPRECATION")
@@ -489,22 +480,23 @@ class AutoFollowController(
     }
 
     private companion object {
-        const val FOLLOW_INTERVAL_MS = 200L
-        const val BROWSER_SCROLL_INTERVAL_MS = 100L
-        const val MEDIUM_BROWSER_SCROLL_INTERVAL_MS = 75L
-        const val FAST_BROWSER_SCROLL_INTERVAL_MS = 50L
-        const val MEDIUM_GROWTH_CHARS_PER_SECOND = 220.0
-        const val FAST_GROWTH_CHARS_PER_SECOND = 450.0
-        const val MAX_CATCH_UP_ACTIONS = 4
-        const val BROWSER_CONTENT_GRACE_MS = 2_500L
-        const val BROWSER_EVENT_LOG_INTERVAL_MS = 3_000L
-        const val BROWSER_FOLLOW_LOG_INTERVAL_MS = 3_000L
-        const val BOTTOM_DISCLAIMER_LABEL = "chatgpt can make mistakes. check important info."
-        const val GENERATION_END_GRACE_MS = 2_000L
         const val MAX_NODES = 2500
-        const val CHROME_PACKAGE = "com.android.chrome"
-        const val VIA_BROWSER_PACKAGE = "mark.via.gp"
-        val BROWSER_PACKAGES = setOf(CHROME_PACKAGE, VIA_BROWSER_PACKAGE)
-        val ALLOWED_PACKAGES = setOf("com.openai.chatgpt") + BROWSER_PACKAGES
+        const val BROWSER_LAYOUT_SETTLE_MS = 100L
+        const val SEND_PRIORITY_RETRY_MS = 350L
+        const val BROWSER_GENERATING_INTERVAL_MS = 220L
+        const val BROWSER_CATCH_UP_INTERVAL_MS = 280L
+        const val BROWSER_SWIPE_DURATION_MS = 160L
+        const val BROWSER_BOTTOM_STABLE_PASSES = 3
+        const val VIA_MIN_POST_GENERATION_SCROLL_ATTEMPTS = 2
+        const val BROWSER_MAX_PASSES = 40
+        const val BROWSER_MAX_SCAN_NODES = 700
+        const val NATIVE_FOLLOW_INTERVAL_MS = 200L
+        const val NATIVE_GENERATION_END_GRACE_MS = 2_000L
+        val ACTIVE_GENERATION_LABELS = listOf(
+            "stop", "stop generating", "stop generation", "stop streaming",
+            "stop response", "cancel generation"
+        )
+        val BROWSER_PACKAGES = setOf("com.android.chrome", "mark.via.gp", "agogo.browser")
+        val ALLOWED_PACKAGES = setOf("com.openai.chatgpt", "com.anthropic.claude") + BROWSER_PACKAGES
     }
 }

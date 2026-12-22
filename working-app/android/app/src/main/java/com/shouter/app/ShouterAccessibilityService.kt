@@ -12,6 +12,13 @@ import android.view.accessibility.AccessibilityWindowInfo
 
 class ShouterAccessibilityService : AccessibilityService() {
     companion object {
+        private const val COMMAND_SCAN_DEBOUNCE_MS = 120L
+        private val TARGET_PACKAGES = setOf("com.openai.chatgpt", "com.android.chrome", "mark.via.gp", "agogo.browser", "com.anthropic.claude")
+        private val COMMAND_SCAN_EVENT_TYPES = setOf(
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        )
         @Volatile private var activeInstance: ShouterAccessibilityService? = null
 
         fun clearDeduplicationMemory(): Boolean {
@@ -27,6 +34,9 @@ class ShouterAccessibilityService : AccessibilityService() {
     private val duplicateLoggedIds = mutableSetOf<String>()
     private val pendingRecoveryCommands = mutableMapOf<String, MutableList<ShouterCommand>>()
     private val autoFollow = AutoFollowController(this)
+    private val scanHandler = Handler(Looper.getMainLooper())
+    private val pendingScanPackages = linkedSetOf<String>()
+    private var scanRunnable: Runnable? = null
     private val status by lazy { getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE) }
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -46,18 +56,37 @@ class ShouterAccessibilityService : AccessibilityService() {
             .putString(ShouterState.LAST_EVENT_APP, packageName ?: "Unknown")
             .apply()
         if (!isShouterEnabled()) return
-        windows.orEmpty().forEach { window ->
-            try {
-                inspectWindow(window)
-            } finally {
-                window.recycle()
+        if (packageName == null || packageName !in TARGET_PACKAGES ||
+            event == null || event.eventType !in COMMAND_SCAN_EVENT_TYPES
+        ) return
+
+        pendingScanPackages.add(packageName)
+        if (scanRunnable == null) {
+            val task = Runnable {
+                scanRunnable = null
+                val packagesToScan = pendingScanPackages.toSet()
+                pendingScanPackages.clear()
+                if (!isShouterEnabled()) return@Runnable
+
+                windows.orEmpty().forEach { window ->
+                    try {
+                        inspectWindow(window, packagesToScan)
+                    } finally {
+                        window.recycle()
+                    }
+                }
             }
+            scanRunnable = task
+            scanHandler.postDelayed(task, COMMAND_SCAN_DEBOUNCE_MS)
         }
     }
 
     override fun onDestroy() {
         if (activeInstance === this) activeInstance = null
         autoFollow.cancel()
+        scanRunnable?.let(scanHandler::removeCallbacks)
+        scanRunnable = null
+        pendingScanPackages.clear()
         status.edit().putBoolean(ShouterState.SERVICE_RUNNING, false).apply()
         ShouterDiagnostics.record(this, "SERVICE", "Accessibility service stopped")
         recordAction("Monitoring service stopped")
@@ -67,10 +96,11 @@ class ShouterAccessibilityService : AccessibilityService() {
     private fun isShouterEnabled(): Boolean =
         status.getBoolean(ShouterState.SHOUTER_ENABLED, true)
 
-    private fun inspectWindow(window: AccessibilityWindowInfo) {
+    private fun inspectWindow(window: AccessibilityWindowInfo, packagesToScan: Set<String>) {
         val root = window.root ?: return
         try {
             val packageName = root.packageName?.toString() ?: return
+            if (packageName !in packagesToScan) return
             val profile = AppPluginRegistry.profileFor(this, packageName) ?: return
             val now = System.currentTimeMillis()
             when (packageName) {
@@ -95,7 +125,7 @@ class ShouterAccessibilityService : AccessibilityService() {
                     recordDetected(command, packageName)
                     // Pass the originating window so Via Send can request a fresh
                     // root from that exact window after split-screen focus changes.
-                    processCommand(command, profile, window.id, window)
+                    processCommand(command, profile, window.id, window, root)
                 }
             }
         } finally {
@@ -234,16 +264,17 @@ class ShouterAccessibilityService : AccessibilityService() {
         command: ShouterCommand,
         profile: AppProfile,
         windowId: Int,
-        originatingWindow: AccessibilityWindowInfo? = null
+        originatingWindow: AccessibilityWindowInfo? = null,
+        originatingRoot: android.view.accessibility.AccessibilityNodeInfo? = null
     ) {
         // Consume each UUID once per service session, even if its action fails.
         handledIds.add(command.id)
 
         when (command.type) {
-            CommandType.IM_DEACTIVATING -> attemptActivation(command, profile, windowId, originatingWindow)
+            CommandType.IM_DEACTIVATING -> attemptActivation(command, profile, windowId, originatingWindow, originatingRoot)
             CommandType.NOTIFY_BUT_CONTINUE -> {
                 notifyOwner(command.id, command.message.orEmpty())
-                attemptActivation(command, profile, windowId, originatingWindow)
+                attemptActivation(command, profile, windowId, originatingWindow, originatingRoot)
             }
             CommandType.NOTIFY_OWNER -> {
                 notifyOwner(command.id, command.message.orEmpty())
@@ -258,9 +289,12 @@ class ShouterAccessibilityService : AccessibilityService() {
         command: ShouterCommand,
         profile: AppProfile,
         windowId: Int,
-        originatingWindow: AccessibilityWindowInfo? = null
+        originatingWindow: AccessibilityWindowInfo? = null,
+        originatingRoot: android.view.accessibility.AccessibilityNodeInfo? = null
     ) {
-        val root = findTargetWindow(windowId, profile.packageName)
+        // Reuse the root already inspected for this command. Only context-recovery
+        // retries need to reacquire a window after the original screen has changed.
+        val root = originatingRoot ?: findTargetWindow(windowId, profile.packageName)
         if (root == null) {
             ShouterDiagnostics.record(this, "FAILURE", "Target app window unavailable · ${command.id}")
             recordAction("Command found, but target window was unavailable")
@@ -268,7 +302,8 @@ class ShouterAccessibilityService : AccessibilityService() {
         }
 
         ShouterDiagnostics.record(this, "ACTION", "Attempting activation in ${profile.packageName} · ${command.id}")
-        when (profile.sendActivation(root, this, windowId, originatingWindow)) {
+        try {
+            when (profile.sendActivation(root, this, windowId, originatingWindow)) {
             ActivationResult.SENT -> {
                 ShouterDiagnostics.record(
                     this,
@@ -285,6 +320,9 @@ class ShouterAccessibilityService : AccessibilityService() {
                 ShouterDiagnostics.record(this, "ACTION", "Browser Send identification scheduled; waiting for refreshed accessibility tree · ${command.id}")
                 recordAction("Waiting for Chrome Send control · ${command.id}")
             }
+        }
+        } finally {
+            if (originatingRoot == null) root.recycle()
         }
     }
 
