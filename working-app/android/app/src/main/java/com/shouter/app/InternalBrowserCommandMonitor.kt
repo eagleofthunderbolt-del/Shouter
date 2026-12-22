@@ -97,7 +97,10 @@ internal class InternalBrowserCommandMonitor(
         BrowserAutomationEngine.enterText(
             webView,
             composerCandidates.single().selector,
-            "Wake up and read"
+            prefs.getString(
+                ShouterState.ACTIVATION_TEXT,
+                ShouterState.DEFAULT_ACTIVATION_TEXT
+            ).orEmpty()
         ) { inserted ->
             if (!inserted) {
                 onStatus("Command detected, but text insertion failed. Will retry.")
