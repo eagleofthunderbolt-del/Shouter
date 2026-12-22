@@ -44,6 +44,8 @@ class BrowserWorkspaceActivity : Activity() {
     private var topBarCollapsed = false
     private val panels = linkedMapOf<String, Panel>()
     private val expandedOrder = mutableListOf<String>()
+    // Panels temporarily released for profile management are reopened on return.
+    private val restoreAfterManage = mutableListOf<String>()
 
     private inner class Panel(var profile: BrowserProfile) {
         lateinit var card: LinearLayout
@@ -60,6 +62,7 @@ class BrowserWorkspaceActivity : Activity() {
         setTheme(resolveTheme())
         super.onCreate(savedInstanceState)
         resolveColors()
+        savedInstanceState?.getStringArrayList(STATE_RESTORE_AFTER_MANAGE)?.let(restoreAfterManage::addAll)
         if (!BrowserProfileRepository.supportsIsolatedProfiles()) {
             AlertDialog.Builder(this)
                 .setTitle("Isolated browser profiles unavailable")
@@ -114,9 +117,10 @@ class BrowserWorkspaceActivity : Activity() {
         actions.addView(actionButton("+ Add browser", true) { addBrowser() },
             LinearLayout.LayoutParams(0, dp(46), 1f))
         actions.addView(actionButton("Manage", false) {
-            // ProfileStore.deleteProfile refuses to delete a profile while any
-            // WebView still owns it. Release this workspace's WebViews before
-            // opening the manager so removing a browser works in one visit.
+            // Release WebViews so the manager can remove profiles, but remember
+            // which panels were open and reopen the remaining ones on return.
+            restoreAfterManage.clear()
+            restoreAfterManage.addAll(expandedOrder)
             expandedOrder.toList().forEach { id ->
                 panels[id]?.let(::collapsePanel)
             }
@@ -570,6 +574,12 @@ class BrowserWorkspaceActivity : Activity() {
             }
         }
         updateEmptyState()
+        // Recreate only profiles that were open before Manage. Profiles removed
+        // in the manager are absent from panels and are intentionally skipped.
+        restoreAfterManage.toList().forEach { id ->
+            panels[id]?.let(::expandPanel)
+        }
+        restoreAfterManage.clear()
         expandedOrder.toList().forEach { id ->
             panels[id]?.let { it.webView?.onResume(); it.monitor?.start() }
         }
@@ -584,6 +594,7 @@ class BrowserWorkspaceActivity : Activity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putStringArrayList(STATE_EXPANDED, ArrayList(expandedOrder))
+        outState.putStringArrayList(STATE_RESTORE_AFTER_MANAGE, ArrayList(restoreAfterManage))
         super.onSaveInstanceState(outState)
     }
 
@@ -678,5 +689,6 @@ class BrowserWorkspaceActivity : Activity() {
     companion object {
         const val EXTRA_PROFILE_ID = "com.shouter.app.extra.WORKSPACE_PROFILE_ID"
         private const val STATE_EXPANDED = "workspace_expanded_profiles"
+        private const val STATE_RESTORE_AFTER_MANAGE = "workspace_restore_after_manage"
     }
 }
