@@ -2,6 +2,10 @@ package com.shouter.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -15,6 +19,7 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.GridLayout
 import android.widget.ScrollView
@@ -22,6 +27,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
  * Multi-panel workspace for isolated browser profiles.
@@ -42,13 +49,19 @@ class BrowserWorkspaceActivity : Activity() {
     private lateinit var workspaceTopBar: LinearLayout
     private lateinit var topBarToggle: Button
     private var topBarCollapsed = false
+    private var focusedPanelId: String? = null
     private val panels = linkedMapOf<String, Panel>()
     private val expandedOrder = mutableListOf<String>()
+    private val hiddenToolPanelIds = mutableSetOf<String>()
 
     private inner class Panel(var profile: BrowserProfile) {
         lateinit var card: LinearLayout
         lateinit var body: LinearLayout
         lateinit var toggle: Button
+        lateinit var focusButton: Button
+        lateinit var toolsButton: Button
+        lateinit var nav: LinearLayout
+        var toolsVisible = true
         var webView: WebView? = null
         var address: EditText? = null
         var status: TextView? = null
@@ -60,6 +73,8 @@ class BrowserWorkspaceActivity : Activity() {
         setTheme(resolveTheme())
         super.onCreate(savedInstanceState)
         resolveColors()
+        hiddenToolPanelIds.clear()
+        hiddenToolPanelIds.addAll(savedInstanceState?.getStringArrayList(STATE_HIDDEN_TOOLBARS).orEmpty())
         if (!BrowserProfileRepository.supportsIsolatedProfiles()) {
             AlertDialog.Builder(this)
                 .setTitle("Isolated browser profiles unavailable")
@@ -77,6 +92,9 @@ class BrowserWorkspaceActivity : Activity() {
         requested.distinct().forEach { id ->
             panels[id]?.let(::expandPanel)
         }
+        focusedPanelId = savedInstanceState?.getString(STATE_FOCUSED)
+            ?.takeIf { id -> panels[id]?.expanded == true }
+        refreshPanelLayout()
     }
 
     private fun buildShell() {
@@ -135,7 +153,7 @@ class BrowserWorkspaceActivity : Activity() {
         }
         content.addView(emptyState, matchWrap())
         panelList = GridLayout(this).apply {
-            columnCount = 2
+            columnCount = 1
             useDefaultMargins = false
             alignmentMode = GridLayout.ALIGN_BOUNDS
         }
@@ -151,50 +169,229 @@ class BrowserWorkspaceActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(text(profile.label, 16f, textColor, true), LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(text(profile.label, 14f, textColor, true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        panel.toolsVisible = profile.id !in hiddenToolPanelIds
+        panel.toolsButton = actionButton(if (panel.toolsVisible) "Hide" else "Show", false) { togglePanelTools(profile.id) }.apply {
+            isEnabled = false
+            contentDescription = if (panel.toolsVisible) "Hide browser tools" else "Show browser tools"
+        }
+        header.addView(panel.toolsButton, LinearLayout.LayoutParams(dp(64), dp(38)).apply {
+            leftMargin = dp(4)
+        })
+        panel.focusButton = actionButton("Expand", false) { toggleFocusPanel(profile.id) }.apply {
+            isEnabled = false
+            contentDescription = "Expand ${profile.label} browser"
+        }
+        header.addView(panel.focusButton, LinearLayout.LayoutParams(dp(76), dp(38)).apply {
+            leftMargin = dp(4)
+        })
         panel.toggle = actionButton("Open", true) { togglePanel(profile.id) }
-        header.addView(panel.toggle, LinearLayout.LayoutParams(dp(94), dp(40)))
+        header.addView(panel.toggle, LinearLayout.LayoutParams(dp(68), dp(38)).apply {
+            leftMargin = dp(4)
+        })
         panel.card.addView(header, matchWrap())
         panel.body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         panel.card.addView(panel.body, LinearLayout.LayoutParams(-1, 0, 1f))
-        val panelHeight = ((resources.displayMetrics.heightPixels / resources.displayMetrics.density).toInt() / 2 - 68).coerceAtLeast(300)
-        panelList.addView(panel.card, GridLayout.LayoutParams(
-            GridLayout.spec(GridLayout.UNDEFINED, 1f),
-            GridLayout.spec(GridLayout.UNDEFINED, 1f)
-        ).apply {
-            width = 0
-            height = dp(panelHeight)
-            setMargins(dp(4), dp(4), dp(4), dp(4))
-        })
         panels[profile.id] = panel
+        refreshPanelLayout()
     }
 
+    private fun showBrowserDiagnostics(panel: Panel) {
+        val report = InternalBrowserDiagnostics.read(this, panel.profile.id)
+            .ifBlank { "No events recorded for this browser yet." }
+        AlertDialog.Builder(this)
+            .setTitle("${panel.profile.label} · browser log")
+            .setMessage(report)
+            .setPositiveButton("Copy this browser's log") { _, _ -> copyBrowserDiagnostics(panel) }
+            .setNeutralButton("Clear this browser's log") { _, _ ->
+                InternalBrowserDiagnostics.clear(this, panel.profile.id)
+                Toast.makeText(this, "${panel.profile.label} log cleared.", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun copyBrowserDiagnostics(panel: Panel) {
+        val report = buildString {
+            appendLine("SHOUTER BROWSER DIAGNOSTICS")
+            appendLine("Browser: ${panel.profile.label}")
+            appendLine("Profile: ${panel.profile.id}")
+            appendLine("Captured: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date()))
+            appendLine()
+            append(InternalBrowserDiagnostics.read(this@BrowserWorkspaceActivity, panel.profile.id)
+                .ifBlank { "No events recorded for this browser yet." })
+        }
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("${panel.profile.label} browser diagnostics", report))
+        Toast.makeText(this, "${panel.profile.label} log copied.", Toast.LENGTH_LONG).show()
+    }
     private fun toggleTopBar() {
         topBarCollapsed = !topBarCollapsed
         workspaceTopBar.visibility = if (topBarCollapsed) android.view.View.GONE else android.view.View.VISIBLE
         topBarToggle.text = if (topBarCollapsed) "⌄" else "⌃"
         topBarToggle.contentDescription = if (topBarCollapsed) "Expand workspace top bar" else "Collapse workspace top bar"
+        refreshPanelLayout()
     }
 
     private fun updateEmptyState() {
         emptyState.visibility = if (panels.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
     }
 
+    /**
+     * Two panels share the screen in two equal rows; four use a 2x2 grid;
+     * six use a 2x3 grid. Expanding one panel temporarily gives it the full
+     * workspace, and Grid returns to the adaptive arrangement.
+     */
+    private fun refreshPanelLayout() {
+        if (!::panelList.isInitialized) return
+        val ids = panels.keys.toList()
+        if (focusedPanelId !in panels.keys) focusedPanelId = null
+        val focused = focusedPanelId
+        val displayIds = if (focused != null) listOf(focused) else ids
+        val columns = if (displayIds.size <= 2) 1 else 2
+        panelList.columnCount = columns
+        panelList.removeAllViews()
+        if (ids.isEmpty()) return
+        val rows = (displayIds.size + columns - 1) / columns
+        val screenHeightDp = (resources.displayMetrics.heightPixels / resources.displayMetrics.density).toInt()
+        val topChrome = if (topBarCollapsed) 64 else 190
+        val availableHeight = (screenHeightDp - topChrome - 24).coerceAtLeast(160)
+        val cellHeight = (availableHeight / rows).coerceAtLeast(160)
+
+        panels.values.forEach { panel ->
+            val isFocused = focused == panel.profile.id
+            panel.focusButton.isEnabled = panel.expanded
+            panel.focusButton.text = if (isFocused) "Grid" else "Expand"
+            panel.focusButton.contentDescription =
+                if (isFocused) "Return to browser grid" else "Expand ${panel.profile.label} browser"
+        }
+        displayIds.forEach { id ->
+            val panel = panels[id] ?: return@forEach
+            panel.card.visibility = android.view.View.VISIBLE
+            panelList.addView(panel.card, GridLayout.LayoutParams(
+                GridLayout.spec(GridLayout.UNDEFINED, 1f),
+                GridLayout.spec(GridLayout.UNDEFINED, 1f)
+            ).apply {
+                width = 0
+                height = dp(cellHeight)
+                setMargins(dp(4), dp(4), dp(4), dp(4))
+            })
+        }
+    }
+
+    private fun togglePanelTools(id: String) {
+        val panel = panels[id] ?: return
+        panel.toolsVisible = !panel.toolsVisible
+        if (panel.toolsVisible) hiddenToolPanelIds.remove(id) else hiddenToolPanelIds.add(id)
+        panel.nav.visibility = if (panel.toolsVisible) android.view.View.VISIBLE else android.view.View.GONE
+        panel.toolsButton.text = if (panel.toolsVisible) "Hide" else "Show"
+        panel.toolsButton.contentDescription = if (panel.toolsVisible) {
+            "Hide ${panel.profile.label} browser tools"
+        } else {
+            "Show ${panel.profile.label} browser tools"
+        }
+    }
+
+    private fun toggleFocusPanel(id: String) {
+        val panel = panels[id] ?: return
+        if (!panel.expanded) return
+        focusedPanelId = if (focusedPanelId == id) null else id
+        refreshPanelLayout()
+    }
     private fun addBrowser() {
         val sites = AiChatbotCatalog.sites
-        val choices = (sites.map { "${it.name}  ·  ${it.description}" } + "Custom website…").toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Choose an AI chatbot")
-            .setItems(choices) { _, which ->
-                if (which == sites.size) {
-                    addCustomWebsite()
-                } else {
-                    val site = sites[which]
-                    createBrowserPanel(site.name, site.url)
-                }
-            }
+        val grid = GridLayout(this).apply {
+            columnCount = 4
+            useDefaultMargins = false
+            alignmentMode = GridLayout.ALIGN_BOUNDS
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Choose an AI")
+            .setView(grid)
             .setNegativeButton("Cancel", null)
-            .show()
+            .create()
+
+        sites.forEach { site ->
+            val tile = LinearLayout(this).apply {
+                gravity = Gravity.CENTER
+                background = rounded(surfaceColor, dp(12), borderColor)
+                contentDescription = site.name
+                isClickable = true
+                isFocusable = true
+            }
+            val logo = ImageView(this).apply {
+                contentDescription = site.name
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setImageResource(android.R.drawable.ic_menu_search)
+            }
+            tile.addView(logo, LinearLayout.LayoutParams(dp(42), dp(42)))
+            tile.setOnClickListener {
+                dialog.dismiss()
+                createBrowserPanel(site.name, site.url)
+            }
+            grid.addView(tile, logoTileParams())
+            loadAiLogo(site.url, logo)
+        }
+
+        val customTile = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            background = rounded(raisedColor, dp(12), borderColor)
+            contentDescription = "Custom website"
+            isClickable = true
+            isFocusable = true
+        }
+        customTile.addView(ImageView(this).apply {
+            contentDescription = "Add custom website"
+            setImageResource(android.R.drawable.ic_menu_add)
+            imageTintList = android.content.res.ColorStateList.valueOf(textColor)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }, LinearLayout.LayoutParams(dp(42), dp(42)))
+        customTile.setOnClickListener {
+            dialog.dismiss()
+            addCustomWebsite()
+        }
+        grid.addView(customTile, logoTileParams())
+        dialog.show()
+    }
+
+    private fun browserHost(rawUrl: String): String =
+        try { Uri.parse(rawUrl).host ?: "unknown" } catch (_: Exception) { "unknown" }
+
+    private fun logoTileParams() = GridLayout.LayoutParams(
+        GridLayout.spec(GridLayout.UNDEFINED, 1f),
+        GridLayout.spec(GridLayout.UNDEFINED, 1f)
+    ).apply {
+        width = 0
+        height = dp(76)
+        setMargins(dp(4), dp(4), dp(4), dp(4))
+    }
+
+    private fun loadAiLogo(siteUrl: String, target: ImageView) {
+        val host = Uri.parse(siteUrl).host ?: return
+        target.tag = host
+        Thread {
+            var connection: HttpURLConnection? = null
+            try {
+                val logoUrl = URL("https://www.google.com/s2/favicons?domain=${Uri.encode(host)}&sz=128")
+                connection = (logoUrl.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                    instanceFollowRedirects = true
+                }
+                val bitmap = connection.inputStream.use { BitmapFactory.decodeStream(it) }
+                if (bitmap != null) runOnUiThread {
+                    if (target.tag == host) target.setImageBitmap(bitmap)
+                }
+            } catch (_: Exception) {
+                // Keep the neutral built-in fallback icon if a favicon is unavailable.
+            } finally {
+                connection?.disconnect()
+            }
+        }.apply { isDaemon = true }.start()
     }
 
     private fun addCustomWebsite() {
@@ -273,13 +470,14 @@ class BrowserWorkspaceActivity : Activity() {
         val addressRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(address, LinearLayout.LayoutParams(0, dp(44), 1f))
+            addView(address, LinearLayout.LayoutParams(0, dp(36), 1f))
             addView(actionButton("Go", true) { navigate(panel) },
-                LinearLayout.LayoutParams(dp(62), dp(44)).apply { leftMargin = dp(6) })
+                LinearLayout.LayoutParams(dp(48), dp(36)).apply { leftMargin = dp(5) })
         }
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            visibility = if (panel.toolsVisible) android.view.View.VISIBLE else android.view.View.GONE
         }
         nav.addView(iconButton(android.R.drawable.ic_media_previous, "Back") {
             panel.webView?.let { if (it.canGoBack()) it.goBack() }
@@ -289,6 +487,12 @@ class BrowserWorkspaceActivity : Activity() {
         }, equalButton())
         nav.addView(iconButton(android.R.drawable.ic_popup_sync, "Refresh") { panel.webView?.reload() }, equalButton())
         nav.addView(iconButton(android.R.drawable.ic_menu_view, "Understand page", primary = true) { inspectPage(panel) }, equalButton())
+        nav.addView(iconButton(android.R.drawable.ic_menu_info_details, "This browser's diagnostics") {
+            showBrowserDiagnostics(panel)
+        }, equalButton())
+        nav.addView(iconButton(android.R.drawable.ic_menu_save, "Copy this browser's diagnostics") {
+            copyBrowserDiagnostics(panel)
+        }, equalButton())
 
         val status = text("Page interpreter ready", 11f, mutedColor)
         webView.settings.apply {
@@ -309,6 +513,9 @@ class BrowserWorkspaceActivity : Activity() {
                 if (!url.isNullOrBlank()) {
                     address.setText(url)
                     BrowserProfileRepository.saveLastUrl(this@BrowserWorkspaceActivity, panel.profile.id, url)
+                    InternalBrowserDiagnostics.record(
+                        this@BrowserWorkspaceActivity, panel.profile.id, "PAGE_START", browserHost(url)
+                    )
                 }
                 status.text = "Loading page…"
             }
@@ -317,6 +524,9 @@ class BrowserWorkspaceActivity : Activity() {
                 if (!url.isNullOrBlank()) {
                     address.setText(url)
                     BrowserProfileRepository.saveLastUrl(this@BrowserWorkspaceActivity, panel.profile.id, url)
+                    InternalBrowserDiagnostics.record(
+                        this@BrowserWorkspaceActivity, panel.profile.id, "PAGE_FINISHED", browserHost(url)
+                    )
                 }
                 BrowserAutomationEngine.inspect(webView) { model ->
                     if (panel.webView === webView && model != null) status.text = "Understood · ${model.controls.size} controls"
@@ -324,10 +534,43 @@ class BrowserWorkspaceActivity : Activity() {
                 }
             }
 
+            override fun onReceivedError(
+                view: WebView?,
+                request: android.webkit.WebResourceRequest?,
+                error: android.webkit.WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    InternalBrowserDiagnostics.record(
+                        this@BrowserWorkspaceActivity, panel.profile.id, "PAGE_ERROR",
+                        "code=${error?.errorCode ?: "unknown"} host=${browserHost(request.url.toString())}"
+                    )
+                    status.text = "Page load error · ${error?.errorCode ?: "unknown"}"
+                }
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: android.webkit.WebResourceRequest?,
+                response: android.webkit.WebResourceResponse?
+            ) {
+                super.onReceivedHttpError(view, request, response)
+                if (request?.isForMainFrame == true) {
+                    InternalBrowserDiagnostics.record(
+                        this@BrowserWorkspaceActivity, panel.profile.id, "HTTP_ERROR",
+                        "status=${response?.statusCode ?: "unknown"} host=${browserHost(request.url.toString())}"
+                    )
+                }
+            }
+
             override fun onRenderProcessGone(
                 view: WebView?,
                 detail: android.webkit.RenderProcessGoneDetail?
             ): Boolean {
+                InternalBrowserDiagnostics.record(
+                    this@BrowserWorkspaceActivity, panel.profile.id, "RENDERER_GONE",
+                    "crashed=${detail?.didCrash() ?: "unknown"}"
+                )
                 if (view === panel.webView) {
                     // Android may reclaim a renderer under memory pressure. A dead
                     // WebView cannot be reused; destroy it and retain the saved URL
@@ -347,6 +590,7 @@ class BrowserWorkspaceActivity : Activity() {
         }
 
         panel.body.removeAllViews()
+        panel.nav = nav
         panel.body.addView(addressRow, matchWrap().apply { topMargin = dp(10) })
         panel.body.addView(nav, matchWrap().apply { topMargin = dp(6) })
         panel.body.addView(webView, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(5) })
@@ -364,11 +608,13 @@ class BrowserWorkspaceActivity : Activity() {
         panel.address = address
         panel.status = status
         panel.expanded = true
-        panel.toggle.text = "Collapse"
+        panel.toggle.text = "Close"
+        panel.focusButton.isEnabled = true
+        panel.toolsButton.isEnabled = true
         expandedOrder.remove(panel.profile.id)
         expandedOrder.add(panel.profile.id)
 
-        panel.monitor = InternalBrowserCommandMonitor(this, webView) { message ->
+        panel.monitor = InternalBrowserCommandMonitor(this, webView, panel.profile.id) { message ->
             runOnUiThread {
                 if (panel.webView === webView) {
                     status.text = message
@@ -377,6 +623,7 @@ class BrowserWorkspaceActivity : Activity() {
             }
         }
         panel.profile.lastUrl.takeIf(String::isNotBlank)?.let(webView::loadUrl)
+        refreshPanelLayout()
         // Panels can be added while this Activity is already resumed. Starting
         // here ensures their command monitor is active immediately; start() is
         // idempotent, so onResume may safely call it again.
@@ -398,7 +645,11 @@ class BrowserWorkspaceActivity : Activity() {
         panel.status = null
         panel.expanded = false
         panel.toggle.text = "Open"
+        panel.focusButton.isEnabled = false
+        panel.toolsButton.isEnabled = false
+        if (focusedPanelId == panel.profile.id) focusedPanelId = null
         expandedOrder.remove(panel.profile.id)
+        refreshPanelLayout()
     }
 
     /**
@@ -418,7 +669,11 @@ class BrowserWorkspaceActivity : Activity() {
         panel.status = null
         panel.expanded = false
         panel.toggle.text = "Open"
+        panel.focusButton.isEnabled = false
+        panel.toolsButton.isEnabled = false
+        if (focusedPanelId == panel.profile.id) focusedPanelId = null
         expandedOrder.remove(panel.profile.id)
+        refreshPanelLayout()
     }
 
     private fun savePanel(panel: Panel) {
@@ -570,8 +825,19 @@ class BrowserWorkspaceActivity : Activity() {
             }
         }
         updateEmptyState()
+        refreshPanelLayout()
         expandedOrder.toList().forEach { id ->
             panels[id]?.let { it.webView?.onResume(); it.monitor?.start() }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (focusedPanelId != null) {
+            focusedPanelId = null
+            refreshPanelLayout()
+        } else {
+            super.onBackPressed()
         }
     }
 
@@ -584,6 +850,8 @@ class BrowserWorkspaceActivity : Activity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putStringArrayList(STATE_EXPANDED, ArrayList(expandedOrder))
+        outState.putString(STATE_FOCUSED, focusedPanelId)
+        outState.putStringArrayList(STATE_HIDDEN_TOOLBARS, ArrayList(hiddenToolPanelIds))
         super.onSaveInstanceState(outState)
     }
 
@@ -649,9 +917,11 @@ class BrowserWorkspaceActivity : Activity() {
             imageTintList = android.content.res.ColorStateList.valueOf(
                 if (primary) if (dark) Color.rgb(24, 22, 18) else Color.WHITE else textColor
             )
-            background = rounded(if (primary) accentColor else raisedColor, dp(10), if (primary) accentColor else borderColor)
-            setPadding(dp(7), dp(7), dp(7), dp(7))
-            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            background = rounded(if (primary) accentColor else raisedColor, dp(8), if (primary) accentColor else borderColor)
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            minimumWidth = 0
+            minimumHeight = 0
             setOnClickListener { action() }
         }
 
@@ -672,11 +942,13 @@ class BrowserWorkspaceActivity : Activity() {
         setStroke(dp(1), stroke)
     }
     private fun matchWrap() = LinearLayout.LayoutParams(-1, -2)
-    private fun equalButton() = LinearLayout.LayoutParams(0, dp(38), 1f).apply { rightMargin = dp(4) }
+    private fun equalButton() = LinearLayout.LayoutParams(dp(36), dp(32)).apply { rightMargin = dp(4) }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     companion object {
         const val EXTRA_PROFILE_ID = "com.shouter.app.extra.WORKSPACE_PROFILE_ID"
         private const val STATE_EXPANDED = "workspace_expanded_profiles"
+        private const val STATE_FOCUSED = "workspace_focused_profile"
+        private const val STATE_HIDDEN_TOOLBARS = "workspace_hidden_browser_toolbars"
     }
 }
