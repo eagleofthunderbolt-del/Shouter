@@ -175,6 +175,7 @@ class BrowserWorkspaceActivity : Activity() {
         }, LinearLayout.LayoutParams(0, -2, 1f))
         panel.toolsVisible = profile.id !in hiddenToolPanelIds
         panel.toolsButton = actionButton(if (panel.toolsVisible) "Hide" else "Show", false) { togglePanelTools(profile.id) }.apply {
+            isEnabled = false
             contentDescription = if (panel.toolsVisible) "Hide browser tools" else "Show browser tools"
         }
         header.addView(panel.toolsButton, LinearLayout.LayoutParams(dp(64), dp(38)).apply {
@@ -609,6 +610,7 @@ class BrowserWorkspaceActivity : Activity() {
         panel.expanded = true
         panel.toggle.text = "Close"
         panel.focusButton.isEnabled = true
+        panel.toolsButton.isEnabled = true
         expandedOrder.remove(panel.profile.id)
         expandedOrder.add(panel.profile.id)
 
@@ -644,6 +646,7 @@ class BrowserWorkspaceActivity : Activity() {
         panel.expanded = false
         panel.toggle.text = "Open"
         panel.focusButton.isEnabled = false
+        panel.toolsButton.isEnabled = false
         if (focusedPanelId == panel.profile.id) focusedPanelId = null
         expandedOrder.remove(panel.profile.id)
         refreshPanelLayout()
@@ -667,6 +670,7 @@ class BrowserWorkspaceActivity : Activity() {
         panel.expanded = false
         panel.toggle.text = "Open"
         panel.focusButton.isEnabled = false
+        panel.toolsButton.isEnabled = false
         if (focusedPanelId == panel.profile.id) focusedPanelId = null
         expandedOrder.remove(panel.profile.id)
         refreshPanelLayout()
