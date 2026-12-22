@@ -331,6 +331,9 @@ class BrowserWorkspaceActivity : Activity() {
         dialog.show()
     }
 
+    private fun browserHost(rawUrl: String): String =
+        try { Uri.parse(rawUrl).host ?: "unknown" } catch (_: Exception) { "unknown" }
+
     private fun logoTileParams() = GridLayout.LayoutParams(
         GridLayout.spec(GridLayout.UNDEFINED, 1f),
         GridLayout.spec(GridLayout.UNDEFINED, 1f)
@@ -482,6 +485,9 @@ class BrowserWorkspaceActivity : Activity() {
                 if (!url.isNullOrBlank()) {
                     address.setText(url)
                     BrowserProfileRepository.saveLastUrl(this@BrowserWorkspaceActivity, panel.profile.id, url)
+                    InternalBrowserDiagnostics.record(
+                        this@BrowserWorkspaceActivity, panel.profile.id, "PAGE_START", browserHost(url)
+                    )
                 }
                 status.text = "Loading page…"
             }
@@ -490,6 +496,9 @@ class BrowserWorkspaceActivity : Activity() {
                 if (!url.isNullOrBlank()) {
                     address.setText(url)
                     BrowserProfileRepository.saveLastUrl(this@BrowserWorkspaceActivity, panel.profile.id, url)
+                    InternalBrowserDiagnostics.record(
+                        this@BrowserWorkspaceActivity, panel.profile.id, "PAGE_FINISHED", browserHost(url)
+                    )
                 }
                 BrowserAutomationEngine.inspect(webView) { model ->
                     if (panel.webView === webView && model != null) status.text = "Understood · ${model.controls.size} controls"
@@ -497,10 +506,43 @@ class BrowserWorkspaceActivity : Activity() {
                 }
             }
 
+            override fun onReceivedError(
+                view: WebView?,
+                request: android.webkit.WebResourceRequest?,
+                error: android.webkit.WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    InternalBrowserDiagnostics.record(
+                        this@BrowserWorkspaceActivity, panel.profile.id, "PAGE_ERROR",
+                        "code=${error?.errorCode ?: "unknown"} host=${browserHost(request.url.toString())}"
+                    )
+                    status.text = "Page load error · ${error?.errorCode ?: "unknown"}"
+                }
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: android.webkit.WebResourceRequest?,
+                response: android.webkit.WebResourceResponse?
+            ) {
+                super.onReceivedHttpError(view, request, response)
+                if (request?.isForMainFrame == true) {
+                    InternalBrowserDiagnostics.record(
+                        this@BrowserWorkspaceActivity, panel.profile.id, "HTTP_ERROR",
+                        "status=${response?.statusCode ?: "unknown"} host=${browserHost(request.url.toString())}"
+                    )
+                }
+            }
+
             override fun onRenderProcessGone(
                 view: WebView?,
                 detail: android.webkit.RenderProcessGoneDetail?
             ): Boolean {
+                InternalBrowserDiagnostics.record(
+                    this@BrowserWorkspaceActivity, panel.profile.id, "RENDERER_GONE",
+                    "crashed=${detail?.didCrash() ?: "unknown"}"
+                )
                 if (view === panel.webView) {
                     // Android may reclaim a renderer under memory pressure. A dead
                     // WebView cannot be reused; destroy it and retain the saved URL
