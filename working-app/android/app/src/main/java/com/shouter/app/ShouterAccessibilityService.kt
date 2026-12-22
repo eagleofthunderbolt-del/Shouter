@@ -13,7 +13,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 class ShouterAccessibilityService : AccessibilityService() {
     companion object {
         private const val COMMAND_SCAN_DEBOUNCE_MS = 120L
-        private val TARGET_PACKAGES = setOf("com.openai.chatgpt", "com.android.chrome", "mark.via.gp", "agogo.browser")
+        private val TARGET_PACKAGES = setOf("com.openai.chatgpt", "com.android.chrome", "mark.via.gp", "agogo.browser", "com.anthropic.claude")
         private val COMMAND_SCAN_EVENT_TYPES = setOf(
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
             AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
