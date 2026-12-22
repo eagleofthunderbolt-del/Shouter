@@ -151,7 +151,6 @@ abstract class AccessibilityAppProfile(
             // against refreshed roots; never reinsert text or click twice.
             val originatingRoot = AccessibilityNodeInfo.obtain(root)
             scheduleGptAndroidSendCheck(
-                service,
                 context,
                 windowId,
                 originatingRoot
@@ -202,7 +201,6 @@ abstract class AccessibilityAppProfile(
      * click is never repeated, preventing duplicate submissions.
      */
     private fun scheduleGptAndroidSendCheck(
-        service: AccessibilityService,
         context: Context,
         windowId: Int,
         originatingRoot: AccessibilityNodeInfo,
@@ -214,20 +212,33 @@ abstract class AccessibilityAppProfile(
         Handler(Looper.getMainLooper()).postDelayed({
             var rescheduled = false
             try {
-                var freshRoot = acquireExactWindowRoot(service, windowId)
-                if (freshRoot == null) {
-                    val retained = AccessibilityNodeInfo.obtain(originatingRoot)
-                    val refreshed = try {
-                        retained.refresh() &&
-                            retained.packageName?.toString() == packageName
-                    } catch (_: RuntimeException) {
-                        false
-                    }
-                    if (refreshed) {
-                        freshRoot = retained
+                // Native GPT Android keeps the exact originating root.
+                // Unlike browser targets, it must not reacquire another window.
+                val freshRoot = AccessibilityNodeInfo.obtain(originatingRoot)
+                val refreshed = try {
+                    freshRoot.refresh() &&
+                        freshRoot.packageName?.toString() == packageName
+                } catch (_: RuntimeException) {
+                    false
+                }
+                if (!refreshed) {
+                    freshRoot.recycle()
+                    if (attempt < MAX_GPT_ANDROID_SEND_ATTEMPTS) {
+                        ShouterDiagnostics.record(
+                            context, "RETRY",
+                            "GPT Android originating root not refreshed on Send check $attempt/$MAX_GPT_ANDROID_SEND_ATTEMPTS; retrying same root"
+                        )
+                        rescheduled = true
+                        scheduleGptAndroidSendCheck(
+                            context, windowId, originatingRoot, attempt + 1, onComplete
+                        )
                     } else {
-                        retained.recycle()
+                        ShouterDiagnostics.record(
+                            context, "FAILURE",
+                            "GPT Android originating root unavailable after $attempt Send checks; text was not reinserted"
+                        )
                     }
+                    return@postDelayed
                 }
 
                 if (freshRoot == null) {
@@ -238,7 +249,7 @@ abstract class AccessibilityAppProfile(
                         )
                         rescheduled = true
                         scheduleGptAndroidSendCheck(
-                            service, context, windowId, originatingRoot, attempt + 1, onComplete
+                            context, windowId, originatingRoot, attempt + 1, onComplete
                         )
                     } else {
                         ShouterDiagnostics.record(
