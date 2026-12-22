@@ -73,6 +73,8 @@ class BrowserWorkspaceActivity : Activity() {
         setTheme(resolveTheme())
         super.onCreate(savedInstanceState)
         resolveColors()
+        hiddenToolPanelIds.clear()
+        hiddenToolPanelIds.addAll(savedInstanceState?.getStringArrayList(STATE_HIDDEN_TOOLBARS).orEmpty())
         if (!BrowserProfileRepository.supportsIsolatedProfiles()) {
             AlertDialog.Builder(this)
                 .setTitle("Isolated browser profiles unavailable")
@@ -90,8 +92,6 @@ class BrowserWorkspaceActivity : Activity() {
         requested.distinct().forEach { id ->
             panels[id]?.let(::expandPanel)
         }
-        hiddenToolPanelIds.clear()
-        hiddenToolPanelIds.addAll(savedInstanceState?.getStringArrayList(STATE_HIDDEN_TOOLBARS).orEmpty())
         focusedPanelId = savedInstanceState?.getString(STATE_FOCUSED)
             ?.takeIf { id -> panels[id]?.expanded == true }
         refreshPanelLayout()
