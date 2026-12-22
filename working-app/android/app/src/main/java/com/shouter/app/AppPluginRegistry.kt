@@ -10,7 +10,8 @@ object AppPluginRegistry {
         Descriptor("gpt_android", "GPT Android", "com.openai.chatgpt"),
         Descriptor("gpt_web", "GPT Web (Chrome)", "com.android.chrome"),
         Descriptor("via_browser", "GPT Web (Via Browser)", "mark.via.gp"),
-        Descriptor("agogo_browser", "GPT Web (Agogo Browser)", "agogo.browser")
+        Descriptor("agogo_browser", "GPT Web (Agogo Browser)", "agogo.browser"),
+        Descriptor("claude_android", "Claude Android", "com.anthropic.claude")
     )
 
     private fun preferenceKey(id: String) = "plugin_enabled_$id"
@@ -32,6 +33,7 @@ object AppPluginRegistry {
             "gpt_web" -> GptWebProfile()
             "via_browser" -> ViaBrowserProfile()
             "agogo_browser" -> AgogoBrowserProfile()
+            "claude_android" -> ClaudeAndroidProfile()
             else -> null
         }
     }
