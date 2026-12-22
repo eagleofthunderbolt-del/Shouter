@@ -381,7 +381,15 @@ internal class InternalBrowserCommandMonitor(
         val inFlight = readInFlight().filterKeys { it != id }
         val handled = readIds(HANDLED_IDS_KEY).toMutableList()
         if (succeeded && id !in handled) handled.add(id)
-        if (succeeded) clearRetry(id)
+        if (succeeded) {
+            clearRetry(id)
+        } else {
+            // Every failed attempt gets the same persistent backoff. This covers
+            // ambiguous composer/Send lookups as well as stale DOM selectors, so
+            // one visible UUID cannot monopolize every 1.5-second monitor poll.
+            scheduleRetry(id)
+            record("RETRY", "Failed internal-browser attempt paused for ${INSERT_RETRY_BACKOFF_MS / 1000}s · UUID=$id")
+        }
         prefs.edit()
             .putString(
                 IN_FLIGHT_IDS_KEY,
