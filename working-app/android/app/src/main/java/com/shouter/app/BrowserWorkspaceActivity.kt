@@ -44,6 +44,7 @@ class BrowserWorkspaceActivity : Activity() {
     private lateinit var workspaceTopBar: LinearLayout
     private lateinit var topBarToggle: Button
     private var topBarCollapsed = false
+    private var focusedPanelId: String? = null
     private val panels = linkedMapOf<String, Panel>()
     private val expandedOrder = mutableListOf<String>()
 
@@ -51,6 +52,7 @@ class BrowserWorkspaceActivity : Activity() {
         lateinit var card: LinearLayout
         lateinit var body: LinearLayout
         lateinit var toggle: Button
+        lateinit var focusButton: Button
         var webView: WebView? = null
         var address: EditText? = null
         var status: TextView? = null
@@ -79,6 +81,9 @@ class BrowserWorkspaceActivity : Activity() {
         requested.distinct().forEach { id ->
             panels[id]?.let(::expandPanel)
         }
+        focusedPanelId = savedInstanceState?.getString(STATE_FOCUSED)
+            ?.takeIf { id -> panels[id]?.expanded == true }
+        refreshPanelLayout()
     }
 
     private fun buildShell() {
@@ -140,7 +145,7 @@ class BrowserWorkspaceActivity : Activity() {
         }
         content.addView(emptyState, matchWrap())
         panelList = GridLayout(this).apply {
-            columnCount = 2
+            columnCount = 1
             useDefaultMargins = false
             alignmentMode = GridLayout.ALIGN_BOUNDS
         }
@@ -156,22 +161,26 @@ class BrowserWorkspaceActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(text(profile.label, 16f, textColor, true), LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(text(profile.label, 14f, textColor, true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        panel.focusButton = actionButton("Expand", false) { toggleFocusPanel(profile.id) }.apply {
+            isEnabled = false
+            contentDescription = "Expand ${profile.label} browser"
+        }
+        header.addView(panel.focusButton, LinearLayout.LayoutParams(dp(76), dp(38)).apply {
+            leftMargin = dp(4)
+        })
         panel.toggle = actionButton("Open", true) { togglePanel(profile.id) }
-        header.addView(panel.toggle, LinearLayout.LayoutParams(dp(94), dp(40)))
+        header.addView(panel.toggle, LinearLayout.LayoutParams(dp(68), dp(38)).apply {
+            leftMargin = dp(4)
+        })
         panel.card.addView(header, matchWrap())
         panel.body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         panel.card.addView(panel.body, LinearLayout.LayoutParams(-1, 0, 1f))
-        val panelHeight = ((resources.displayMetrics.heightPixels / resources.displayMetrics.density).toInt() / 2 - 68).coerceAtLeast(300)
-        panelList.addView(panel.card, GridLayout.LayoutParams(
-            GridLayout.spec(GridLayout.UNDEFINED, 1f),
-            GridLayout.spec(GridLayout.UNDEFINED, 1f)
-        ).apply {
-            width = 0
-            height = dp(panelHeight)
-            setMargins(dp(4), dp(4), dp(4), dp(4))
-        })
         panels[profile.id] = panel
+        refreshPanelLayout()
     }
 
     private fun copyInternalBrowserDiagnostics() {
@@ -197,6 +206,50 @@ class BrowserWorkspaceActivity : Activity() {
         emptyState.visibility = if (panels.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
     }
 
+    /**
+     * Two panels share the screen in two equal rows; four use a 2x2 grid;
+     * six use a 2x3 grid. Expanding one panel temporarily gives it the full
+     * workspace, and Grid returns to the adaptive arrangement.
+     */
+    private fun refreshPanelLayout() {
+        if (!::panelList.isInitialized) return
+        val ids = panels.keys.toList()
+        if (focusedPanelId !in panels.keys) focusedPanelId = null
+        val focused = focusedPanelId
+        val visibleCount = if (focused != null) 1 else ids.size
+        val columns = if (visibleCount <= 2) 1 else 2
+        panelList.columnCount = columns
+        panelList.removeAllViews()
+        if (ids.isEmpty()) return
+        val rows = if (focused != null) 1 else (ids.size + columns - 1) / columns
+        val screenHeightDp = (resources.displayMetrics.heightPixels / resources.displayMetrics.density).toInt()
+        val topChrome = if (topBarCollapsed) 64 else 190
+        val availableHeight = (screenHeightDp - topChrome - 24).coerceAtLeast(160)
+        val cellHeight = (availableHeight / rows).coerceAtLeast(160)
+        ids.forEach { id ->
+            val panel = panels[id] ?: return@forEach
+            val isFocused = focused == id
+            panel.card.visibility = if (focused == null || isFocused) android.view.View.VISIBLE else android.view.View.GONE
+            panel.focusButton.isEnabled = panel.expanded
+            panel.focusButton.text = if (isFocused) "Grid" else "Expand"
+            panel.focusButton.contentDescription = if (isFocused) "Return to browser grid" else "Expand ${panel.profile.label} browser"
+            panelList.addView(panel.card, GridLayout.LayoutParams(
+                GridLayout.spec(GridLayout.UNDEFINED, 1f),
+                GridLayout.spec(GridLayout.UNDEFINED, 1f)
+            ).apply {
+                width = 0
+                height = dp(cellHeight)
+                setMargins(dp(4), dp(4), dp(4), dp(4))
+            })
+        }
+    }
+
+    private fun toggleFocusPanel(id: String) {
+        val panel = panels[id] ?: return
+        if (!panel.expanded) return
+        focusedPanelId = if (focusedPanelId == id) null else id
+        refreshPanelLayout()
+    }
     private fun addBrowser() {
         val sites = AiChatbotCatalog.sites
         val choices = (sites.map { "${it.name}  ·  ${it.description}" } + "Custom website…").toTypedArray()
@@ -381,7 +434,8 @@ class BrowserWorkspaceActivity : Activity() {
         panel.address = address
         panel.status = status
         panel.expanded = true
-        panel.toggle.text = "Collapse"
+        panel.toggle.text = "Close"
+        panel.focusButton.isEnabled = true
         expandedOrder.remove(panel.profile.id)
         expandedOrder.add(panel.profile.id)
 
@@ -394,6 +448,7 @@ class BrowserWorkspaceActivity : Activity() {
             }
         }
         panel.profile.lastUrl.takeIf(String::isNotBlank)?.let(webView::loadUrl)
+        refreshPanelLayout()
         // Panels can be added while this Activity is already resumed. Starting
         // here ensures their command monitor is active immediately; start() is
         // idempotent, so onResume may safely call it again.
@@ -415,7 +470,10 @@ class BrowserWorkspaceActivity : Activity() {
         panel.status = null
         panel.expanded = false
         panel.toggle.text = "Open"
+        panel.focusButton.isEnabled = false
+        if (focusedPanelId == panel.profile.id) focusedPanelId = null
         expandedOrder.remove(panel.profile.id)
+        refreshPanelLayout()
     }
 
     /**
@@ -435,7 +493,10 @@ class BrowserWorkspaceActivity : Activity() {
         panel.status = null
         panel.expanded = false
         panel.toggle.text = "Open"
+        panel.focusButton.isEnabled = false
+        if (focusedPanelId == panel.profile.id) focusedPanelId = null
         expandedOrder.remove(panel.profile.id)
+        refreshPanelLayout()
     }
 
     private fun savePanel(panel: Panel) {
@@ -587,8 +648,19 @@ class BrowserWorkspaceActivity : Activity() {
             }
         }
         updateEmptyState()
+        refreshPanelLayout()
         expandedOrder.toList().forEach { id ->
             panels[id]?.let { it.webView?.onResume(); it.monitor?.start() }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (focusedPanelId != null) {
+            focusedPanelId = null
+            refreshPanelLayout()
+        } else {
+            super.onBackPressed()
         }
     }
 
@@ -601,6 +673,7 @@ class BrowserWorkspaceActivity : Activity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putStringArrayList(STATE_EXPANDED, ArrayList(expandedOrder))
+        outState.putString(STATE_FOCUSED, focusedPanelId)
         super.onSaveInstanceState(outState)
     }
 
@@ -695,5 +768,6 @@ class BrowserWorkspaceActivity : Activity() {
     companion object {
         const val EXTRA_PROFILE_ID = "com.shouter.app.extra.WORKSPACE_PROFILE_ID"
         private const val STATE_EXPANDED = "workspace_expanded_profiles"
+        private const val STATE_FOCUSED = "workspace_focused_profile"
     }
 }
