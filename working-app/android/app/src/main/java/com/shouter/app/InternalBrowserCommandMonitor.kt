@@ -55,11 +55,12 @@ internal class InternalBrowserCommandMonitor(
                             }
                         }
                         if (!contextRecoveryFailed && contextRecoveryStartedAt == 0L && now >= contextNewChatLookupAfter) {
-                            val newChat = page.controls.firstOrNull { control ->
+                            val newChatCandidates = page.controls.filter { control ->
                                 control.enabled &&
                                     (control.tag == "button" || control.role == "button") &&
                                     normalizeLabel(control.label) in NEW_CHAT_LABELS
                             }
+                            val newChat = newChatCandidates.singleOrNull()
                             if (newChat == null) {
                                 record("CONTEXT", "Context limit detected, but no unique visible New Chat control was found")
                                 contextNewChatLookupAfter = now + NEW_CHAT_LOOKUP_BACKOFF_MS
@@ -68,6 +69,10 @@ internal class InternalBrowserCommandMonitor(
                                 contextRecoveryStartedAt = now
                                 record("CONTEXT", "Context limit detected; clicking visible New Chat control")
                                 BrowserAutomationEngine.click(webView, newChat.selector) { clicked ->
+                                    if (!clicked) {
+                                        contextRecoveryStartedAt = 0L
+                                        contextNewChatLookupAfter = System.currentTimeMillis() + NEW_CHAT_LOOKUP_BACKOFF_MS
+                                    }
                                     record(
                                         "CONTEXT",
                                         if (clicked) "New Chat click dispatched; waiting for continuation banner"
