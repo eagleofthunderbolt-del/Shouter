@@ -497,6 +497,6 @@ class AutoFollowController(
             "stop response", "cancel generation"
         )
         val BROWSER_PACKAGES = setOf("com.android.chrome", "mark.via.gp", "agogo.browser")
-        val ALLOWED_PACKAGES = setOf("com.openai.chatgpt") + BROWSER_PACKAGES
+        val ALLOWED_PACKAGES = setOf("com.openai.chatgpt", "com.anthropic.claude") + BROWSER_PACKAGES
     }
 }
