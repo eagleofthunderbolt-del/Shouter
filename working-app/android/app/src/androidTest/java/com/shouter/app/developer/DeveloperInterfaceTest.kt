@@ -51,15 +51,51 @@ class DeveloperInterfaceTest {
         instrumentation.sendStatus(2, Bundle().apply { putString("shouter_result", result.toString()) })
         assertEquals(requestId, result.optString("request_id"))
         assertTrue("Developer response exceeded 32 KB", result.toString().length <= MAX_RESPONSE_CHARS)
-        if (commandName == "run_self_test") {
-            val data = result.optJSONObject("data")
-            assertEquals("OK", result.optString("status"))
-            assertEquals("PASS", data?.optString("result"))
-            assertEquals("true", data?.optString("page_snapshot_fixture_schema_valid"))
-            assertEquals(
-                "native diagnostic provider, local app state, and supplied page-model schema only; no live target-app interaction",
-                data?.optString("evidence_scope")
-            )
+        val data = result.optJSONObject("data")
+        val expectedStatus = when (command) {
+            ShouterDeveloperProtocol.Command.RUN_SELF_TEST -> "OK"
+            ShouterDeveloperProtocol.Command.FULL_STATUS -> "OK"
+            ShouterDeveloperProtocol.Command.INSPECT_BROWSER -> "OK"
+            ShouterDeveloperProtocol.Command.INSPECT_ACCESSIBILITY -> "OK"
+            ShouterDeveloperProtocol.Command.INSPECT_COMPOSER -> "UNKNOWN"
+            ShouterDeveloperProtocol.Command.INSPECT_SEND -> "UNKNOWN"
+            ShouterDeveloperProtocol.Command.INSPECT_MEMORY -> "OK"
+            ShouterDeveloperProtocol.Command.INSPECT_LOGS -> "OK"
+            null -> "UNKNOWN"
+        }
+        assertEquals("Unexpected status for $commandName: $data", expectedStatus, result.optString("status"))
+
+        when (command) {
+            ShouterDeveloperProtocol.Command.RUN_SELF_TEST -> {
+                assertEquals("PASS", data?.optString("result"))
+                assertEquals("true", data?.optString("page_snapshot_fixture_schema_valid"))
+                assertEquals(
+                    "native diagnostic provider, local app state, and supplied page-model schema only; no live target-app interaction",
+                    data?.optString("evidence_scope")
+                )
+            }
+            ShouterDeveloperProtocol.Command.FULL_STATUS ->
+                assertTrue("Missing package identity", !data?.optString("package_name").isNullOrBlank())
+            ShouterDeveloperProtocol.Command.INSPECT_BROWSER -> {
+                assertEquals("true", data?.optString("page_model_received"))
+                assertEquals("chatgpt.com", data?.optString("live_host"))
+                assertTrue(data?.optString("note").orEmpty().contains("does not independently prove"))
+            }
+            ShouterDeveloperProtocol.Command.INSPECT_ACCESSIBILITY ->
+                assertEquals("false", data?.optString("running_flag_is_authoritative"))
+            ShouterDeveloperProtocol.Command.INSPECT_COMPOSER ->
+                assertEquals("NOT_FOUND", data?.optString("composer_state"))
+            ShouterDeveloperProtocol.Command.INSPECT_SEND -> {
+                assertEquals("NOT_FOUND", data?.optString("send_state"))
+                assertEquals("false", data?.optString("send_is_clicked"))
+            }
+            ShouterDeveloperProtocol.Command.INSPECT_MEMORY ->
+                assertTrue("Missing system memory total", (data?.optString("system_total_bytes")?.toLongOrNull() ?: 0L) > 0L)
+            ShouterDeveloperProtocol.Command.INSPECT_LOGS -> {
+                assertTrue("Missing log entry count", data?.has("entry_count") == true)
+                assertEquals("false", data?.optString("chat_content_included"))
+            }
+            null -> assertEquals("UNKNOWN", result.optString("status"))
         }
     }
 
