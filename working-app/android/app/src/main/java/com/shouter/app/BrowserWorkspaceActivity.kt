@@ -456,6 +456,17 @@ class BrowserWorkspaceActivity : Activity() {
         if (panel.expanded) return
         panel.profile = BrowserProfileRepository.find(this, panel.profile.id) ?: panel.profile
         val webView = WebView(this)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            // Keep the hidden renderer at important priority while Shouter is
+            // backgrounded. This improves the chance that the live page remains
+            // available to the existing command monitor; Android can still reclaim
+            // it under critical system memory pressure.
+            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            InternalBrowserDiagnostics.record(
+                this, panel.profile.id, "BACKGROUND_RENDERER_PRIORITY",
+                "Renderer priority=IMPORTANT; waiveWhenNotVisible=false"
+            )
+        }
         try {
             WebViewCompat.setProfile(webView, BrowserProfileRepository.profileName(panel.profile.id))
         } catch (error: Exception) {
