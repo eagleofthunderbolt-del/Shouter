@@ -72,6 +72,21 @@ The instrumentation suite must:
 
 Emulator tests do not establish Samsung One UI behaviour or physical-device compatibility. Report those as outstanding until tested on the actual device.
 
+## Current implementation boundary (PR #91)
+
+The finding model above is the agreed target contract, not a claim that the current provider has implemented it.
+
+Current implementation status:
+- The eight native diagnostic commands return command-level `OK`, `FAIL`, or `UNKNOWN` plus command-specific key/value evidence.
+- `full_status` currently reports a collection of raw local state values; it does not yet emit structured per-subsystem findings.
+- `required_pipeline_health`: `NOT_IMPLEMENTED` (there is no provider-side aggregation yet).
+- `coverage_completeness`: `NOT_IMPLEMENTED` (there is no provider-side coverage aggregation yet).
+- A command-level `OK` means only that the command's defined probe returned its expected evidence. It does not mean the whole Shouter pipeline is healthy.
+
+PR #91 acceptance boundary: preserve the read-only diagnostics entry point, command-specific evidence, exact instrumentation expectations, and truthful fixture/evidence limitations. Keep structured finding objects and the two aggregate summaries as a documented follow-on implementation, rather than adding a second result model and aggregation engine to this PR. The full pipeline diagnostic must not label either summary PASS until that implementation exists.
+
+The shell workflow currently treats instrumentation assertion failures and process exit as the CI gate. Independent shell-side parsing of every emitted `shouter_result` envelope is defense-in-depth work and remains NOT_IMPLEMENTED; do not describe it as present.
+
 ## Diagnostic finding semantics and overall report
 
 The command-envelope status and a subsystem finding's health status are different concepts. A command may execute successfully while reporting that accessibility is disabled or that no composer was observed. Do not treat command execution success as pipeline health.
