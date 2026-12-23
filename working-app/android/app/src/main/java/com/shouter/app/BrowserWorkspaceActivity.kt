@@ -267,7 +267,7 @@ class BrowserWorkspaceActivity : Activity() {
         panel.queuedMessageInput = EditText(this).apply {
             hint = "Queue text for next activation"
             textSize = 12f
-            singleLine = false
+            setSingleLine(false)
             maxLines = 2
             setTextColor(textColor)
             setHintTextColor(mutedColor)
