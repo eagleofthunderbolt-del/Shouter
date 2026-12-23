@@ -83,6 +83,7 @@ class BrowserWorkspaceActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(resolveTheme())
         super.onCreate(savedInstanceState)
+        ShouterKeepAliveService.sync(this)
         activeWorkspace = java.lang.ref.WeakReference(this)
         recordProcessStart()
         resolveColors()
@@ -1117,6 +1118,7 @@ class BrowserWorkspaceActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        ShouterKeepAliveService.sync(this)
         // The manager can add, rename, or remove profiles while this Activity
         // remains on the back stack. Reconcile its cards with persisted profiles
         // before resuming monitors, otherwise a deleted profile can reappear.
