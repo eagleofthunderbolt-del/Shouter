@@ -40,4 +40,5 @@ class ShouterStartupInstrumentationTest {
         )
         assertEquals(null, ShouterDeveloperProtocol.Command.fromWireName("unknown"))
         assertEquals(true, ShouterDeveloperProtocol.isValidRequestId("90e60ee9-a943-445d-ac33-9f9aaa02f0d4"))
-    }}
+    }
+}
