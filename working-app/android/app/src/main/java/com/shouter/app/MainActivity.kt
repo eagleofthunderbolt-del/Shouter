@@ -94,6 +94,7 @@ class MainActivity : Activity() {
             prefs.getBoolean(ShouterState.SHOUTER_ENABLED, true)
         ) { checked ->
             prefs.edit().putBoolean(ShouterState.SHOUTER_ENABLED, checked).apply()
+            ShouterKeepAliveService.sync(this@MainActivity)
             Toast.makeText(
                 this@MainActivity,
                 if (checked) "Shouter monitoring is on." else "Shouter monitoring is off.",
@@ -342,6 +343,7 @@ class MainActivity : Activity() {
             addView(page)
         })
         renderStatus()
+        ShouterKeepAliveService.sync(this)
     }
 
     private fun isDarkTheme(): Boolean =
@@ -667,6 +669,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        ShouterKeepAliveService.sync(this)
         renderStatus()
         handler.removeCallbacks(refresh)
         handler.post(refresh)
