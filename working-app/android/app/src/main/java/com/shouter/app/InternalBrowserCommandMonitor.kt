@@ -110,15 +110,11 @@ internal class InternalBrowserCommandMonitor(
                         contextNewChatLookupAfter = 0L
                         pendingContextCommand = null
                     } else if (contextRecoveryStartedAt != 0L) {
-                        if (isContinuationBanner(page.visibleText) || hasReadyComposer(page)) {
-                            record(
-                                "CONTEXT",
-                                if (isContinuationBanner(page.visibleText)) {
-                                    "Continuation banner confirmed; resuming command"
-                                } else {
-                                    "Context notice cleared and a ready composer appeared after New Chat; resuming command"
-                                }
-                            )
+                        if (isContinuationBanner(page.visibleText)) {
+                            // A ready composer alone could be a blank conversation.
+                            // Resume only when ChatGPT explicitly confirms that the
+                            // prior conversation was continued.
+                            record("CONTEXT", "Continuation banner confirmed; resuming command")
                             contextRecoveryStartedAt = 0L
                             val pending = pendingContextCommand
                             pendingContextCommand = null
@@ -317,15 +313,6 @@ internal class InternalBrowserCommandMonitor(
         val normalized = normalizeLabel(text)
         return CONTEXT_LIMIT_PHRASES.any { phrase -> normalized.contains(normalizeLabel(phrase)) }
     }
-
-    private fun hasReadyComposer(page: BrowserPageModel): Boolean =
-        page.controls.any { control ->
-            if (!control.enabled || !control.editable) return@any false
-            val descriptor = normalizeLabel(control.label + " " + control.placeholder)
-            descriptor.contains("message") || descriptor.contains("prompt") ||
-                descriptor.contains("ask") || descriptor.contains("reply") ||
-                descriptor.contains("chat")
-        }
 
     private fun isContinuationBanner(text: String): Boolean {
         val normalized = normalizeLabel(text)
