@@ -10,6 +10,7 @@ internal data class BrowserControl(
     val role: String,
     val label: String,
     val placeholder: String,
+    val value: String,
     val type: String,
     val selector: String,
     val enabled: Boolean,
@@ -24,7 +25,11 @@ internal data class BrowserPageModel(
     val title: String,
     val url: String,
     val visibleText: String,
-    val controls: List<BrowserControl>
+    val controls: List<BrowserControl>,
+    val contextDebug: String,
+    val documentReadyState: String,
+    val pageBusy: Boolean,
+    val composerAudit: String
 )
 
 /**
@@ -58,38 +63,37 @@ internal object BrowserAutomationEngine {
             }
             return parts.join(' > ');
           };
-          const selectorList = 'button,[role="button"],[role="menuitem"],[role="link"],a,input,textarea,select,[contenteditable="true"],[role="textbox"],[aria-label*="new chat" i],[title*="new chat" i],[data-testid*="new-chat" i]';
+          const selectorList = 'button,[role="button"],[role="menuitem"],[role="link"],a,[tabindex]:not([tabindex="-1"]),[onclick],input,textarea,select,[contenteditable="true"],[role="textbox"],[aria-label*="new chat" i],[title*="new chat" i],[data-testid*="new-chat" i]';
           const candidates = Array.from(document.querySelectorAll(selectorList)).filter(visible);
           const isNewChatCandidate = (el) => {
             const label = [
               el.getAttribute('aria-label'), el.getAttribute('title'),
               el.getAttribute('data-testid'), el.innerText, el.textContent
             ].filter(Boolean).join(' ').toLowerCase().replace(/[^a-z0-9]+/g, ' ');
-            return /new chat|new conversation|start new|new thread|new session/.test(label);
+            return /new chat/.test(label);
           };
           const normalizedControlLabel = (el) => {
-            const raw = el.getAttribute('aria-label') || el.getAttribute('title') ||
-              el.innerText || el.value || el.textContent || '';
+            // Keep every available label source. An aria-label such as "Continue"
+            // must not hide visible button text or a useful test id.
+            const raw = [
+              el.getAttribute('aria-label'), el.getAttribute('title'),
+              el.innerText, el.value, el.textContent, el.getAttribute('data-testid')
+            ].filter(Boolean).join(' ');
             return raw.toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
           };
           const contextPanelFor = (el) => {
-            // Only the two actual actions in ChatGPT's context-limit panel belong
-            // to it. Do not mark every control below a broad page ancestor.
+            // Only count New Chat controls inside the actual context notice
+            // container. A page-level ancestor may contain both the notice and
+            // the global header, which must not be mistaken for a panel action.
             const ownLabel = normalizedControlLabel(el);
-            if (ownLabel !== 'new chat' && ownLabel !== 'upgrade to pro') return false;
-
+            if (!/new chat/.test(ownLabel)) return false;
             let node = el.parentElement;
-            for (let depth = 0; node && node !== document.body && depth < 10; depth++, node = node.parentElement) {
+            for (let depth = 0; node && node !== document.body && depth < 8; depth++, node = node.parentElement) {
+              if (!node.matches('aside,[role="alert"],[role="status"]')) continue;
               const text = (node.innerText || node.textContent || '').toLowerCase().replace(/\s+/g, ' ');
-              if (!/context window|maximum context|maximum length|conversation.{0,35}(too long|limit)|chat.{0,25}(too long|limit)|start a new chat|new chat to continue|continue.{0,20}new chat|keep talking by starting/.test(text)) continue;
-
-              const panelActionLabels = Array.from(node.querySelectorAll('button,[role="button"],[role="menuitem"],[role="link"],a'))
-                .filter(visible)
-                .map(normalizedControlLabel)
-                .filter(label => label === 'new chat' || label === 'upgrade to pro');
-              const uniqueActions = new Set(panelActionLabels);
-              if (panelActionLabels.length === 2 &&
-                  uniqueActions.has('new chat') && uniqueActions.has('upgrade to pro')) return true;
+              const isContextNotice =
+                /context window|maximum context|maximum length|conversation.{0,35}(too long|limit)|chat.{0,25}(too long|limit)|start a new chat|new chat to continue|continue.{0,20}new chat|keep talking by starting/.test(text);
+              return isContextNotice && text.length <= 1800;
             }
             return false;
           };
@@ -99,10 +103,15 @@ internal object BrowserAutomationEngine {
           const controls = Array.from(new Set(ordered)).slice(0, 320).map(el => ({
               tag: el.tagName.toLowerCase(),
               role: el.getAttribute('role') || '',
-              label: (el.getAttribute('aria-label') || el.getAttribute('title') ||
-                el.getAttribute('data-testid') || el.innerText || el.value ||
-                el.textContent || '').trim().slice(0, 220),
+              // Prefer the human-facing accessible/text label. data-testid is
+              // only a fallback because it often contains implementation names
+              // such as "new-chat-button" rather than the visible action label.
+              label: [
+                el.getAttribute('aria-label'), el.getAttribute('title'),
+                el.innerText, el.value, el.textContent, el.getAttribute('data-testid')
+              ].filter(Boolean).join(' ').trim().slice(0, 220),
               placeholder: el.getAttribute('placeholder') || '',
+              value: (el.value || (el.isContentEditable ? el.innerText : '') || '').trim().slice(0, 4000),
               type: el.getAttribute('type') || '',
               selector: selectorFor(el),
               enabled: !el.disabled && el.getAttribute('aria-disabled') !== 'true',
@@ -113,11 +122,88 @@ internal object BrowserAutomationEngine {
               top: el.getBoundingClientRect().top,
               inContextPanel: contextPanelFor(el)
             }));
+          // Capture composer candidates independently of the visible-control list.
+          // Hidden and zero-sized candidates matter when a conversation is still rendering.
+          const composerAudit = (() => {
+            const selector = 'textarea,input,[contenteditable="true"],[contenteditable="plaintext-only"],[role="textbox"]';
+            const nodes = Array.from(document.querySelectorAll(selector)).slice(0, 20);
+            const rows = nodes.map((el, index) => {
+              const style = window.getComputedStyle(el);
+              const rect = el.getBoundingClientRect();
+              const label = [el.getAttribute('aria-label'), el.getAttribute('placeholder'),
+                el.getAttribute('title'), el.getAttribute('data-testid')]
+                .filter(Boolean).join(' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+              const visible = !!el.isConnected && style.display !== 'none' &&
+                style.visibility !== 'hidden' && Number(style.opacity || 1) > 0 &&
+                rect.width > 0 && rect.height > 0;
+              return 'CANDIDATE index=' + index + ' tag=' + el.tagName.toLowerCase() +
+                ' role=' + (el.getAttribute('role') || '') +
+                ' label=' + label + ' contenteditable=' + (el.getAttribute('contenteditable') || '') +
+                ' connected=' + !!el.isConnected + ' visible=' + visible +
+                ' rect=' + [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)].join(',') +
+                ' disabled=' + (!!el.disabled || el.getAttribute('aria-disabled') === 'true') +
+                ' selector=' + selectorFor(el);
+            });
+            return ['composer_candidate_count=' + nodes.length,
+              'document_ready_state=' + document.readyState,
+              'document_visibility=' + document.visibilityState,
+              'aria_busy_count=' + document.querySelectorAll('[aria-busy="true"]').length,
+              ...rows].join('\n').slice(0, 3600);
+          })();
+          const documentReadyState = document.readyState || 'unknown';
+          const pageBusy = document.readyState !== 'complete' ||
+            document.querySelectorAll('[aria-busy="true"]').length > 0;
+          // Capture evidence around the actual context-limit notice. This is
+          // diagnostic-only: it never clicks or changes page elements.
+          const contextDebug = (() => {
+            const phrase = /context window|maximum context|maximum length|conversation.{0,35}(too long|limit)|chat.{0,25}(too long|limit)|start a new chat|context.{0,25}(full|exceeded)/i;
+            const all = Array.from(document.querySelectorAll('body *')).filter(visible);
+            const notice = all
+              .map(el => ({ el, text: (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim() }))
+              .filter(x => x.text.length >= 12 && x.text.length <= 1200 && phrase.test(x.text))
+              .sort((a, b) => a.text.length - b.text.length)[0];
+            if (!notice) return 'context_notice_element=not_found';
+            const lines = ['NOTICE text=' + notice.text.slice(0, 180)];
+            let root = notice.el;
+            for (let depth = 0; root && root !== document.body && depth < 5; depth++, root = root.parentElement) {
+              lines.push('ANCESTOR depth=' + depth + ' tag=' + root.tagName.toLowerCase() +
+                ' role=' + (root.getAttribute('role') || '') +
+                ' class=' + String(root.className || '').slice(0, 100) +
+                ' testid=' + (root.getAttribute('data-testid') || ''));
+              const actions = Array.from(root.querySelectorAll(
+                'button,a,[role],[tabindex],[onclick],input,svg'
+              )).filter(visible).slice(0, 35);
+              for (const el of actions) {
+                const label = [
+                  el.getAttribute('aria-label'), el.getAttribute('title'),
+                  el.innerText, el.value, el.textContent
+                ].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+                const r = el.getBoundingClientRect();
+                lines.push('ACTION tag=' + el.tagName.toLowerCase() +
+                  ' role=' + (el.getAttribute('role') || '') +
+                  ' type=' + (el.getAttribute('type') || '') +
+                  ' disabled=' + (!!el.disabled || el.getAttribute('aria-disabled') === 'true') +
+                  ' tabindex=' + (el.getAttribute('tabindex') || '') +
+                  ' onclick=' + el.hasAttribute('onclick') +
+                  ' aria=' + (el.getAttribute('aria-label') || '').slice(0, 80) +
+                  ' title=' + (el.getAttribute('title') || '').slice(0, 80) +
+                  ' testid=' + (el.getAttribute('data-testid') || '').slice(0, 80) +
+                  ' text=' + label +
+                  ' selector=' + selectorFor(el) +
+                  ' rect=' + [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)].join(','));
+              }
+            }
+            return lines.join('\n').slice(0, 6500);
+          })();
           return JSON.stringify({
             title: document.title || '',
             url: location.href,
             visibleText: (document.body && document.body.innerText || '').slice(0, 16000),
-            controls: controls
+            controls: controls,
+            contextDebug: contextDebug,
+            documentReadyState: documentReadyState,
+            pageBusy: pageBusy,
+            composerAudit: composerAudit
           });
         })()
     """.trimIndent()
@@ -128,14 +214,38 @@ internal object BrowserAutomationEngine {
         }
     }
 
+    fun clickContextNewChat(webView: WebView, callback: (Boolean) -> Unit) {
+        // Re-inspect immediately before acting so a stale Understand snapshot
+        // cannot redirect the click to ChatGPT's global New Conversation control.
+        inspect(webView) { page ->
+            val contextActions = page?.controls.orEmpty().filter { control ->
+                val label = listOf(control.label, control.placeholder)
+                    .filter { it.isNotBlank() }.joinToString(" ")
+                    .lowercase().replace(Regex("[^a-z0-9]+"), " ").replace(Regex("\\s+"), " ").trim()
+                control.inContextPanel &&
+                    label.contains("new chat") &&
+                    control.enabled
+            }
+            val contextAction = contextActions.singleOrNull()
+            if (contextAction == null) callback(false)
+            else click(webView, contextAction.selector, callback)
+        }
+    }
+
     fun click(webView: WebView, selector: String, callback: (Boolean) -> Unit) {
         val quoted = JSONObject.quote(selector)
         val script = """
             (function() {
-              const el = document.querySelector($quoted);
-              if (!el || !el.isConnected || el.disabled ||
-                  el.getAttribute('aria-disabled') === 'true' ||
-                  el.getClientRects().length === 0) return false;
+              const matches = Array.from(document.querySelectorAll($quoted));
+              const el = matches.find(candidate => {
+                if (!candidate.isConnected || candidate.disabled ||
+                    candidate.getAttribute('aria-disabled') === 'true') return false;
+                const style = window.getComputedStyle(candidate);
+                const rect = candidate.getBoundingClientRect();
+                return style.display !== 'none' && style.visibility !== 'hidden' &&
+                  Number(style.opacity || 1) > 0 && rect.width > 0 && rect.height > 0;
+              });
+              if (!el) return false;
               el.click();
               return true;
             })()
@@ -149,15 +259,33 @@ internal object BrowserAutomationEngine {
         webView: WebView,
         selector: String,
         value: String,
+        preferVisibleMatch: Boolean = false,
         callback: (TextEntryResult) -> Unit
     ) {
         val quotedSelector = JSONObject.quote(selector)
         val quotedValue = JSONObject.quote(value)
+        val targetResolution = if (preferVisibleMatch) {
+            """
+              const matches = Array.from(document.querySelectorAll($quotedSelector));
+              if (matches.length === 0) return fail('target_missing_or_stale');
+              const el = matches.find(candidate => {
+                if (!candidate.isConnected || candidate.disabled ||
+                    candidate.getAttribute('aria-disabled') === 'true') return false;
+                const style = window.getComputedStyle(candidate);
+                const rect = candidate.getBoundingClientRect();
+                return style.display !== 'none' && style.visibility !== 'hidden' &&
+                  Number(style.opacity || 1) > 0 && rect.width > 0 && rect.height > 0;
+              });
+              if (!el) return fail('target_not_visible');
+            """.trimIndent()
+        } else {
+            "const el = document.querySelector($quotedSelector);"
+        }
         val script = """
             (function() {
               const fail = (reason) => 'fail:' + reason;
-              const el = document.querySelector($quotedSelector);
-              if (!el || !el.isConnected) return fail('target_missing_or_stale');
+              $targetResolution
+              if (!el) return fail('target_missing_or_stale');
               if (el.disabled || el.getAttribute('aria-disabled') === 'true') return fail('target_disabled');
               if (el.getClientRects().length === 0) return fail('target_not_visible');
 
@@ -261,6 +389,7 @@ internal object BrowserAutomationEngine {
                             role = item.optString("role"),
                             label = item.optString("label"),
                             placeholder = item.optString("placeholder"),
+                            value = item.optString("value"),
                             type = item.optString("type"),
                             selector = item.optString("selector"),
                             enabled = item.optBoolean("enabled", false),
@@ -277,7 +406,11 @@ internal object BrowserAutomationEngine {
                 title = root.optString("title"),
                 url = root.optString("url"),
                 visibleText = root.optString("visibleText"),
-                controls = controls
+                controls = controls,
+                contextDebug = root.optString("contextDebug"),
+                documentReadyState = root.optString("documentReadyState", "unknown"),
+                pageBusy = root.optBoolean("pageBusy", false),
+                composerAudit = root.optString("composerAudit")
             )
         } catch (_: Exception) {
             null

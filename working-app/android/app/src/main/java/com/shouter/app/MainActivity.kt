@@ -231,7 +231,7 @@ class MainActivity : Activity() {
         addAction(
             toolsCard,
             makeButton("Open browser workspace", true) {
-                startActivity(Intent(this@MainActivity, BrowserWorkspaceActivity::class.java))
+                startActivity(Intent(this@MainActivity, BrowserWorkspaceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
             }
         )
         addAction(
@@ -775,6 +775,13 @@ class MainActivity : Activity() {
 
     private fun timeLabel(timestamp: Long): String =
         if (timestamp == 0L) "Never" else DateFormat.getTimeInstance().format(Date(timestamp))
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        // Keep the task, including its live browser workspace, in the background
+        // instead of finishing the Activity stack when the user leaves Shouter.
+        moveTaskToBack(true)
+    }
 
     private fun isShouterAccessibilityEnabled(): Boolean {
         val manager = getSystemService(ACCESSIBILITY_SERVICE) as AccessibilityManager

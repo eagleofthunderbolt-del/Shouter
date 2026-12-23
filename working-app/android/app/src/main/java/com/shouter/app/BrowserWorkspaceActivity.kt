@@ -53,6 +53,7 @@ class BrowserWorkspaceActivity : Activity() {
     private lateinit var topBarToggle: Button
     private var topBarCollapsed = false
     private var focusedPanelId: String? = null
+    private var returnToManager = false
     private val panels = linkedMapOf<String, Panel>()
     private val expandedOrder = mutableListOf<String>()
     private val hiddenChromePanelIds = mutableSetOf<String>()
@@ -98,6 +99,7 @@ class BrowserWorkspaceActivity : Activity() {
         } else {
             savedInstanceState?.getStringArrayList(STATE_EXPANDED).orEmpty()
         }
+        returnToManager = intent.getBooleanExtra(EXTRA_RETURN_TO_MANAGER, false)
         val initialId = intent.getStringExtra(EXTRA_PROFILE_ID)
         val requested = (restoreIds + listOfNotNull(initialId)).distinct()
         requested.forEach { id ->
@@ -106,6 +108,15 @@ class BrowserWorkspaceActivity : Activity() {
         focusedPanelId = savedInstanceState?.getString(STATE_FOCUSED)
             ?.takeIf { id -> panels[id]?.expanded == true }
         refreshPanelLayout()
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        returnToManager = intent.getBooleanExtra(EXTRA_RETURN_TO_MANAGER, false)
+        intent.getStringExtra(EXTRA_PROFILE_ID)?.let { id ->
+            panels[id]?.let(::expandPanel)
+        }
     }
 
     private fun buildShell() {
@@ -143,12 +154,8 @@ class BrowserWorkspaceActivity : Activity() {
         actions.addView(actionButton("+ Add browser", true) { addBrowser() },
             LinearLayout.LayoutParams(0, dp(46), 1f))
         actions.addView(actionButton("Manage", false) {
-            // ProfileStore.deleteProfile refuses to delete a profile while any
-            // WebView still owns it. Release this workspace's WebViews before
-            // opening the manager so removing a browser works in one visit.
-            expandedOrder.toList().forEach { id ->
-                panels[id]?.let { collapsePanel(it, updatePersistedState = false) }
-            }
+            // Keep the live WebViews attached to this Activity while the manager
+            // is on top. A profile can be removed only after its panel is closed.
             startActivity(android.content.Intent(this@BrowserWorkspaceActivity, BrowserManagerActivity::class.java))
         }, LinearLayout.LayoutParams(dp(104), dp(46)).apply { leftMargin = dp(8) })
         workspaceTopBar.addView(actions, matchWrap().apply { bottomMargin = dp(8) })
@@ -492,7 +499,13 @@ class BrowserWorkspaceActivity : Activity() {
             copyBrowserDiagnostics(panel)
         }, equalButton())
 
-        val status = text("Page interpreter ready", 11f, mutedColor)
+        // Restore the last first-layer state so the workspace shadow is accurate
+        // immediately, even when the workspace was recreated after backgrounding.
+        val status = text(
+            InternalBrowserDiagnostics.readStatus(this, panel.profile.id) ?: "Page interpreter ready",
+            11f,
+            mutedColor
+        )
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -661,11 +674,10 @@ class BrowserWorkspaceActivity : Activity() {
         persistExpandedPanels()
 
         panel.monitor = InternalBrowserCommandMonitor(this, webView, panel.profile.id) { message ->
+            // Passive shadow: mirror first-layer state without triggering actions
+            // or interruptive UI while the workspace is in the background.
             runOnUiThread {
-                if (panel.webView === webView) {
-                    status.text = message
-                    Toast.makeText(this@BrowserWorkspaceActivity, message, Toast.LENGTH_SHORT).show()
-                }
+                if (panel.webView === webView) status.text = message
             }
         }
         panel.profile.lastUrl.takeIf(String::isNotBlank)?.let(webView::loadUrl)
@@ -786,6 +798,35 @@ class BrowserWorkspaceActivity : Activity() {
         panel.webView?.loadUrl(target)
     }
 
+    private fun verifyContextContinuation(webView: WebView, attempt: Int = 0) {
+        if (attempt >= 24 || isFinishing || isDestroyed) {
+            Toast.makeText(
+                this,
+                "New Chat was clicked, but ChatGPT's continuation banner was not detected.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        BrowserAutomationEngine.inspect(webView) { page ->
+            if (page == null || isFinishing || isDestroyed) {
+                webView.postDelayed({ verifyContextContinuation(webView, attempt + 1) }, 500)
+                return@inspect
+            }
+            val visible = page.visibleText.lowercase()
+                .replace(Regex("\\s+"), " ")
+            if (visible.contains("continued from your past chat") ||
+                visible.contains("continued from")) {
+                Toast.makeText(
+                    this,
+                    "New Chat opened. ChatGPT confirmed the previous conversation was continued.",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else {
+                webView.postDelayed({ verifyContextContinuation(webView, attempt + 1) }, 500)
+            }
+        }
+    }
+
     private fun inspectPage(panel: Panel) {
         val webView = panel.webView ?: return
         BrowserAutomationEngine.inspect(webView) { model ->
@@ -793,6 +834,14 @@ class BrowserWorkspaceActivity : Activity() {
                 Toast.makeText(this, "Page model is not available yet.", Toast.LENGTH_SHORT).show()
                 return@inspect
             }
+
+            // Understand Page is an explicit fresh inspection. Refresh the browser
+            // status from this exact snapshot instead of leaving the previous
+            // page's button count visible after SPA navigation or page updates.
+            val buttonCount = model.controls.count { control ->
+                control.tag == "button" || control.role == "button"
+            }
+            panel.status?.text = "Understood · $buttonCount buttons"
 
             val page = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -816,8 +865,10 @@ class BrowserWorkspaceActivity : Activity() {
                         .ifBlank { "${control.tag.uppercase()} element ${index + 1}" }
                     // In the inspector only, reserve "New Chat" for the context-window action.
                     // The separate upper-left/global action is presented as "New Conversation".
+                    val normalizedLabel = rawLabel.lowercase()
+                        .replace(Regex("[^a-z0-9]+"), " ").trim()
                     val label = if (!control.inContextPanel &&
-                        rawLabel.trim().equals("New Chat", ignoreCase = true)
+                        normalizedLabel.startsWith("new chat")
                     ) "New Conversation" else rawLabel
                     val row = LinearLayout(this).apply {
                         orientation = LinearLayout.HORIZONTAL
@@ -853,6 +904,25 @@ class BrowserWorkspaceActivity : Activity() {
                                     }
                                 }
                                 .show()
+                        } else if (control.inContextPanel && normalizedLabel == "new chat") {
+                            // Always reacquire the context-panel action from the live DOM.
+                            // Then verify ChatGPT's continuation banner before reporting success.
+                            BrowserAutomationEngine.clickContextNewChat(webView) { clicked ->
+                                if (!clicked) {
+                                    Toast.makeText(
+                                        this,
+                                        "Context-panel New Chat was not found or could not be clicked.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } else {
+                                    Toast.makeText(
+                                        this,
+                                        "New Chat clicked. Waiting for the continuation confirmation…",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    verifyContextContinuation(webView)
+                                }
+                            }
                         } else {
                             BrowserAutomationEngine.click(webView, control.selector) { clicked ->
                                 Toast.makeText(
@@ -971,15 +1041,23 @@ class BrowserWorkspaceActivity : Activity() {
         if (focusedPanelId != null) {
             focusedPanelId = null
             refreshPanelLayout()
-        } else {
-            super.onBackPressed()
+            return
         }
+        // Move the existing destination screen to the foreground without
+        // finishing this Activity. The browser WebViews remain alive in the
+        // task back stack and are reused when the workspace is opened again.
+        val destination = if (returnToManager) BrowserManagerActivity::class.java
+            else MainActivity::class.java
+        startActivity(android.content.Intent(this, destination).addFlags(
+            android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+        ))
     }
 
     override fun onPause() {
-        expandedOrder.toList().forEach { id ->
-            panels[id]?.let { it.monitor?.stop(); savePanel(it); it.webView?.onPause() }
-        }
+        // Do not stop the page or its command monitor when another Shouter
+        // Activity is shown. Keeping this Activity in the task back stack keeps
+        // the same WebView document, JavaScript state and current conversation.
+        expandedOrder.toList().forEach { id -> panels[id]?.let(::savePanel) }
         super.onPause()
     }
 
@@ -1082,6 +1160,7 @@ class BrowserWorkspaceActivity : Activity() {
 
     companion object {
         const val EXTRA_PROFILE_ID = "com.shouter.app.extra.WORKSPACE_PROFILE_ID"
+        const val EXTRA_RETURN_TO_MANAGER = "com.shouter.app.extra.RETURN_TO_MANAGER"
         private const val WORKSPACE_PREFS = "shouter_browser_workspace"
         private const val STATE_EXPANDED_PREF = "expanded_profiles"
         private const val STATE_EXPANDED = "workspace_expanded_profiles"

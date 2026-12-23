@@ -186,9 +186,10 @@ class BrowserManagerActivity : Activity() {
     }
 
     private fun open(profile: BrowserProfile) {
-        startActivity(Intent(this, BrowserWorkspaceActivity::class.java).putExtra(
-            BrowserWorkspaceActivity.EXTRA_PROFILE_ID, profile.id
-        ))
+        startActivity(Intent(this, BrowserWorkspaceActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            .putExtra(BrowserWorkspaceActivity.EXTRA_PROFILE_ID, profile.id)
+            .putExtra(BrowserWorkspaceActivity.EXTRA_RETURN_TO_MANAGER, true))
     }
 
     private fun rename(profile: BrowserProfile) {
