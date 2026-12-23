@@ -20,6 +20,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -60,6 +61,11 @@ class BrowserWorkspaceActivity : Activity() {
     private val hiddenChromePanelIds = mutableSetOf<String>()
     private val pendingAudioPermissionRequests = mutableMapOf<Int, Pair<PermissionRequest, String>>()
     private var nextAudioPermissionRequestCode = 4100
+    private var globalQueueInput: EditText? = null
+    private var globalQueueTargetsContainer: LinearLayout? = null
+    private var globalQueueAllCheck: CheckBox? = null
+    private var globalQueueStatus: TextView? = null
+    private val globalQueueTargets = linkedMapOf<String, CheckBox>()
 
     private inner class Panel(var profile: BrowserProfile) {
         lateinit var card: LinearLayout
@@ -72,8 +78,6 @@ class BrowserWorkspaceActivity : Activity() {
         var addressRow: LinearLayout? = null
         var navRow: LinearLayout? = null
         var status: TextView? = null
-        var queuedMessageInput: EditText? = null
-        var queuedMessageStatus: TextView? = null
         var monitor: InternalBrowserCommandMonitor? = null
         var chromeHidden = false
         var expanded = false
@@ -181,6 +185,7 @@ class BrowserWorkspaceActivity : Activity() {
             startActivity(android.content.Intent(this@BrowserWorkspaceActivity, BrowserManagerActivity::class.java))
         }, LinearLayout.LayoutParams(dp(104), dp(46)).apply { leftMargin = dp(8) })
         workspaceTopBar.addView(actions, matchWrap().apply { bottomMargin = dp(8) })
+        buildGlobalQueueCard()
 
         val memoryCard = card()
         memoryCard.addView(text("Memory management", 15f, textColor, true), matchWrap())
@@ -260,37 +265,98 @@ class BrowserWorkspaceActivity : Activity() {
         })
         panel.card.addView(header, matchWrap())
 
-        val queueRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        panel.queuedMessageInput = EditText(this).apply {
-            hint = "Queue text for next activation"
-            textSize = 12f
-            setSingleLine(false)
-            maxLines = 2
-            setTextColor(textColor)
-            setHintTextColor(mutedColor)
-            setPadding(dp(9), dp(6), dp(9), dp(6))
-            background = rounded(surfaceColor, dp(9), borderColor)
-        }
-        queueRow.addView(panel.queuedMessageInput, LinearLayout.LayoutParams(0, dp(46), 1f))
-        queueRow.addView(actionButton("Queue", true) { queueMessageForProfile(panel) },
-            LinearLayout.LayoutParams(dp(78), dp(42)).apply { leftMargin = dp(6) })
-        panel.card.addView(queueRow, matchWrap().apply { topMargin = dp(8) })
-        panel.queuedMessageStatus = text(
-            queuedMessageForProfile(profile.id)?.let { "A custom message is queued for the next activation." }
-                ?: "No custom message queued.",
-            11f, mutedColor
-        )
-        panel.card.addView(panel.queuedMessageStatus, matchWrap().apply { topMargin = dp(3) })
-
         panel.body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         panel.card.addView(panel.body, LinearLayout.LayoutParams(-1, 0, 1f))
         panels[profile.id] = panel
+        refreshGlobalQueueTargets()
         refreshPanelLayout()
     }
 
+    private fun buildGlobalQueueCard() {
+        val queueCard = card()
+        queueCard.addView(text("Send a message to selected browsers", 15f, textColor, true), matchWrap())
+        queueCard.addView(text("One message is added to each selected browser's next-activation queue.", 12f, mutedColor), matchWrap().apply { topMargin = dp(3); bottomMargin = dp(6) })
+        globalQueueInput = EditText(this).apply {
+            hint = "Enter message to queue"
+            textSize = 13f
+            setSingleLine(false)
+            minLines = 2
+            maxLines = 4
+            setTextColor(textColor)
+            setHintTextColor(mutedColor)
+            setPadding(dp(9), dp(7), dp(9), dp(7))
+            background = rounded(surfaceColor, dp(9), borderColor)
+        }
+        queueCard.addView(globalQueueInput, matchWrap())
+        globalQueueAllCheck = CheckBox(this).apply {
+            text = "All browsers"
+            setTextColor(textColor)
+            setOnCheckedChangeListener { _, checked -> setAllGlobalQueueTargets(checked) }
+        }
+        queueCard.addView(globalQueueAllCheck, matchWrap().apply { topMargin = dp(4) })
+        globalQueueTargetsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        queueCard.addView(globalQueueTargetsContainer, matchWrap())
+        queueCard.addView(actionButton("Send to queue", true) { enqueueGlobalMessage() }, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(6) })
+        globalQueueStatus = text("Select one or more browsers.", 11f, mutedColor)
+        queueCard.addView(globalQueueStatus, matchWrap().apply { topMargin = dp(4) })
+        workspaceTopBar.addView(queueCard, matchWrap().apply { bottomMargin = dp(8) })
+    }
+
+    private fun setAllGlobalQueueTargets(checked: Boolean) {
+        globalQueueTargets.values.forEach { target ->
+            target.setOnCheckedChangeListener(null)
+            target.isChecked = checked
+            target.setOnCheckedChangeListener { _, _ -> updateGlobalQueueSelection() }
+        }
+        updateGlobalQueueSelection()
+    }
+
+    private fun refreshGlobalQueueTargets() {
+        val container = globalQueueTargetsContainer ?: return
+        val selected = globalQueueTargets.filterValues { it.isChecked }.keys
+        container.removeAllViews()
+        globalQueueTargets.clear()
+        panels.values.forEach { panel ->
+            val check = CheckBox(this).apply {
+                text = panel.profile.label
+                setTextColor(textColor)
+                isChecked = panel.profile.id in selected
+                setOnCheckedChangeListener { _, _ -> updateGlobalQueueSelection() }
+            }
+            globalQueueTargets[panel.profile.id] = check
+            container.addView(check, matchWrap())
+        }
+        updateGlobalQueueSelection()
+    }
+
+    private fun updateGlobalQueueSelection() {
+        val all = globalQueueTargets.isNotEmpty() && globalQueueTargets.values.all { it.isChecked }
+        globalQueueAllCheck?.setOnCheckedChangeListener(null)
+        globalQueueAllCheck?.isChecked = all
+        globalQueueAllCheck?.setOnCheckedChangeListener { _, checked -> setAllGlobalQueueTargets(checked) }
+        val count = globalQueueTargets.values.count { it.isChecked }
+        globalQueueStatus?.text = if (count == 0) "Select one or more browsers."
+            else "$count browser(s) selected. Sending replaces any existing queued message for those browsers."
+    }
+
+    private fun enqueueGlobalMessage() {
+        val message = globalQueueInput?.text?.toString()?.trim().orEmpty()
+        if (message.isBlank()) {
+            Toast.makeText(this, "Enter a message first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val selectedIds = globalQueueTargets.filterValues { it.isChecked }.keys.toList()
+        if (selectedIds.isEmpty()) {
+            Toast.makeText(this, "Select at least one browser.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val editor = getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE).edit()
+        selectedIds.forEach { id -> editor.putString(queuedMessageKey(id), message) }
+        editor.apply()
+        globalQueueInput?.text?.clear()
+        globalQueueStatus?.text = "Queued for " + selectedIds.mapNotNull { panels[it]?.profile?.label }.joinToString(", ") + "."
+        Toast.makeText(this, "Message added to ${selectedIds.size} browser queue(s).", Toast.LENGTH_LONG).show()
+    }
     private fun queuedMessageKey(profileId: String): String = "workspace_queued_message_$profileId"
 
     private fun queuedMessageForProfile(profileId: String): String? =
@@ -298,19 +364,6 @@ class BrowserWorkspaceActivity : Activity() {
             .getString(queuedMessageKey(profileId), null)
             ?.takeIf { it.isNotBlank() }
 
-    private fun queueMessageForProfile(panel: Panel) {
-        val message = panel.queuedMessageInput?.text?.toString()?.trim().orEmpty()
-        if (message.isBlank()) {
-            Toast.makeText(this, "Enter text before adding it to the queue.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE).edit()
-            .putString(queuedMessageKey(panel.profile.id), message)
-            .apply()
-        panel.queuedMessageInput?.text?.clear()
-        panel.queuedMessageStatus?.text = "Queued for " + panel.profile.label + " next activation."
-        Toast.makeText(this, "Message queued for " + panel.profile.label + ".", Toast.LENGTH_SHORT).show()
-    }
 
     private fun showBrowserDiagnostics(panel: Panel) {
         val report = InternalBrowserDiagnostics.read(this, panel.profile.id)
