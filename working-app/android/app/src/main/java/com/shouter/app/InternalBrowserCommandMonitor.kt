@@ -41,6 +41,7 @@ internal class InternalBrowserCommandMonitor(
     private var inspectionInFlight = false
     private var inspectionSequence = 0
     private val retryAfterByCommand = mutableMapOf<String, Long>()
+    private val developerRequestLedger = ShouterDeveloperRequestLedger(256)
 
     private val pollRunnable: Runnable = object : Runnable {
         override fun run() {
@@ -89,6 +90,10 @@ internal class InternalBrowserCommandMonitor(
                         .mapNotNull(CommandParser::parse)
                         .distinctBy { it.id }
                         .toList()
+                    // Developer requests are parsed independently and only on approved AI origins.
+                    val developerRequests = if (isDeveloperOrigin(page.url)) {
+                        ShouterDeveloperProtocol.parseRequests(page.visibleText)
+                    } else emptyList()
                     val now = System.currentTimeMillis()
                     if (contextRecoveryStartedAt != 0L && contextRecoveryClickConfirmed) {
                         val originalConversationId = conversationId(contextRecoveryOriginalUrl)
@@ -314,20 +319,25 @@ internal class InternalBrowserCommandMonitor(
                             publishStatus("New Chat recovery could not be confirmed. No command was sent.")
                         }
                     } else {
-                        val command = parsed.firstOrNull { candidate ->
-                            !isHandledOrInFlight(candidate.id) &&
-                                retryAfter(candidate.id) <= now
-                        }
-                        if (command != null) {
-                            record("DETECTED", "${command.type} UUID=${command.id} URL=${safeUrl(page.url)}")
-                            handle(command, page)
-                        } else if (pollCount++ % SCAN_LOG_EVERY == 0) {
-                            val markerLines = page.visibleText.lineSequence()
-                                .count { it.contains("Shouter-", ignoreCase = true) }
-                            record(
-                                "SCAN",
-                                "No new command · parsed=${parsed.size} markerLines=$markerLines chars=${page.visibleText.length} URL=${safeUrl(page.url)}"
-                            )
+                        val developerRequest = developerRequests.firstOrNull()
+                        if (developerRequest != null) {
+                            handleDeveloperRequest(developerRequest, page)
+                        } else {
+                            val command = parsed.firstOrNull { candidate ->
+                                !isHandledOrInFlight(candidate.id) &&
+                                    retryAfter(candidate.id) <= now
+                            }
+                            if (command != null) {
+                                record("DETECTED", "${command.type} UUID=${command.id} URL=${safeUrl(page.url)}")
+                                handle(command, page)
+                            } else if (pollCount++ % SCAN_LOG_EVERY == 0) {
+                                val markerLines = page.visibleText.lineSequence()
+                                    .count { it.contains("Shouter-", ignoreCase = true) }
+                                record(
+                                    "SCAN",
+                                    "No new command · parsed=${parsed.size} markerLines=$markerLines chars=${page.visibleText.length} URL=${safeUrl(page.url)}"
+                                )
+                            }
                         }
                     }
                 }
