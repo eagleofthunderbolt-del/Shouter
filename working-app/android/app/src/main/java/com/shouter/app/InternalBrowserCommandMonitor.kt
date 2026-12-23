@@ -499,7 +499,7 @@ internal class InternalBrowserCommandMonitor(
         const val INSERT_RETRY_BACKOFF_MS = 8_000L
         const val CONTEXT_RECOVERY_TIMEOUT_MS = 45_000L
         const val NEW_CHAT_LOOKUP_BACKOFF_MS = 5_000L
-        val NEW_CHAT_LABELS = setOf("new chat", "start new chat", "start a new chat")
+        val NEW_CHAT_LABELS = setOf("new chat")
         val CONTEXT_LIMIT_PHRASES = listOf(
             "context window full",
             "context window limit",
