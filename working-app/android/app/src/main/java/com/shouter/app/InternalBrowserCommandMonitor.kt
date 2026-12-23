@@ -63,44 +63,25 @@ internal class InternalBrowserCommandMonitor(
                             }
                         }
                         if (!contextRecoveryFailed && contextRecoveryStartedAt == 0L && now >= contextNewChatLookupAfter) {
-                            val newChatCandidates = page.controls.mapNotNull { control ->
-                                if (!control.enabled ||
-                                    (control.tag != "button" && control.role !in setOf("button", "menuitem", "link") && control.tag != "a")
-                                ) return@mapNotNull null
-                                val label = normalizeLabel(control.label + " " + control.placeholder)
-                                val score = when {
-                                    label == "new chat" || label == "start new chat" ||
-                                        label == "start a new chat" -> 100
-                                    label.contains("new chat") -> 90
-                                    label.contains("new conversation") -> 85
-                                    label.contains("start new") || label.contains("start a new") -> 80
-                                    label.contains("new thread") || label.contains("new session") -> 70
-                                    else -> 0
-                                }
-                                if (score == 0) null else control to score
+                            // Select by the button's own explicit label inside the context panel.
+                            // Do not infer identity from vertical position or the separate global action.
+                            val panelNewChatCandidates = page.controls.filter { control ->
+                                control.enabled &&
+                                    (control.tag == "button" || control.role in setOf("button", "menuitem", "link") || control.tag == "a") &&
+                                    control.inContextPanel &&
+                                    normalizeLabel(control.label) in NEW_CHAT_LABELS
                             }
-                            val bestScore = newChatCandidates.maxOfOrNull { it.second } ?: 0
-                            val bestCandidates = newChatCandidates.filter { it.second == bestScore }
-                            val newChat = bestCandidates.singleOrNull()?.first
+                            val newChat = panelNewChatCandidates.singleOrNull()
                             if (newChat == null) {
-                                val visibleActions = page.controls
-                                    .filter { control ->
-                                        control.enabled &&
-                                            (control.tag == "button" || control.role in setOf("button", "menuitem", "link") || control.tag == "a")
-                                    }
-                                    .take(16)
-                                    .joinToString(" | ") { control ->
-                                        "${control.tag}/${control.role}:${normalizeLabel(control.label).take(48)}"
-                                    }
                                 record(
                                     "CONTEXT",
-                                    "Context limit detected, but no unique visible New Chat control was found · action labels=${visibleActions.ifBlank { "none" }}"
+                                    "Context limit detected, but no uniquely labelled New Chat button was identified inside the context panel · matches=${panelNewChatCandidates.size}"
                                 )
                                 contextNewChatLookupAfter = now + NEW_CHAT_LOOKUP_BACKOFF_MS
-                                onStatus("Context window is full, but the New Chat control could not be identified.")
+                                onStatus("Context window is full, but the New Chat control inside its panel could not be identified.")
                             } else {
                                 contextRecoveryStartedAt = now
-                                record("CONTEXT", "Context limit detected; clicking visible New Chat control")
+                                record("CONTEXT", "Context limit detected; clicking the explicitly labelled New Chat button")
                                 BrowserAutomationEngine.click(webView, newChat.selector) { clicked ->
                                     if (!clicked) {
                                         contextRecoveryStartedAt = 0L
@@ -518,7 +499,7 @@ internal class InternalBrowserCommandMonitor(
         const val INSERT_RETRY_BACKOFF_MS = 8_000L
         const val CONTEXT_RECOVERY_TIMEOUT_MS = 45_000L
         const val NEW_CHAT_LOOKUP_BACKOFF_MS = 5_000L
-        val NEW_CHAT_LABELS = setOf("new chat", "start new chat", "start a new chat")
+        val NEW_CHAT_LABELS = setOf("new chat")
         val CONTEXT_LIMIT_PHRASES = listOf(
             "context window full",
             "context window limit",

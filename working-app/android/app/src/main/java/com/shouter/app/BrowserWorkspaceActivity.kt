@@ -733,14 +733,23 @@ class BrowserWorkspaceActivity : Activity() {
                 page.addView(text("No visible buttons, links or input fields were detected.", 12f, mutedColor), matchWrap())
             } else {
                 model.controls.forEachIndexed { index, control ->
-                    val label = control.label.ifBlank { control.placeholder }
+                    val rawLabel = control.label.ifBlank { control.placeholder }
                         .ifBlank { "${control.tag.uppercase()} element ${index + 1}" }
+                    // In the inspector only, reserve "New Chat" for the context-window action.
+                    // The separate upper-left/global action is presented as "New Conversation".
+                    val label = if (!control.inContextPanel &&
+                        rawLabel.trim().equals("New Chat", ignoreCase = true)
+                    ) "New Conversation" else rawLabel
                     val row = LinearLayout(this).apply {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
                         setPadding(0, dp(5), 0, dp(5))
                     }
                     row.addView(text(label.take(90), 12f, textColor), LinearLayout.LayoutParams(0, -2, 1f))
+                    if (control.inContextPanel) {
+                        row.addView(text("CONTEXT PANEL", 9f, accentColor, true),
+                            LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
+                    }
                     val actionLabel = if (control.editable) "Fill" else "Click"
                     val action = actionButton(actionLabel, control.enabled) {
                         if (!control.enabled) {
