@@ -252,15 +252,13 @@ internal object BrowserAutomationEngine {
         webView: WebView,
         selector: String,
         value: String,
+        preferVisibleMatch: Boolean = false,
         callback: (TextEntryResult) -> Unit
     ) {
         val quotedSelector = JSONObject.quote(selector)
         val quotedValue = JSONObject.quote(value)
-        val script = """
-            (function() {
-              const fail = (reason) => 'fail:' + reason;
-              // The selector can match hidden duplicate composers after a new chat.
-              // Use the first matching composer that is actually visible.
+        val targetResolution = if (preferVisibleMatch) {
+            """
               const matches = Array.from(document.querySelectorAll($quotedSelector));
               if (matches.length === 0) return fail('target_missing_or_stale');
               const el = matches.find(candidate => {
@@ -272,6 +270,17 @@ internal object BrowserAutomationEngine {
                   Number(style.opacity || 1) > 0 && rect.width > 0 && rect.height > 0;
               });
               if (!el) return fail('target_not_visible');
+            """.trimIndent()
+        } else {
+            "const el = document.querySelector($quotedSelector);"
+        }
+        val script = """
+            (function() {
+              const fail = (reason) => 'fail:' + reason;
+              $targetResolution
+              if (!el) return fail('target_missing_or_stale');
+              if (el.disabled || el.getAttribute('aria-disabled') === 'true') return fail('target_disabled');
+              if (el.getClientRects().length === 0) return fail('target_not_visible');
 
               const expected = $quotedValue;
               const normalize = (text) => (text || '').replace(/\s+/g, ' ').trim();
