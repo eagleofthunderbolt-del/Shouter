@@ -63,6 +63,9 @@ internal class InternalBrowserCommandMonitor(
                     val now = System.currentTimeMillis()
                     val continuationBannerConfirmed =
                         contextRecoveryStartedAt != 0L && isContinuationBanner(page.visibleText)
+                    if (!isContextLimitNotice(page.visibleText) && !hasContextPanelNewChat(page)) {
+                        lastContextDebugLogged = ""
+                    }
                     if ((isContextLimitNotice(page.visibleText) || hasContextPanelNewChat(page)) &&
                         !continuationBannerConfirmed) {
                         if (pendingContextCommand == null) {
