@@ -164,7 +164,7 @@ internal object BrowserAutomationEngine {
             const phrase = /context window|maximum context|maximum length|conversation.{0,35}(too long|limit)|chat.{0,25}(too long|limit)|start a new chat|context.{0,25}(full|exceeded)/i;
             const notice = Array.from(document.querySelectorAll('aside,[role="alert"],[role="status"]'))
               .filter(visible)
-              .map(el => ({ el, text: (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim() }))
+              .map(el => ({ el, text: (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim() }))
               .filter(x => x.text.length >= 12 && x.text.length <= 1800 && phrase.test(x.text))
               .sort((a, b) => a.text.length - b.text.length)[0];
             if (!notice) return 'context_notice_element=not_found';
@@ -182,7 +182,7 @@ internal object BrowserAutomationEngine {
                 const label = [
                   el.getAttribute('aria-label'), el.getAttribute('title'),
                   el.innerText, el.value, el.textContent
-                ].filter(Boolean).join(' ').replace(/\\s+/g, ' ').trim().slice(0, 120);
+                ].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim().slice(0, 120);
                 const r = el.getBoundingClientRect();
                 lines.push('ACTION tag=' + el.tagName.toLowerCase() +
                   ' role=' + (el.getAttribute('role') || '') +
@@ -198,7 +198,7 @@ internal object BrowserAutomationEngine {
                   ' rect=' + [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)].join(','));
               }
             }
-            return lines.join('\\n').slice(0, 6500);
+            return lines.join('\n').slice(0, 6500);
           })();
           return JSON.stringify({
             title: document.title || '',
