@@ -15,7 +15,8 @@ internal data class BrowserControl(
     val enabled: Boolean,
     val editable: Boolean,
     val contentEditable: Boolean,
-    val href: String
+    val href: String,
+    val top: Double
 )
 
 internal data class BrowserPageModel(
@@ -81,7 +82,8 @@ internal object BrowserAutomationEngine {
               editable: el.isContentEditable || el.tagName === 'INPUT' ||
                 el.tagName === 'TEXTAREA' || el.getAttribute('role') === 'textbox',
               contentEditable: !!el.isContentEditable,
-              href: el.href || ''
+              href: el.href || '',
+              top: el.getBoundingClientRect().top
             }));
           return JSON.stringify({
             title: document.title || '',
@@ -236,7 +238,8 @@ internal object BrowserAutomationEngine {
                             enabled = item.optBoolean("enabled", false),
                             editable = item.optBoolean("editable", false),
                             contentEditable = item.optBoolean("contentEditable", false),
-                            href = item.optString("href")
+                            href = item.optString("href"),
+                            top = item.optDouble("top", Double.MAX_VALUE)
                         )
                     )
                 }
