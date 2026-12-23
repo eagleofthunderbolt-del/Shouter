@@ -34,6 +34,17 @@ class ShouterDeveloperProtocolTest {
         assertNull(CommandParser.parse("//Shouter-Dev id=$id command=full_status"))
     }
 
+    @Test fun selectsNextUnreservedRequestInsteadOfStallingOnOldMarker() {
+        val firstId = "90e60ee9-a943-445d-ac33-9f9aaa02f0d4"
+        val secondId = "90e60ee9-a943-445d-ac33-9f9aaa02f0d5"
+        val requests = ShouterDeveloperProtocol.parseRequests(
+            "//Shouter-Dev id=$firstId command=full_status\\n" +
+                "//Shouter-Dev id=$secondId command=inspect_memory"
+        )
+        val next = ShouterDeveloperProtocol.firstUnreserved(requests, setOf(firstId))
+        assertEquals(secondId, next?.id)
+    }
+
     @Test fun responseIsBoundedJsonAndKeepsRequestCorrelation() {
         val request = ShouterDeveloperProtocol.Request(
             "90e60ee9-a943-445d-ac33-9f9aaa02f0d4",
