@@ -16,6 +16,7 @@ import android.webkit.WebView
  * and command monitors are not disrupted.
  */
 internal object ShouterMemoryPressureManager {
+    const val PREF_ENABLED = "memory_pressure_manager_enabled"
     private const val CACHE_TRIM_COOLDOWN_MS = 60_000L
     private val lock = Any()
     private var lastCacheTrimAtMs = 0L
@@ -68,9 +69,18 @@ internal object ShouterMemoryPressureManager {
             append("appHeapMaxMb=${toMb(runtime.maxMemory())}")
         }
 
+        val enabled = appContext.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
+            .getBoolean(PREF_ENABLED, true)
         profileIds.distinct().forEach { profileId ->
-            InternalBrowserDiagnostics.record(appContext, profileId, stage, detail)
+            InternalBrowserDiagnostics.record(
+                appContext,
+                profileId,
+                stage,
+                detail + if (enabled) " managerEnabled=true" else " managerEnabled=false"
+            )
         }
+
+        if (!enabled) return
 
         // Moderate signals are recorded but do not trigger cache work. At high
         // or critical pressure, release only Shouter's disposable WebView cache.
