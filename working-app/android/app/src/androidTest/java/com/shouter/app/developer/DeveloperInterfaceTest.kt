@@ -171,8 +171,14 @@ class DeveloperInterfaceTest {
         val lines = ShouterDiagnostics.read(context).lineSequence()
             .filter(String::isNotBlank).toList().takeLast(80)
         put("entry_count", lines.size)
-        put("entries", JSONArray(lines.map { it.take(500) }))
-        put("note", "Only the existing bounded diagnostics are returned; chat content and activation text are not read.")
+        // Do not export diagnostic detail fields, which can include URLs or command metadata.
+        val stages = JSONArray(lines.takeLast(40).map { line ->
+            val parts = line.split(" | ", limit = 3)
+            (parts.getOrNull(0).orEmpty() + " | " + parts.getOrNull(1).orEmpty()).take(120)
+        })
+        put("recent_stages", stages)
+        put("chat_content_included", false)
+        put("note", "Only timestamps and diagnostic stage names are returned; details and chat content are excluded.")
     }
 
     private fun runSelfTest() = JSONObject().apply {
