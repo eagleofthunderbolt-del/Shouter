@@ -131,7 +131,7 @@ internal object BrowserAutomationEngine {
               const rect = el.getBoundingClientRect();
               const label = [el.getAttribute('aria-label'), el.getAttribute('placeholder'),
                 el.getAttribute('title'), el.getAttribute('data-testid')]
-                .filter(Boolean).join(' ').replace(/\\s+/g, ' ').trim().slice(0, 120);
+                .filter(Boolean).join(' ').replace(/\s+/g, ' ').trim().slice(0, 120);
               const visible = !!el.isConnected && style.display !== 'none' &&
                 style.visibility !== 'hidden' && Number(style.opacity || 1) > 0 &&
                 rect.width > 0 && rect.height > 0;
@@ -147,7 +147,7 @@ internal object BrowserAutomationEngine {
               'document_ready_state=' + document.readyState,
               'document_visibility=' + document.visibilityState,
               'aria_busy_count=' + document.querySelectorAll('[aria-busy="true"]').length,
-              ...rows].join('\\n').slice(0, 3600);
+              ...rows].join('\n').slice(0, 3600);
           })();
           const documentReadyState = document.readyState || 'unknown';
           const pageBusy = document.readyState !== 'complete' ||
