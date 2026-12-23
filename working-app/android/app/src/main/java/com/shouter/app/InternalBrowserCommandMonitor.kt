@@ -514,7 +514,9 @@ internal class InternalBrowserCommandMonitor(
                         control.type.trim().lowercase() == "submit")
             }
             if (sendCandidates.size != 1) {
-                val generating = refreshed.controls.any { control ->
+                val isChatGPT = android.net.Uri.parse(refreshed.url).host
+                    ?.endsWith("chatgpt.com", ignoreCase = true) == true
+                val generating = isChatGPT && refreshed.controls.any { control ->
                     control.enabled &&
                         (control.tag == "button" || control.role == "button") &&
                         normalizeLabel(control.label) in setOf("stop", "stop generating")
