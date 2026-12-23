@@ -98,6 +98,8 @@ jobs:
           gradle-version: "8.9"
       - name: Run Android 12 tablet-profile instrumentation tests
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 31
           target: google_apis
