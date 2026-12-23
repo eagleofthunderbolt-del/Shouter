@@ -161,14 +161,17 @@ internal class InternalBrowserCommandMonitor(
                                     "CONTEXT",
                                     "New Chat selection failed · context candidates=${panelNewChatCandidates.size} · total controls=${page.controls.size} · labelled New Chat controls=${page.controls.count { normalizeLabel(it.label + " " + it.placeholder).contains("new chat") }}"
                                 )
-                                val controlAudit = page.controls
-                                    .filter { it.tag == "button" || it.role.isNotBlank() || it.label.isNotBlank() }
-                                    .take(45)
-                                    .joinToString("\n") { control ->
-                                        val labelMatch = normalizeLabel(control.label + " " + control.placeholder).contains("new chat")
-                                        "CONTROL tag=${control.tag} role=${control.role} enabled=${control.enabled} inPanel=${control.inContextPanel} newChatLabel=$labelMatch label=${control.label.take(100)} selector=${control.selector.take(160)}"
-                                    }
-                                val diagnostic = (page.contextDebug + "\nCONTROL_AUDIT\n" + controlAudit).take(8500)
+                                val labelledNewChatControls = page.controls.withIndex().filter { (_, control) ->
+                                    normalizeLabel(control.label + " " + control.placeholder).contains("new chat")
+                                }
+                                val controlAudit = labelledNewChatControls.joinToString("\n") { (index, control) ->
+                                    "NEW_CHAT_CANDIDATE index=$index tag=${control.tag} role=${control.role} enabled=${control.enabled} editable=${control.editable} inPanel=${control.inContextPanel} label=${control.label.take(120)} placeholder=${control.placeholder.take(120)} selector=${control.selector.take(220)}"
+                                }.ifBlank { "NEW_CHAT_CANDIDATES none" }
+                                val diagnostic = (
+                                    page.contextDebug +
+                                        "\nNEW_CHAT_CANDIDATE_AUDIT count=${labelledNewChatControls.size} panelEligible=${panelNewChatCandidates.size}" +
+                                        "\nCONTROL_AUDIT\n" + controlAudit
+                                    ).take(8500)
                                 if (diagnostic != lastContextDebugLogged) {
                                     record("CONTEXT_DOM", diagnostic)
                                     lastContextDebugLogged = diagnostic
