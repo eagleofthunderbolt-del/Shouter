@@ -78,11 +78,8 @@ internal class InternalBrowserCommandMonitor(
                             // Do not infer identity from vertical position or the separate global action.
                             val panelNewChatCandidates = page.controls.filter { control ->
                                 control.enabled &&
-                                    (control.tag == "button" || control.role in setOf("button", "menuitem", "link") || control.tag == "a") &&
                                     control.inContextPanel &&
-                                    (normalizeLabel(control.label).contains("new chat") ||
-                                     normalizeLabel(control.label).contains("new conversation") ||
-                                     normalizeLabel(control.label).contains("start new"))
+                                    normalizeLabel(control.label + " " + control.placeholder).contains("new chat")
                             }
                             val newChat = panelNewChatCandidates.singleOrNull()
                             if (newChat == null) {
@@ -397,9 +394,7 @@ internal class InternalBrowserCommandMonitor(
     private fun hasContextPanelNewChat(page: BrowserPageModel): Boolean =
         page.controls.any { control ->
             control.enabled && control.inContextPanel &&
-                (normalizeLabel(control.label + " " + control.placeholder).contains("new chat") ||
-             normalizeLabel(control.label + " " + control.placeholder).contains("new conversation") ||
-             normalizeLabel(control.label + " " + control.placeholder).contains("start new"))
+                normalizeLabel(control.label + " " + control.placeholder).contains("new chat")
         }
 
     private fun isContextLimitNotice(text: String): Boolean {
