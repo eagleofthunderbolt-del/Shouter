@@ -41,8 +41,6 @@ internal class InternalBrowserCommandMonitor(
     private var inspectionInFlight = false
     private var inspectionSequence = 0
     private val retryAfterByCommand = mutableMapOf<String, Long>()
-    private val developerRequestLedger = ShouterDeveloperRequestLedger(256)
-    private val DEV_REQUEST_IDS_KEY = "developer_request_ids"
 
     private val pollRunnable: Runnable = object : Runnable {
         override fun run() {
@@ -91,10 +89,6 @@ internal class InternalBrowserCommandMonitor(
                         .mapNotNull(CommandParser::parse)
                         .distinctBy { it.id }
                         .toList()
-                    // Developer requests are parsed independently and only on approved AI origins.
-                    val developerRequests = if (isDeveloperOrigin(page.url)) {
-                        ShouterDeveloperProtocol.parseRequests(page.visibleText)
-                    } else emptyList()
                     val now = System.currentTimeMillis()
                     if (contextRecoveryStartedAt != 0L && contextRecoveryClickConfirmed) {
                         val originalConversationId = conversationId(contextRecoveryOriginalUrl)
@@ -323,29 +317,15 @@ internal class InternalBrowserCommandMonitor(
                             publishStatus("New Chat recovery could not be confirmed. No command was sent.")
                         }
                     } else {
-                        val reservedDeveloperIds = prefs.getStringSet(DEV_REQUEST_IDS_KEY, emptySet()).orEmpty()
-                        val developerRequest = ShouterDeveloperProtocol.firstUnreserved(
-                            developerRequests,
-                            reservedDeveloperIds
-                        )
-                        if (developerRequest != null) {
-                            handleDeveloperRequest(developerRequest, page)
-                        } else {
-                            val command = parsed.firstOrNull { candidate ->
-                                !isHandledOrInFlight(candidate.id) &&
-                                    retryAfter(candidate.id) <= now
-                            }
-                            if (command != null) {
-                                record("DETECTED", "${command.type} UUID=${command.id} URL=${safeUrl(page.url)}")
-                                handle(command, page)
-                            } else if (pollCount++ % SCAN_LOG_EVERY == 0) {
-                                val markerLines = page.visibleText.lineSequence()
-                                    .count { it.contains("Shouter-", ignoreCase = true) }
-                                record(
-                                    "SCAN",
-                                    "No new command · parsed=${parsed.size} markerLines=$markerLines chars=${page.visibleText.length} URL=${safeUrl(page.url)}"
-                                )
-                            }
+                        val command = parsed.firstOrNull { candidate ->
+                            !isHandledOrInFlight(candidate.id) && retryAfter(candidate.id) <= now
+                        }
+                        if (command != null) {
+                            record("DETECTED", command.type.toString() + " UUID=" + command.id + " URL=" + safeUrl(page.url))
+                            handle(command, page)
+                        } else if (pollCount++ % SCAN_LOG_EVERY == 0) {
+                            val markerLines = page.visibleText.lineSequence().count { it.contains("Shouter-", ignoreCase = true) }
+                            record("SCAN", "No new command · parsed=" + parsed.size + " markerLines=" + markerLines + " chars=" + page.visibleText.length + " URL=" + safeUrl(page.url))
                         }
                     }
                 }
@@ -664,118 +644,7 @@ internal class InternalBrowserCommandMonitor(
         }
     }
 
-    /**
-     * The Shouter GPT conversation is the user's control surface, not an AI
-     * target. Never parse commands or run page automation inside that page.
-     */
-    private fun isDeveloperOrigin(rawUrl: String): Boolean {
-        val uri = runCatching { android.net.Uri.parse(rawUrl) }.getOrNull() ?: return false
-        if (!uri.scheme.equals("https", ignoreCase = true)) return false
-        if (uri.port != -1 && uri.port != 443) return false
-        if (!uri.userInfo.isNullOrBlank()) return false
-        val host = uri.host?.lowercase() ?: return false
-        val allowedHosts = setOf(
-            "chatgpt.com", "claude.ai", "gemini.google.com", "copilot.microsoft.com",
-            "chat.deepseek.com", "perplexity.ai", "grok.com", "chat.mistral.ai",
-            "chat.qwen.ai", "kimi.com", "meta.ai", "poe.com"
-        )
-        return allowedHosts.any { host == it || host.endsWith(".$it") }
-    }
-
-    /** Developer channel is read-only except for returning its diagnostic response to the same AI chat. */
-    private fun handleDeveloperRequest(request: ShouterDeveloperProtocol.Request, page: BrowserPageModel) {
-        if (!isDeveloperOrigin(page.url)) return
-        if (!reserveDeveloperRequest(request.id)) {
-            record("DEV_DUPLICATE", "Developer request UUID already reserved; no action repeated · UUID=${request.id}")
-            return
-        }
-
-        val (status, data) = ShouterDeveloperDiagnostics.inspect(context, browserId, page, request.command)
-        val response = ShouterDeveloperProtocol.responseJson(request, status, data)
-        val composerCandidates = page.controls.filter { control ->
-            control.enabled && control.editable &&
-                (control.label + " " + control.placeholder).lowercase().let { description ->
-                    description.contains("message") || description.contains("prompt") ||
-                        description.contains("chat") || description.contains("reply") || description.contains("ask")
-                }
-        }
-        if (composerCandidates.size != 1) {
-            val failure = ShouterDeveloperProtocol.responseJson(
-                request,
-                ShouterDeveloperProtocol.Status.UNKNOWN,
-                mapOf("reason" to "A unique live composer was not identified; no response was inserted.")
-            )
-            developerRequestLedger.complete(request.id, failure)
-            record("DEV_COMPOSER", "Developer response blocked; composer candidates=${composerCandidates.size} · UUID=${request.id}")
-            publishStatus("Developer diagnostic captured, but its response was not sent because the composer was not unique.")
-            return
-        }
-
-        record("DEV_REQUEST", "${request.command.wireName} UUID=${request.id} host=${android.net.Uri.parse(page.url).host}")
-        BrowserAutomationEngine.enterText(
-            webView,
-            composerCandidates.single().selector,
-            response,
-            preferVisibleMatch = true
-        ) { result ->
-            if (!result.inserted) {
-                val failure = ShouterDeveloperProtocol.responseJson(
-                    request,
-                    ShouterDeveloperProtocol.Status.FAIL,
-                    mapOf("reason" to "Response insertion failed: ${result.reason}")
-                )
-                developerRequestLedger.complete(request.id, failure)
-                record("DEV_INSERT", "Developer response insertion failed · reason=${result.reason} · UUID=${request.id}")
-                publishStatus("Developer response could not be inserted (${result.reason}).")
-                return@enterText
-            }
-
-            savePendingSend(request.id, page.url, response)
-            record("DEV_INSERT", "Bounded diagnostic response inserted · UUID=${request.id}")
-            handler.postDelayed({
-                if (!active) {
-                    developerRequestLedger.complete(
-                        request.id,
-                        ShouterDeveloperProtocol.responseJson(
-                            request,
-                            ShouterDeveloperProtocol.Status.UNKNOWN,
-                            mapOf("reason" to "Internal browser became inactive before Send verification.")
-                        )
-                    )
-                    return@postDelayed
-                }
-                attemptSend(request.id, page.url, { sent ->
-                    val finalResponse = if (sent) response else ShouterDeveloperProtocol.responseJson(
-                        request,
-                        ShouterDeveloperProtocol.Status.FAIL,
-                        mapOf(
-                            "response_inserted" to "true",
-                            "send_confirmed" to "false",
-                            "reason" to "The existing Send verification did not confirm submission."
-                        )
-                    )
-                    developerRequestLedger.complete(request.id, finalResponse)
-                    record(
-                        "DEV_RESPONSE",
-                        "Developer response submission ${if (sent) "confirmed" else "not confirmed"} · UUID=${request.id}"
-                    )
-                })
-            }, SEND_REFRESH_DELAY_MS)
-        }
-    }
-
-    /** Persist UUID reservation so Activity/process recreation cannot replay a developer request. */
-    private fun reserveDeveloperRequest(requestId: String): Boolean {
-        synchronized(prefs) {
-            val stored = prefs.getStringSet(DEV_REQUEST_IDS_KEY, emptySet()).orEmpty()
-            if (requestId in stored) return false
-            val updated = LinkedHashSet(stored)
-            updated.add(requestId)
-            while (updated.size > 256) updated.remove(updated.first())
-            prefs.edit().putStringSet(DEV_REQUEST_IDS_KEY, updated).apply()
-        }
-        return developerRequestLedger.reserve(requestId)
-    }
+    /** Developer diagnostics are exposed only through Android instrumentation, never page text. */
 
     private fun isShouterControlConversation(rawUrl: String): Boolean = try {
         android.net.Uri.parse(rawUrl).pathSegments.any { segment ->
