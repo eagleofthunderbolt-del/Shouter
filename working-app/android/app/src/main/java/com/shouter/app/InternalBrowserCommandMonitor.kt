@@ -30,8 +30,13 @@ internal class InternalBrowserCommandMonitor(
     private var shouterControlPageLogged = false
     private var contextNewChatLookupAfter = 0L
     private var lastContextDebugLogged = ""
+    private var contextRecoveryBannerConfirmed = false
+    private var lastRecoveryReadinessLogged = ""
     private var pendingContextCommand: ShouterCommand? = null
     private var activeCommand: ShouterCommand? = null
+    private var backgrounded = false
+    private var inspectionInFlight = false
+    private var inspectionSequence = 0
     private val retryAfterByCommand = mutableMapOf<String, Long>()
 
     private val pollRunnable: Runnable = object : Runnable {
@@ -42,7 +47,15 @@ internal class InternalBrowserCommandMonitor(
                 stop()
                 return
             }
+            if (inspectionInFlight) {
+                handler.postDelayed(this, currentPollIntervalMs())
+                return
+            }
+            inspectionInFlight = true
+            val inspectionToken = ++inspectionSequence
             BrowserAutomationEngine.inspect(webView) { page ->
+                if (inspectionToken != inspectionSequence) return@inspect
+                inspectionInFlight = false
                 if (!active) return@inspect
                 if (page != null && isShouterControlConversation(page.url) &&
                     contextRecoveryStartedAt == 0L &&
@@ -74,8 +87,11 @@ internal class InternalBrowserCommandMonitor(
                         .distinctBy { it.id }
                         .toList()
                     val now = System.currentTimeMillis()
+                    if (contextRecoveryStartedAt != 0L && isContinuationBanner(page.visibleText)) {
+                        contextRecoveryBannerConfirmed = true
+                    }
                     val continuationBannerConfirmed =
-                        contextRecoveryStartedAt != 0L && isContinuationBanner(page.visibleText)
+                        contextRecoveryStartedAt != 0L && contextRecoveryBannerConfirmed
                     if (!isContextLimitNotice(page.visibleText) && !hasContextPanelNewChat(page)) {
                         lastContextDebugLogged = ""
                     }
@@ -84,10 +100,18 @@ internal class InternalBrowserCommandMonitor(
                         if (pendingContextCommand == null) {
                             // Context recovery outranks page classification. Preserve
                             // the accepted command if its activation text is still pending.
-                            pendingContextCommand = activeCommand?.takeIf {
-                                pendingSendUrl(it.id) != null
+                            pendingContextCommand = activeCommand?.takeUnless {
+                                isHandled(it.id)
                             } ?: parsed.firstOrNull { candidate ->
                                 !isHandledOrInFlight(candidate.id)
+                            }
+                            if (pendingContextCommand == null) {
+                                activeCommand?.takeIf { isHandled(it.id) }?.let { completed ->
+                                    record(
+                                        "CONTEXT",
+                                        "Context limit appeared after command UUID=${completed.id} was already submitted; no duplicate reinsertion will be attempted"
+                                    )
+                                }
                             }
                         }
                         if (!contextRecoveryFailed && contextRecoveryStartedAt == 0L && now >= contextNewChatLookupAfter) {
@@ -120,10 +144,14 @@ internal class InternalBrowserCommandMonitor(
                                 publishStatus("Context window is full, but the New Chat control inside its panel could not be identified.")
                             } else {
                                 contextRecoveryStartedAt = now
+                                contextRecoveryBannerConfirmed = false
+                                lastRecoveryReadinessLogged = ""
                                 record("CONTEXT", "Context limit detected; clicking the explicitly labelled New Chat button")
                                 BrowserAutomationEngine.clickContextNewChat(webView) { clicked ->
                                     if (!clicked) {
                                         contextRecoveryStartedAt = 0L
+                                        contextRecoveryBannerConfirmed = false
+                                        lastRecoveryReadinessLogged = ""
                                         contextNewChatLookupAfter = System.currentTimeMillis() + NEW_CHAT_LOOKUP_BACKOFF_MS
                                     }
                                     record(
@@ -147,27 +175,83 @@ internal class InternalBrowserCommandMonitor(
                     } else if (contextRecoveryFailed) {
                         contextRecoveryFailed = false
                         contextNewChatLookupAfter = 0L
+                        contextRecoveryBannerConfirmed = false
+                        lastRecoveryReadinessLogged = ""
                         pendingContextCommand = null
                     } else if (contextRecoveryStartedAt != 0L) {
                         if (continuationBannerConfirmed) {
-                            // The explicit continuation banner outranks old context-limit
-                            // wording retained in the continued transcript.
-                            record(
-                                "CONTEXT",
-                                "'continued from' banner confirmed; resuming original UUID=${pendingContextCommand?.id ?: "unknown"} · URL=${safeUrl(page.url)} · documentReady=${page.documentReadyState} · pageBusy=${page.pageBusy}"
-                            )
-                            record("COMPOSER_READINESS", "Post-recovery page snapshot · URL=${safeUrl(page.url)} · documentReady=${page.documentReadyState} · pageBusy=${page.pageBusy}\n${page.composerAudit}".take(4200))
-                            contextRecoveryStartedAt = 0L
                             val pending = pendingContextCommand
-                            pendingContextCommand = null
-                            if (pending != null && !isHandledOrInFlight(pending.id)) {
-                                record("DETECTED", "${pending.type} UUID=${pending.id} resumed after New Chat confirmation")
-                                handle(pending, page, afterContextRecovery = true)
+                            if (pending == null) {
+                                record(
+                                    "CONTEXT",
+                                    "'continued from' banner confirmed; active UUID=${activeCommand?.id ?: "none"} was already submitted or no command needs replay. No duplicate insertion."
+                                )
+                                contextRecoveryStartedAt = 0L
+                                contextRecoveryBannerConfirmed = false
+                                lastRecoveryReadinessLogged = ""
+                            } else {
+                                val composerCount = page.controls.count { control ->
+                                    control.enabled && control.editable &&
+                                        (control.label + " " + control.placeholder).lowercase().let { description ->
+                                            description.contains("message") || description.contains("prompt") ||
+                                                description.contains("chat") || description.contains("reply") ||
+                                                description.contains("ask")
+                                        }
+                                }
+                                val readiness = "documentReady=${page.documentReadyState} pageBusy=${page.pageBusy} visibleComposerCandidates=$composerCount"
+                                when {
+                                    isHandled(pending.id) -> {
+                                        record("CONTEXT", "UUID=${pending.id} was already submitted before recovery; refusing duplicate reinsertion")
+                                        contextRecoveryStartedAt = 0L
+                                        contextRecoveryBannerConfirmed = false
+                                        lastRecoveryReadinessLogged = ""
+                                        pendingContextCommand = null
+                                    }
+                                    isInFlight(pending.id) -> {
+                                        if (readiness != lastRecoveryReadinessLogged) {
+                                            record("COMPOSER_READINESS_WAIT", "Waiting for existing UUID=${pending.id} attempt to finish before recovery replay · $readiness")
+                                            lastRecoveryReadinessLogged = readiness
+                                        }
+                                        publishStatus("New Chat continued. Waiting for the existing command attempt to finish.")
+                                    }
+                                    page.pageBusy || composerCount != 1 -> {
+                                        if (readiness != lastRecoveryReadinessLogged) {
+                                            record("COMPOSER_READINESS_WAIT", "Continuation confirmed; waiting for one visible composer · $readiness\\n${page.composerAudit}".take(4200))
+                                            lastRecoveryReadinessLogged = readiness
+                                        }
+                                        publishStatus("New Chat continued. Waiting for the page and composer to become ready.")
+                                    }
+                                    else -> {
+                                        record(
+                                            "CONTEXT",
+                                            "'continued from' banner confirmed; resuming original UUID=${pending.id} · URL=${safeUrl(page.url)} · documentReady=${page.documentReadyState} · pageBusy=${page.pageBusy}"
+                                        )
+                                        record("COMPOSER_READINESS", "Post-recovery composer ready · URL=${safeUrl(page.url)} · $readiness\\n${page.composerAudit}".take(4200))
+                                        contextRecoveryStartedAt = 0L
+                                        contextRecoveryBannerConfirmed = false
+                                        lastRecoveryReadinessLogged = ""
+                                        pendingContextCommand = null
+                                        record("DETECTED", "${pending.type} UUID=${pending.id} resumed after New Chat confirmation")
+                                        handle(pending, page, afterContextRecovery = true)
+                                    }
+                                }
+                                if (contextRecoveryStartedAt != 0L &&
+                                    now - contextRecoveryStartedAt > CONTEXT_RECOVERY_TIMEOUT_MS) {
+                                    record("CONTEXT", "Continuation was confirmed, but the new composer did not become ready before timeout; recovery stopped · UUID=${pending.id}")
+                                    contextRecoveryStartedAt = 0L
+                                    contextRecoveryBannerConfirmed = false
+                                    contextRecoveryFailed = true
+                                    lastRecoveryReadinessLogged = ""
+                                    pendingContextCommand = null
+                                    publishStatus("New Chat continued, but its composer did not become ready. No duplicate command was sent.")
+                                }
                             }
                         } else if (now - contextRecoveryStartedAt > CONTEXT_RECOVERY_TIMEOUT_MS) {
                             record("CONTEXT", "Continuation banner not detected before timeout; recovery stopped")
                             contextRecoveryStartedAt = 0L
+                            contextRecoveryBannerConfirmed = false
                             contextRecoveryFailed = true
+                            lastRecoveryReadinessLogged = ""
                             pendingContextCommand = null
                             publishStatus("New Chat recovery could not be confirmed. No command was sent.")
                         }
@@ -189,7 +273,7 @@ internal class InternalBrowserCommandMonitor(
                         }
                     }
                 }
-                if (active) handler.postDelayed(pollRunnable, POLL_INTERVAL_MS)
+                if (active) handler.postDelayed(pollRunnable, currentPollIntervalMs())
             }
         }
     }
@@ -197,17 +281,38 @@ internal class InternalBrowserCommandMonitor(
     fun start() {
         if (active) return
         active = true
+        inspectionSequence += 1
+        inspectionInFlight = false
         pollCount = 0
         record("MONITOR", "Started · URL=${safeUrl(webView.url.orEmpty())}")
         handler.removeCallbacks(pollRunnable)
         handler.post(pollRunnable)
     }
 
+    fun setBackgrounded(value: Boolean) {
+        if (backgrounded == value) return
+        backgrounded = value
+        record(
+            "MONITOR_POLL_MODE",
+            if (value) "Background polling interval=${BACKGROUND_POLL_INTERVAL_MS}ms"
+            else "Foreground polling interval=${POLL_INTERVAL_MS}ms"
+        )
+        handler.removeCallbacks(pollRunnable)
+        if (active && !inspectionInFlight) {
+            handler.postDelayed(pollRunnable, currentPollIntervalMs())
+        }
+    }
+
     fun stop() {
         active = false
+        inspectionSequence += 1
+        inspectionInFlight = false
         handler.removeCallbacks(pollRunnable)
         record("MONITOR", "Stopped · URL=${safeUrl(webView.url.orEmpty())}")
     }
+
+    private fun currentPollIntervalMs(): Long =
+        if (backgrounded) BACKGROUND_POLL_INTERVAL_MS else POLL_INTERVAL_MS
 
     private fun handle(command: ShouterCommand, page: BrowserPageModel, afterContextRecovery: Boolean = false) {
         if (!reserve(command.id)) {
@@ -513,13 +618,17 @@ internal class InternalBrowserCommandMonitor(
         prefs.edit().remove(RETRY_AFTER_PREFIX + id).apply()
     }
 
-    private fun isHandledOrInFlight(id: String): Boolean = synchronized(HANDLED_LOCK) {
-        if (id in readIds(HANDLED_IDS_KEY)) return@synchronized true
-        val now = System.currentTimeMillis()
-        val inFlight = readInFlight().filterValues { now - it < IN_FLIGHT_TTL_MS }
-        if (id in inFlight) return@synchronized true
-        false
+    private fun isHandled(id: String): Boolean = synchronized(HANDLED_LOCK) {
+        id in readIds(HANDLED_IDS_KEY)
     }
+
+    private fun isInFlight(id: String): Boolean = synchronized(HANDLED_LOCK) {
+        val now = System.currentTimeMillis()
+        readInFlight()[id]?.let { now - it < IN_FLIGHT_TTL_MS } == true
+    }
+
+    private fun isHandledOrInFlight(id: String): Boolean =
+        isHandled(id) || isInFlight(id)
 
     private fun reserve(id: String): Boolean = synchronized(HANDLED_LOCK) {
         val handled = readIds(HANDLED_IDS_KEY)
@@ -646,6 +755,7 @@ internal class InternalBrowserCommandMonitor(
 
     private companion object {
         const val POLL_INTERVAL_MS = 1_500L
+        const val BACKGROUND_POLL_INTERVAL_MS = 5_000L
         const val SCAN_LOG_EVERY = 10
         const val SEND_REFRESH_DELAY_MS = 700L
         const val INSERT_RETRY_BACKOFF_MS = 8_000L
