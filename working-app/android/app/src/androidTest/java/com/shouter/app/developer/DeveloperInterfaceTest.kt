@@ -49,7 +49,11 @@ class DeveloperInterfaceTest {
             putString("shouter_result", result.toString())
         })
 
+        assertEquals(requestId, result.optString("request_id"))
         assertEquals("Unsupported developer command: $command", true, result.optString("status") != "ERROR")
+        if (command == "run_self_test") {
+            assertEquals("PASS", result.optJSONObject("data")?.optString("result"))
+        }
         assertTrue("Developer response exceeded 32 KB", result.toString().length <= MAX_RESPONSE_CHARS)
     }
 
