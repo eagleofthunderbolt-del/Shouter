@@ -2,9 +2,11 @@ package com.shouter.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
@@ -13,6 +15,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
 import android.view.inputmethod.EditorInfo
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -53,6 +56,8 @@ class BrowserWorkspaceActivity : Activity() {
     private val panels = linkedMapOf<String, Panel>()
     private val expandedOrder = mutableListOf<String>()
     private val hiddenChromePanelIds = mutableSetOf<String>()
+    private val pendingAudioPermissionRequests = mutableMapOf<Int, Pair<PermissionRequest, String>>()
+    private var nextAudioPermissionRequestCode = 4100
 
     private inner class Panel(var profile: BrowserProfile) {
         lateinit var card: LinearLayout
@@ -499,7 +504,48 @@ class BrowserWorkspaceActivity : Activity() {
             mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
             safeBrowsingEnabled = true
         }
-        webView.webChromeClient = WebChromeClient()
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                runOnUiThread {
+                    val audioOnly = request.resources.filter {
+                        it == PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                    }.toTypedArray()
+                    if (audioOnly.isEmpty() || !request.origin.scheme.equals("https", ignoreCase = true)) {
+                        request.deny()
+                        InternalBrowserDiagnostics.record(
+                            this@BrowserWorkspaceActivity, panel.profile.id, "WEB_PERMISSION_DENIED",
+                            "Only microphone capture from HTTPS pages is supported"
+                        )
+                        return@runOnUiThread
+                    }
+
+                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                        PackageManager.PERMISSION_GRANTED) {
+                        request.grant(audioOnly)
+                        InternalBrowserDiagnostics.record(
+                            this@BrowserWorkspaceActivity, panel.profile.id, "MICROPHONE_GRANTED",
+                            "Website microphone request granted"
+                        )
+                        return@runOnUiThread
+                    }
+
+                    var requestCode = nextAudioPermissionRequestCode++
+                    while (pendingAudioPermissionRequests.containsKey(requestCode)) {
+                        requestCode = nextAudioPermissionRequestCode++
+                    }
+                    pendingAudioPermissionRequests[requestCode] = request to panel.profile.id
+                    InternalBrowserDiagnostics.record(
+                        this@BrowserWorkspaceActivity, panel.profile.id, "MICROPHONE_PERMISSION",
+                        "Android microphone permission requested by website"
+                    )
+                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), requestCode)
+                }
+            }
+
+            override fun onPermissionRequestCanceled(request: PermissionRequest) {
+                pendingAudioPermissionRequests.entries.removeAll { it.value.first === request }
+            }
+        }
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, url, favicon)
@@ -522,7 +568,12 @@ class BrowserWorkspaceActivity : Activity() {
                     )
                 }
                 BrowserAutomationEngine.inspect(webView) { model ->
-                    if (panel.webView === webView && model != null) status.text = "Understood · ${model.controls.size} controls"
+                    if (panel.webView === webView && model != null) {
+                        val buttonCount = model.controls.count { control ->
+                            control.tag == "button" || control.role == "button"
+                        }
+                        status.text = "Understood · $buttonCount buttons"
+                    }
                     else if (panel.webView === webView) status.text = "Page loaded · interpretation unavailable"
                 }
             }
@@ -887,6 +938,31 @@ class BrowserWorkspaceActivity : Activity() {
                     panel.monitor?.start()
                 }
             }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        val pending = pendingAudioPermissionRequests.remove(requestCode) ?: return
+        val request = pending.first
+        val browserId = pending.second
+        val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED &&
+            permissions.contains(Manifest.permission.RECORD_AUDIO)
+        if (granted && request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
+            request.origin.scheme.equals("https", ignoreCase = true)) {
+            request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+            InternalBrowserDiagnostics.record(
+                this, browserId, "MICROPHONE_GRANTED", "Android microphone permission granted"
+            )
+        } else {
+            request.deny()
+            InternalBrowserDiagnostics.record(
+                this, browserId, "MICROPHONE_DENIED", "Android microphone permission denied"
+            )
         }
     }
 
