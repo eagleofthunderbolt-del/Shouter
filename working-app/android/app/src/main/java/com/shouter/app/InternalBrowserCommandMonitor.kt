@@ -98,13 +98,19 @@ internal class InternalBrowserCommandMonitor(
                     if ((isContextLimitNotice(page.visibleText) || hasContextPanelNewChat(page)) &&
                         !continuationBannerConfirmed) {
                         if (pendingContextCommand == null) {
-                            // Context recovery outranks page classification. Preserve
-                            // the accepted command if its activation text is still pending.
-                            pendingContextCommand = activeCommand?.takeUnless {
-                                isHandled(it.id)
-                            } ?: parsed.firstOrNull { candidate ->
-                                !isHandledOrInFlight(candidate.id)
+                            // Context recovery outranks page classification. Preserve the
+                            // active command only while it is in flight, has a pending Send,
+                            // or is still present in this page snapshot.
+                            val resumableActiveCommand = activeCommand?.takeIf { candidate ->
+                                !isHandled(candidate.id) &&
+                                    (isInFlight(candidate.id) ||
+                                        pendingSendUrl(candidate.id) != null ||
+                                        parsed.any { it.id == candidate.id })
                             }
+                            pendingContextCommand = resumableActiveCommand
+                                ?: parsed.firstOrNull { candidate ->
+                                    !isHandledOrInFlight(candidate.id)
+                                }
                             if (pendingContextCommand == null) {
                                 activeCommand?.takeIf { isHandled(it.id) }?.let { completed ->
                                     record(
