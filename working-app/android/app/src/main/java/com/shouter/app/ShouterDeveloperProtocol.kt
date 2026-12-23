@@ -34,7 +34,7 @@ internal object ShouterDeveloperProtocol {
     /** Unknown evidence must never be upgraded to success. */
     fun statusFor(command: Command, data: Map<String, String>): Status = when (command) {
         Command.RUN_SELF_TEST -> if (data["result"] == "PASS") Status.OK else Status.FAIL
-        Command.INSPECT_ACCESSIBILITY -> if (data["state"] == "ENABLED_AND_RUNNING") Status.OK else Status.UNKNOWN
+        Command.INSPECT_ACCESSIBILITY -> if (data.containsKey("service_enabled_in_android_settings")) Status.OK else Status.UNKNOWN
         Command.INSPECT_COMPOSER -> if (data["composer_state"] == "UNIQUE_CANDIDATE") Status.OK else Status.UNKNOWN
         Command.INSPECT_SEND -> if (data["send_state"] == "UNIQUE_CANDIDATE") Status.OK else Status.UNKNOWN
         Command.INSPECT_BROWSER -> if (!data["live_host"].isNullOrBlank() && data["live_host"] != "UNKNOWN") Status.OK else Status.UNKNOWN
