@@ -89,8 +89,15 @@ internal object BrowserAutomationEngine {
                 .map(normalizedControlLabel)
                 .filter(label => label === 'new chat' || label === 'upgrade to pro');
               const uniqueActions = new Set(panelActionLabels);
-              if (panelActionLabels.length >= 2 &&
-                  uniqueActions.has('new chat') && uniqueActions.has('upgrade to pro')) return true;
+              const hasNewChatAction = uniqueActions.has('new chat');
+              const hasUpgradeAction = uniqueActions.has('upgrade to pro');
+              const isDialogRegion = node.matches('[role="dialog"],[role="alertdialog"],[aria-modal="true"]');
+              // ChatGPT may expose this panel as an accessible dialog without
+              // rendering both actions in the same ancestor. A dialog carrying
+              // the context-limit notice and its own New Chat action is enough.
+              // Non-dialog ancestors still require the second, distinct action
+              // to avoid classifying the global navigation button.
+              if (hasNewChatAction && (isDialogRegion || hasUpgradeAction)) return true;
             }
             return false;
           };
