@@ -27,7 +27,6 @@ internal class InternalBrowserCommandMonitor(
     private var contextRecoveryStartedAt = 0L
     private var contextRecoveryFailed = false
     private var shouterControlPageLogged = false
-    private var lastNewActionMapSignature = ""
     private var contextNewChatLookupAfter = 0L
     private var pendingContextCommand: ShouterCommand? = null
     private val retryAfterByCommand = mutableMapOf<String, Long>()
@@ -57,27 +56,6 @@ internal class InternalBrowserCommandMonitor(
                         .distinctBy { it.id }
                         .toList()
                     val now = System.currentTimeMillis()
-                    val newActionControls = page.controls.filter { control ->
-                        control.enabled &&
-                            (control.tag == "button" || control.role in setOf("button", "menuitem", "link") || control.tag == "a") &&
-                            normalizeLabel(control.label + " " + control.placeholder).let { label ->
-                                label.contains("new chat") || label.contains("new conversation") ||
-                                    label.contains("start new") || label.contains("start a new")
-                            }
-                    }
-                    val upperNewConversation = newActionControls
-                        .filterNot { it.inContextPanel }
-                        .minWithOrNull(compareBy<BrowserControl> { it.top }.thenBy { it.left })
-                    val actionMap = buildList {
-                        if (upperNewConversation != null) add("New Conversation")
-                        if (newActionControls.any { it.inContextPanel }) add("New Chat")
-                    }.joinToString(" | ")
-                    if (actionMap.isNotBlank() && actionMap != lastNewActionMapSignature) {
-                        record("BROWSER_ACTIONS", "ChatGPT actions: $actionMap")
-                        lastNewActionMapSignature = actionMap
-                    } else if (actionMap.isBlank()) {
-                        lastNewActionMapSignature = ""
-                    }
                     if (isContextLimitNotice(page.visibleText)) {
                         if (pendingContextCommand == null) {
                             pendingContextCommand = parsed.firstOrNull { candidate ->
@@ -85,45 +63,25 @@ internal class InternalBrowserCommandMonitor(
                             }
                         }
                         if (!contextRecoveryFailed && contextRecoveryStartedAt == 0L && now >= contextNewChatLookupAfter) {
-                            val newConversationCandidates = page.controls.mapNotNull { control ->
-                                if (!control.enabled ||
-                                    (control.tag != "button" && control.role !in setOf("button", "menuitem", "link") && control.tag != "a")
-                                ) return@mapNotNull null
-                                val label = normalizeLabel(control.label + " " + control.placeholder)
-                                val score = when {
-                                    label.contains("new chat") || label.contains("new conversation") ||
-                                        label.contains("start new") || label.contains("start a new") -> 100
-                                    label.contains("new thread") || label.contains("new session") -> 70
-                                    else -> 0
-                                }
-                                if (score == 0) null else control to score
+                            // Select by the button's own explicit label inside the context panel.
+                            // Do not infer identity from vertical position or the separate global action.
+                            val panelNewChatCandidates = page.controls.filter { control ->
+                                control.enabled &&
+                                    (control.tag == "button" || control.role in setOf("button", "menuitem", "link") || control.tag == "a") &&
+                                    control.inContextPanel &&
+                                    normalizeLabel(control.label) in NEW_CHAT_LABELS
                             }
-                            val panelCandidates = newConversationCandidates.filter { it.first.inContextPanel }
-                            val bestScore = panelCandidates.maxOfOrNull { it.second } ?: 0
-                            val bestCandidates = panelCandidates.filter { it.second == bestScore }
-                            // The context-window recovery action is the lower New Chat
-                            // control in the panel. Keep it distinct from the separate
-                            // upper New Conversation action.
-                            val newChat = bestCandidates.maxByOrNull { it.first.top }?.first
+                            val newChat = panelNewChatCandidates.singleOrNull()
                             if (newChat == null) {
-                                val visibleActions = page.controls
-                                    .filter { control ->
-                                        control.enabled &&
-                                            (control.tag == "button" || control.role in setOf("button", "menuitem", "link") || control.tag == "a")
-                                    }
-                                    .take(16)
-                                    .joinToString(" | ") { control ->
-                                        "${control.tag}/${control.role}:${normalizeLabel(control.label).take(48)}"
-                                    }
                                 record(
                                     "CONTEXT",
-                                    "Context limit detected, but no New Chat control was identified inside the context panel · action labels=${visibleActions.ifBlank { "none" }}"
+                                    "Context limit detected, but no uniquely labelled New Chat button was identified inside the context panel · matches=${panelNewChatCandidates.size}"
                                 )
                                 contextNewChatLookupAfter = now + NEW_CHAT_LOOKUP_BACKOFF_MS
                                 onStatus("Context window is full, but the New Chat control inside its panel could not be identified.")
                             } else {
                                 contextRecoveryStartedAt = now
-                                record("CONTEXT", "Context limit detected; clicking lower New Chat control")
+                                record("CONTEXT", "Context limit detected; clicking the explicitly labelled New Chat button")
                                 BrowserAutomationEngine.click(webView, newChat.selector) { clicked ->
                                     if (!clicked) {
                                         contextRecoveryStartedAt = 0L
