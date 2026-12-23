@@ -855,6 +855,11 @@ class BrowserWorkspaceActivity : Activity() {
         panel.address = address
         panel.status = status
         panel.expanded = true
+        InternalBrowserDiagnostics.record(
+            this, panel.profile.id, "WEBVIEW_INSTANCE_CREATED",
+            "pid=${android.os.Process.myPid()} urlHost=${browserHost(panel.profile.lastUrl)} " +
+                "rendererRecoveryAttempt=${panel.rendererRecoveryAttempts}"
+        )
         panel.toggle.text = "Close"
         panel.focusButton.isEnabled = true
         expandedOrder.remove(panel.profile.id)
@@ -1333,6 +1338,12 @@ class BrowserWorkspaceActivity : Activity() {
                     panel.monitor?.setBackgrounded(false)
                     panel.monitor?.start()
                 }
+                InternalBrowserDiagnostics.record(
+                    this, id, "WORKSPACE_PANEL_RESUMED",
+                    "pid=${android.os.Process.myPid()} expanded=${panel.expanded} " +
+                        "hasWebView=${panel.webView != null} " +
+                        "rendererRecoveryScheduled=${panel.rendererRecoveryScheduled}"
+                )
             }
         }
     }
