@@ -29,12 +29,15 @@ class ShouterStartupInstrumentationTest {
     }
 
     @Test
-    fun developerProtocolIsAvailableInTheInstalledApp() {
-        val id = "90e60ee9-a943-445d-ac33-9f9aaa02f0d4"
-        val parsed = ShouterDeveloperProtocol.parseRequests(
-            "//Shouter-Dev id=$id command=full_status"
+    fun nativeDeveloperCommandProtocolIsAvailableInTheInstalledApp() {
+        assertEquals(
+            ShouterDeveloperProtocol.Command.FULL_STATUS,
+            ShouterDeveloperProtocol.Command.fromWireName("full_status")
         )
-        assertEquals(1, parsed.size)
-        assertEquals(id, parsed.single().id)
-    }
-}
+        assertEquals(
+            ShouterDeveloperProtocol.Command.RUN_SELF_TEST,
+            ShouterDeveloperProtocol.Command.fromWireName("run_self_test")
+        )
+        assertEquals(null, ShouterDeveloperProtocol.Command.fromWireName("unknown"))
+        assertEquals(true, ShouterDeveloperProtocol.isValidRequestId("90e60ee9-a943-445d-ac33-9f9aaa02f0d4"))
+    }}
