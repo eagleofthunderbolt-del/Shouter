@@ -216,7 +216,7 @@ internal class InternalBrowserCommandMonitor(
                                     }
                                     page.pageBusy || composerCount != 1 -> {
                                         if (readiness != lastRecoveryReadinessLogged) {
-                                            record("COMPOSER_READINESS_WAIT", "Continuation confirmed; waiting for one visible composer · $readiness\\n${page.composerAudit}".take(4200))
+                                            record("COMPOSER_READINESS_WAIT", "Continuation confirmed; waiting for one visible composer · $readiness\n${page.composerAudit}".take(4200))
                                             lastRecoveryReadinessLogged = readiness
                                         }
                                         publishStatus("New Chat continued. Waiting for the page and composer to become ready.")
@@ -226,7 +226,7 @@ internal class InternalBrowserCommandMonitor(
                                             "CONTEXT",
                                             "'continued from' banner confirmed; resuming original UUID=${pending.id} · URL=${safeUrl(page.url)} · documentReady=${page.documentReadyState} · pageBusy=${page.pageBusy}"
                                         )
-                                        record("COMPOSER_READINESS", "Post-recovery composer ready · URL=${safeUrl(page.url)} · $readiness\\n${page.composerAudit}".take(4200))
+                                        record("COMPOSER_READINESS", "Post-recovery composer ready · URL=${safeUrl(page.url)} · $readiness\n${page.composerAudit}".take(4200))
                                         contextRecoveryStartedAt = 0L
                                         contextRecoveryBannerConfirmed = false
                                         lastRecoveryReadinessLogged = ""
