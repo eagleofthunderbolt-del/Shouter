@@ -78,7 +78,7 @@ internal class InternalBrowserCommandMonitor(
                                     "Context limit detected, but no uniquely labelled New Chat button was identified inside the context panel · matches=${panelNewChatCandidates.size}"
                                 )
                                 contextNewChatLookupAfter = now + NEW_CHAT_LOOKUP_BACKOFF_MS
-                                onStatus("Context window is full, but the New Chat control inside its panel could not be identified.")
+                                publishStatus("Context window is full, but the New Chat control inside its panel could not be identified.")
                             } else {
                                 contextRecoveryStartedAt = now
                                 record("CONTEXT", "Context limit detected; clicking the explicitly labelled New Chat button")
@@ -92,7 +92,7 @@ internal class InternalBrowserCommandMonitor(
                                         if (clicked) "New Chat click dispatched; waiting for continuation banner"
                                         else "New Chat click was rejected; waiting for page update before retry"
                                     )
-                                    onStatus(
+                                    publishStatus(
                                         if (clicked) "Starting a new chat and waiting for continuation confirmation."
                                         else "Could not click New Chat."
                                     )
@@ -103,7 +103,7 @@ internal class InternalBrowserCommandMonitor(
                             contextRecoveryStartedAt = 0L
                             contextRecoveryFailed = true
                             pendingContextCommand = null
-                            onStatus("New Chat recovery could not be confirmed. No command was sent.")
+                            publishStatus("New Chat recovery could not be confirmed. No command was sent.")
                         }
                     } else if (contextRecoveryFailed) {
                         contextRecoveryFailed = false
@@ -127,7 +127,7 @@ internal class InternalBrowserCommandMonitor(
                             contextRecoveryStartedAt = 0L
                             contextRecoveryFailed = true
                             pendingContextCommand = null
-                            onStatus("New Chat recovery could not be confirmed. No command was sent.")
+                            publishStatus("New Chat recovery could not be confirmed. No command was sent.")
                         }
                     } else {
                         val command = parsed.firstOrNull { candidate ->
@@ -185,7 +185,7 @@ internal class InternalBrowserCommandMonitor(
                 notifyOwnerOnce(command.id, command.message.orEmpty())
                 prefs.edit().putBoolean(ShouterState.SHOUTER_ENABLED, false).apply()
                 finishAttempt(command.id, true)
-                onStatus("Owner notified. Shouter automation is OFF.")
+                publishStatus("Owner notified. Shouter automation is OFF.")
                 stop()
             }
         }
@@ -214,7 +214,7 @@ internal class InternalBrowserCommandMonitor(
         }
         if (composerCandidates.size != 1) {
             record("COMPOSER", "Expected one editable composer, found ${composerCandidates.size} · UUID=$commandId URL=${safeUrl(page.url)}")
-            onStatus("Command detected, but the page composer was not uniquely identified. Will retry.")
+            publishStatus("Command detected, but the page composer was not uniquely identified. Will retry.")
             completion(false)
             return
         }
@@ -233,12 +233,12 @@ internal class InternalBrowserCommandMonitor(
                     scheduleRetry(commandId)
                     record("RETRY", "Composer target was stale or not visible; same UUID paused before retry")
                 }
-                onStatus("Command detected, but text insertion failed (${result.reason}). Will retry after a short pause.")
+                publishStatus("Command detected, but text insertion failed (${result.reason}). Will retry after a short pause.")
                 completion(false)
                 return@enterText
             }
             record("INSERT", "Activation text inserted · method=${result.reason} · UUID=$commandId URL=${safeUrl(page.url)}")
-            onStatus("Activation text inserted in the target AI. Preparing Send.")
+            publishStatus("Activation text inserted in the target AI. Preparing Send.")
             savePendingSend(commandId, page.url, prefs.getString(
                 ShouterState.ACTIVATION_TEXT,
                 ShouterState.DEFAULT_ACTIVATION_TEXT
@@ -263,13 +263,13 @@ internal class InternalBrowserCommandMonitor(
             }
             if (refreshed == null) {
                 record("SEND", "Fresh page snapshot unavailable · UUID=$commandId")
-                onStatus("Page inspection is temporarily unavailable. Will retry Send detection.")
+                publishStatus("Page inspection is temporarily unavailable. Will retry Send detection.")
                 completion(false)
                 return@inspect
             }
             if (refreshed.url != expectedUrl) {
                 clearPendingSend(commandId)
-                onStatus("Page changed before Send could be confirmed. Will retry.")
+                publishStatus("Page changed before Send could be confirmed. Will retry.")
                 completion(false)
                 return@inspect
             }
@@ -279,7 +279,7 @@ internal class InternalBrowserCommandMonitor(
             if (isContextLimitNotice(refreshed.visibleText)) {
                 clearPendingSend(commandId)
                 record("CONTEXT", "Context window full before Send; pausing command for New Chat recovery · UUID=$commandId")
-                onStatus("Context window is full. New Chat recovery takes priority; Send is paused.")
+                publishStatus("Context window is full. New Chat recovery takes priority; Send is paused.")
                 completion(false)
                 return@inspect
             }
@@ -290,19 +290,19 @@ internal class InternalBrowserCommandMonitor(
             }
             if (sendCandidates.size != 1) {
                 record("SEND", "Expected one Send control, found ${sendCandidates.size} · UUID=$commandId URL=${safeUrl(refreshed.url)}")
-                onStatus("Text is ready, but a unique Send control was not identified. Will retry Send detection.")
+                publishStatus("Text is ready, but a unique Send control was not identified. Will retry Send detection.")
                 completion(false)
                 return@inspect
             }
             BrowserAutomationEngine.click(webView, sendCandidates.single().selector) { clicked ->
                 if (!clicked) {
                     record("SEND", "Send click FAILED · UUID=$commandId")
-                    onStatus("Send control could not be activated. Will retry.")
+                    publishStatus("Send control could not be activated. Will retry.")
                     completion(false)
                 } else {
                     markPendingSendClicked(commandId)
                     record("SEND", "Send click dispatched; verifying actual submission · UUID=$commandId")
-                    onStatus("Send activated. Checking that the message appeared in the conversation.")
+                    publishStatus("Send activated. Checking that the message appeared in the conversation.")
                     handler.postDelayed({
                         verifySendSubmission(commandId, expectedUrl, pendingSendText(commandId).orEmpty(), 0, completion)
                     }, SEND_VERIFY_DELAY_MS)
@@ -321,7 +321,7 @@ internal class InternalBrowserCommandMonitor(
         if (!active) { completion(false); return }
         if (attempt >= SEND_VERIFY_ATTEMPTS) {
             record("SEND", "Submission not confirmed; preserving pending state to avoid duplicate Send · UUID=$commandId")
-            onStatus("Send was activated, but submission could not be confirmed. Shouter will verify again without sending a duplicate.")
+            publishStatus("Send was activated, but submission could not be confirmed. Shouter will verify again without sending a duplicate.")
             completion(false)
             return
         }
@@ -346,7 +346,7 @@ internal class InternalBrowserCommandMonitor(
             if (submittedInTranscript && composerCleared) {
                 clearPendingSend(commandId)
                 record("SEND", "Message visible in conversation and composer cleared; submission confirmed · UUID=$commandId")
-                onStatus("Message submitted and confirmed in the conversation.")
+                publishStatus("Message submitted and confirmed in the conversation.")
                 completion(true)
             } else {
                 handler.postDelayed({ verifySendSubmission(commandId, expectedUrl, expectedText, attempt + 1, completion) }, SEND_VERIFY_DELAY_MS)
@@ -536,6 +536,13 @@ internal class InternalBrowserCommandMonitor(
         manager.notify(commandId.hashCode(), notification)
     }
 
+    private fun publishStatus(message: String) {
+        // The automation layer publishes each state transition immediately;
+        // the workspace is only its live visual reflection.
+        InternalBrowserDiagnostics.publishStatus(context, browserId, message)
+        onStatus(message)
+    }
+
     private fun record(stage: String, detail: String) {
         InternalBrowserDiagnostics.record(context, browserId, stage, detail)
     }
@@ -591,7 +598,20 @@ internal class InternalBrowserCommandMonitor(
 internal object InternalBrowserDiagnostics {
     private const val PREFS = "shouter_internal_browser_diagnostics"
     private const val EVENTS_PREFIX = "events_"
+    private const val STATUS_PREFIX = "status_"
+    private const val STATUS_TIME_PREFIX = "status_time_"
     private const val MAX_EVENTS = 120
+
+    fun publishStatus(context: Context, browserId: String, status: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(STATUS_PREFIX + browserId, status)
+            .putLong(STATUS_TIME_PREFIX + browserId, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun readStatus(context: Context, browserId: String): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(STATUS_PREFIX + browserId, null)
 
     fun record(context: Context, browserId: String, stage: String, detail: String) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
