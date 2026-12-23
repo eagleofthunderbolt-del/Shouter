@@ -320,7 +320,11 @@ internal class InternalBrowserCommandMonitor(
                             publishStatus("New Chat recovery could not be confirmed. No command was sent.")
                         }
                     } else {
-                        val developerRequest = developerRequests.firstOrNull()
+                        val reservedDeveloperIds = prefs.getStringSet(DEV_REQUEST_IDS_KEY, emptySet()).orEmpty()
+                        val developerRequest = ShouterDeveloperProtocol.firstUnreserved(
+                            developerRequests,
+                            reservedDeveloperIds
+                        )
                         if (developerRequest != null) {
                             handleDeveloperRequest(developerRequest, page)
                         } else {
