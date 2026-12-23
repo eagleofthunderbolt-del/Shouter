@@ -383,6 +383,11 @@ internal class InternalBrowserCommandMonitor(
         }
         if (pendingUrl != null) clearPendingSend(commandId)
 
+        val queuedMessage = queuedActivationMessage()
+        val activationText = queuedMessage ?: prefs.getString(
+            ShouterState.ACTIVATION_TEXT,
+            ShouterState.DEFAULT_ACTIVATION_TEXT
+        ).orEmpty()
         val composerCandidates = page.controls.filter { control ->
             if (!control.enabled || !control.editable) return@filter false
             val description = (control.label + " " + control.placeholder).lowercase()
@@ -407,10 +412,7 @@ internal class InternalBrowserCommandMonitor(
         BrowserAutomationEngine.enterText(
             webView,
             composerCandidates.single().selector,
-            prefs.getString(
-                ShouterState.ACTIVATION_TEXT,
-                ShouterState.DEFAULT_ACTIVATION_TEXT
-            ).orEmpty(),
+            activationText,
             preferVisibleMatch = true
         ) { result ->
             if (!result.inserted) {
@@ -439,10 +441,7 @@ internal class InternalBrowserCommandMonitor(
             savePendingSend(
                 commandId,
                 page.url,
-                prefs.getString(
-                    ShouterState.ACTIVATION_TEXT,
-                    ShouterState.DEFAULT_ACTIVATION_TEXT
-                ).orEmpty(),
+                activationText,
                 allowChatGPTContinuationTransition = preferVisibleComposer
             )
             handler.postDelayed({
@@ -610,6 +609,7 @@ internal class InternalBrowserCommandMonitor(
             val composerCleared = composerCandidates.size == 1 && composerCandidates.single().value.isBlank()
             if (submittedInTranscript && composerCleared) {
                 clearPendingSend(commandId)
+                consumeQueuedActivationMessage(expectedText)
                 record("SEND", "Message visible in conversation and composer cleared; submission confirmed · UUID=$commandId")
                 publishStatus("Message submitted and confirmed in the conversation.")
                 completion(true)
@@ -704,6 +704,16 @@ internal class InternalBrowserCommandMonitor(
 
     private fun normalizeLabel(value: String): String =
         value.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim().replace(Regex("\\s+"), " ")
+
+    private fun queuedActivationMessage(): String? =
+        prefs.getString(QUEUED_MESSAGE_PREF_PREFIX + browserId, null)?.takeIf { it.isNotBlank() }
+
+    private fun consumeQueuedActivationMessage(sentText: String) {
+        val key = QUEUED_MESSAGE_PREF_PREFIX + browserId
+        if (prefs.getString(key, null) == sentText) {
+            prefs.edit().remove(key).apply()
+        }
+    }
 
     private fun pendingSendUrl(id: String): String? = prefs.getString(PENDING_SEND_URL_PREFIX + id, null)
     private fun pendingSendText(id: String): String? = prefs.getString(PENDING_SEND_TEXT_PREFIX + id, null)
@@ -895,6 +905,7 @@ internal class InternalBrowserCommandMonitor(
     } catch (_: Exception) { "unknown" }
 
     private companion object {
+        const val QUEUED_MESSAGE_PREF_PREFIX = "workspace_queued_message_"
         const val POLL_INTERVAL_MS = 1_500L
         const val BACKGROUND_POLL_INTERVAL_MS = 5_000L
         const val SCAN_LOG_EVERY = 10
