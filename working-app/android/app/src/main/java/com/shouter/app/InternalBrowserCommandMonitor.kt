@@ -114,10 +114,16 @@ internal class InternalBrowserCommandMonitor(
                             // active command only while it is in flight, has a pending Send,
                             // or is still present in this page snapshot.
                             val resumableActiveCommand = activeCommand?.takeIf { candidate ->
-                                !isHandled(candidate.id) &&
+                                val unfinished = !isHandled(candidate.id) &&
                                     (isInFlight(candidate.id) ||
                                         pendingSendUrl(candidate.id) != null ||
                                         parsed.any { it.id == candidate.id })
+                                val completedButReplayable = isHandled(candidate.id) &&
+                                    candidate.type in setOf(
+                                        CommandType.IM_DEACTIVATING,
+                                        CommandType.NOTIFY_BUT_CONTINUE
+                                    ) && !contextReplayStarted(candidate.id)
+                                unfinished || completedButReplayable
                             }
                             pendingContextCommand = resumableActiveCommand
                                 ?: parsed.firstOrNull { candidate ->
@@ -226,8 +232,8 @@ internal class InternalBrowserCommandMonitor(
                                 }
                                 val readiness = "documentReady=${page.documentReadyState} pageBusy=${page.pageBusy} visibleComposerCandidates=$composerCount"
                                 when {
-                                    isHandled(pending.id) -> {
-                                        record("CONTEXT", "UUID=${pending.id} was already submitted before recovery; refusing duplicate reinsertion")
+                                    isHandled(pending.id) && contextReplayStarted(pending.id) -> {
+                                        record("CONTEXT", "UUID=${pending.id} already used its one context-recovery replay; refusing another replay")
                                         contextRecoveryStartedAt = 0L
                                         contextRecoveryBannerConfirmed = false
                                         contextRecoveryOriginUrl = ""
@@ -259,8 +265,14 @@ internal class InternalBrowserCommandMonitor(
                                         contextRecoveryOriginUrl = ""
                                         lastRecoveryReadinessLogged = ""
                                         pendingContextCommand = null
-                                        record("DETECTED", "${pending.type} UUID=${pending.id} resumed after New Chat confirmation")
-                                        handle(pending, page, afterContextRecovery = true)
+                                        if (isHandled(pending.id)) {
+                                            markContextReplayStarted(pending.id)
+                                            record("CONTEXT_REPLAY", "UUID=${pending.id} was already submitted in the old chat; replaying only its activation text once in the confirmed new chat")
+                                            replayContextActivation(pending, page)
+                                        } else {
+                                            record("DETECTED", "${pending.type} UUID=${pending.id} resumed after New Chat confirmation")
+                                            handle(pending, page, afterContextRecovery = true)
+                                        }
                                     }
                                 }
                                 if (contextRecoveryStartedAt != 0L &&
@@ -715,6 +727,49 @@ internal class InternalBrowserCommandMonitor(
     private fun normalizeLabel(value: String): String =
         value.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim().replace(Regex("\\s+"), " ")
 
+    private fun contextReplayKey(id: String): String = CONTEXT_REPLAY_STARTED_PREFIX + id
+
+    private fun contextReplayStarted(id: String): Boolean =
+        prefs.getBoolean(contextReplayKey(id), false)
+
+    private fun markContextReplayStarted(id: String) {
+        prefs.edit().putBoolean(contextReplayKey(id), true).apply()
+    }
+
+    /**
+     * A command may have been successfully sent to the old conversation just
+     * before ChatGPT exposes its context-limit panel. In that case the command
+     * UUID remains handled, but its activation text still needs one delivery in
+     * the confirmed new conversation. Do not rerun notification/owner actions.
+     */
+    private fun replayContextActivation(command: ShouterCommand, page: BrowserPageModel, attempt: Int = 0) {
+        activateComposer(command.id, page, preferVisibleComposer = true) { succeeded ->
+            finishAttempt(command.id, succeeded)
+            if (!succeeded && attempt < CONTEXT_REPLAY_RETRY_ATTEMPTS && active) {
+                record(
+                    "CONTEXT_REPLAY",
+                    "Activation replay attempt ${attempt + 1} was not confirmed; retrying without repeating owner notification · UUID=${command.id}"
+                )
+                handler.postDelayed({
+                    if (!active) return@postDelayed
+                    BrowserAutomationEngine.inspect(webView) { latest ->
+                        if (latest != null &&
+                            !isContextLimitNotice(latest.visibleText) &&
+                            !hasContextPanelNewChat(latest)) {
+                            replayContextActivation(command, latest, attempt + 1)
+                        } else {
+                            record("CONTEXT_REPLAY", "Retry paused because the new conversation is not ready · UUID=${command.id}")
+                        }
+                    }
+                }, INSERT_RETRY_BACKOFF_MS)
+            } else if (succeeded) {
+                record("CONTEXT_REPLAY", "Activation text replay submitted in the new conversation · UUID=${command.id}")
+            } else {
+                record("CONTEXT_REPLAY", "Activation replay could not be confirmed after bounded retries · UUID=${command.id}")
+            }
+        }
+    }
+
     private fun queuedActivationMessage(): String? =
         prefs.getString(QUEUED_MESSAGE_PREF_PREFIX + browserId, null)?.takeIf { it.isNotBlank() }
 
@@ -916,6 +971,8 @@ internal class InternalBrowserCommandMonitor(
 
     private companion object {
         const val QUEUED_MESSAGE_PREF_PREFIX = "workspace_queued_message_"
+        const val CONTEXT_REPLAY_STARTED_PREFIX = "internal_browser_context_replay_started_"
+        const val CONTEXT_REPLAY_RETRY_ATTEMPTS = 2
         const val POLL_INTERVAL_MS = 1_500L
         const val BACKGROUND_POLL_INTERVAL_MS = 5_000L
         const val SCAN_LOG_EVERY = 10
