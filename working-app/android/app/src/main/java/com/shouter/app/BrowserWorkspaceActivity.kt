@@ -793,6 +793,35 @@ class BrowserWorkspaceActivity : Activity() {
         panel.webView?.loadUrl(target)
     }
 
+    private fun verifyContextContinuation(webView: WebView, attempt: Int = 0) {
+        if (attempt >= 24 || isFinishing || isDestroyed) {
+            Toast.makeText(
+                this,
+                "New Chat was clicked, but ChatGPT's continuation banner was not detected.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        BrowserAutomationEngine.inspect(webView) { page ->
+            if (page == null || isFinishing || isDestroyed) {
+                webView.postDelayed({ verifyContextContinuation(webView, attempt + 1) }, 500)
+                return@inspect
+            }
+            val visible = page.visibleText.lowercase()
+                .replace(Regex("\\s+"), " ")
+            if (visible.contains("continued from your past chat") ||
+                visible.contains("continued from")) {
+                Toast.makeText(
+                    this,
+                    "New Chat opened. ChatGPT confirmed the previous conversation was continued.",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else {
+                webView.postDelayed({ verifyContextContinuation(webView, attempt + 1) }, 500)
+            }
+        }
+    }
+
     private fun inspectPage(panel: Panel) {
         val webView = panel.webView ?: return
         BrowserAutomationEngine.inspect(webView) { model ->
@@ -870,6 +899,25 @@ class BrowserWorkspaceActivity : Activity() {
                                     }
                                 }
                                 .show()
+                        } else if (control.inContextPanel && normalizedLabel == "new chat") {
+                            // Always reacquire the context-panel action from the live DOM.
+                            // Then verify ChatGPT's continuation banner before reporting success.
+                            BrowserAutomationEngine.clickContextNewChat(webView) { clicked ->
+                                if (!clicked) {
+                                    Toast.makeText(
+                                        this,
+                                        "Context-panel New Chat was not found or could not be clicked.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } else {
+                                    Toast.makeText(
+                                        this,
+                                        "New Chat clicked. Waiting for the continuation confirmation…",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    verifyContextContinuation(webView)
+                                }
+                            }
                         } else {
                             BrowserAutomationEngine.click(webView, control.selector) { clicked ->
                                 Toast.makeText(
