@@ -17,6 +17,7 @@ internal data class BrowserControl(
     val contentEditable: Boolean,
     val href: String,
     val top: Double,
+    val left: Double,
     val inContextPanel: Boolean
 )
 
@@ -93,6 +94,7 @@ internal object BrowserAutomationEngine {
               contentEditable: !!el.isContentEditable,
               href: el.href || '',
               top: el.getBoundingClientRect().top,
+              left: el.getBoundingClientRect().left,
               inContextPanel: contextPanelFor(el)
             }));
           return JSON.stringify({
@@ -250,6 +252,7 @@ internal object BrowserAutomationEngine {
                             contentEditable = item.optBoolean("contentEditable", false),
                             href = item.optString("href"),
                             top = item.optDouble("top", Double.MAX_VALUE),
+                            left = item.optDouble("left", Double.MAX_VALUE),
                             inContextPanel = item.optBoolean("inContextPanel", false)
                         )
                     )
