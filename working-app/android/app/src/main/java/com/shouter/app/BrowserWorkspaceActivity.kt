@@ -26,6 +26,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.GridLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.webkit.WebViewCompat
@@ -71,6 +72,8 @@ class BrowserWorkspaceActivity : Activity() {
         var addressRow: LinearLayout? = null
         var navRow: LinearLayout? = null
         var status: TextView? = null
+        var queuedMessageInput: EditText? = null
+        var queuedMessageStatus: TextView? = null
         var monitor: InternalBrowserCommandMonitor? = null
         var chromeHidden = false
         var expanded = false
@@ -178,6 +181,31 @@ class BrowserWorkspaceActivity : Activity() {
             startActivity(android.content.Intent(this@BrowserWorkspaceActivity, BrowserManagerActivity::class.java))
         }, LinearLayout.LayoutParams(dp(104), dp(46)).apply { leftMargin = dp(8) })
         workspaceTopBar.addView(actions, matchWrap().apply { bottomMargin = dp(8) })
+
+        val memoryCard = card()
+        memoryCard.addView(text("Memory management", 15f, textColor, true), matchWrap())
+        memoryCard.addView(text(
+            "Release Shouter cache under Android memory pressure. Other apps and browser sessions are not cleared.",
+            12f, mutedColor
+        ), matchWrap().apply { topMargin = dp(3); bottomMargin = dp(6) })
+        val memorySwitch = Switch(this).apply {
+            text = "Automatic memory-pressure management"
+            isChecked = getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE)
+                .getBoolean(ShouterMemoryPressureManager.PREF_ENABLED, true)
+            setTextColor(textColor)
+            setOnCheckedChangeListener { _, checked ->
+                getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(ShouterMemoryPressureManager.PREF_ENABLED, checked)
+                    .apply()
+                Toast.makeText(
+                    this@BrowserWorkspaceActivity,
+                    if (checked) "Memory-pressure management is on." else "Memory-pressure management is off.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        memoryCard.addView(memorySwitch, matchWrap())
+        workspaceTopBar.addView(memoryCard, matchWrap().apply { topMargin = dp(8); bottomMargin = dp(8) })
         content.addView(workspaceTopBar, matchWrap())
 
         emptyState = text(
@@ -231,10 +259,57 @@ class BrowserWorkspaceActivity : Activity() {
             leftMargin = dp(4)
         })
         panel.card.addView(header, matchWrap())
+
+        val queueRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        panel.queuedMessageInput = EditText(this).apply {
+            hint = "Queue text for next activation"
+            textSize = 12f
+            singleLine = false
+            maxLines = 2
+            setTextColor(textColor)
+            setHintTextColor(mutedColor)
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+            background = rounded(surfaceColor, dp(9), borderColor)
+        }
+        queueRow.addView(panel.queuedMessageInput, LinearLayout.LayoutParams(0, dp(46), 1f))
+        queueRow.addView(actionButton("Queue", true) { queueMessageForProfile(panel) },
+            LinearLayout.LayoutParams(dp(78), dp(42)).apply { leftMargin = dp(6) })
+        panel.card.addView(queueRow, matchWrap().apply { topMargin = dp(8) })
+        panel.queuedMessageStatus = text(
+            queuedMessageForProfile(profile.id)?.let { "A custom message is queued for the next activation." }
+                ?: "No custom message queued.",
+            11f, mutedColor
+        )
+        panel.card.addView(panel.queuedMessageStatus, matchWrap().apply { topMargin = dp(3) })
+
         panel.body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         panel.card.addView(panel.body, LinearLayout.LayoutParams(-1, 0, 1f))
         panels[profile.id] = panel
         refreshPanelLayout()
+    }
+
+    private fun queuedMessageKey(profileId: String): String = "workspace_queued_message_$profileId"
+
+    private fun queuedMessageForProfile(profileId: String): String? =
+        getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE)
+            .getString(queuedMessageKey(profileId), null)
+            ?.takeIf { it.isNotBlank() }
+
+    private fun queueMessageForProfile(panel: Panel) {
+        val message = panel.queuedMessageInput?.text?.toString()?.trim().orEmpty()
+        if (message.isBlank()) {
+            Toast.makeText(this, "Enter text before adding it to the queue.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE).edit()
+            .putString(queuedMessageKey(panel.profile.id), message)
+            .apply()
+        panel.queuedMessageInput?.text?.clear()
+        panel.queuedMessageStatus?.text = "Queued for " + panel.profile.label + " next activation."
+        Toast.makeText(this, "Message queued for " + panel.profile.label + ".", Toast.LENGTH_SHORT).show()
     }
 
     private fun showBrowserDiagnostics(panel: Panel) {
