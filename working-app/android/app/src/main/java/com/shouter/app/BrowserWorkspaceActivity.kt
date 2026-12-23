@@ -117,6 +117,14 @@ class BrowserWorkspaceActivity : Activity() {
         refreshPanelLayout()
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Keep the existing Activity and WebView instances through rotation.
+        // Re-measure the workspace grid for the new screen dimensions without
+        // rebuilding browser panels or navigating their current documents.
+        refreshPanelLayout()
+    }
+
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
