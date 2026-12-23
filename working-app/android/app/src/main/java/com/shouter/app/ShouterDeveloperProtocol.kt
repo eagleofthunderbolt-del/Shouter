@@ -50,6 +50,10 @@ internal object ShouterDeveloperProtocol {
             .toList()
     }
 
+    /** Select the next request not already reserved across monitor/process restarts. */
+    fun firstUnreserved(requests: List<Request>, reservedIds: Set<String>): Request? =
+        requests.firstOrNull { it.id !in reservedIds }
+
     /** JSON is deliberately string-valued and bounded so diagnostics cannot balloon chat context. */
     fun responseJson(
         request: Request,
