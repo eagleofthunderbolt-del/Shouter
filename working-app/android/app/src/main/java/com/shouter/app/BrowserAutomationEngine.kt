@@ -283,7 +283,7 @@ internal object BrowserAutomationEngine {
                   Number(style.opacity || 1) > 0 && rect.width > 0 && rect.height > 0;
               };
               let el = null;
-              if (location.hostname.toLowerCase().endsWith('chatgpt.com')) {
+              if (location.hostname.toLowerCase() === 'chatgpt.com' || location.hostname.toLowerCase().endsWith('.chatgpt.com')) {
                 const editableCandidates = Array.from(document.querySelectorAll(
                   'textarea,input,[contenteditable="true"],[contenteditable="plaintext-only"],[role="textbox"]'
                 )).filter(candidate => {
