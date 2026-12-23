@@ -128,6 +128,20 @@ internal object BrowserAutomationEngine {
         }
     }
 
+    fun clickContextNewChat(webView: WebView, callback: (Boolean) -> Unit) {
+        // Re-inspect immediately before acting so a stale Understand snapshot
+        // cannot redirect the click to ChatGPT's global New Conversation control.
+        inspect(webView) { page ->
+            val contextAction = page?.controls?.firstOrNull { control ->
+                val label = (control.label.ifBlank { control.placeholder })
+                    .lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+                control.inContextPanel && label == "new chat" && control.enabled
+            }
+            if (contextAction == null) callback(false)
+            else click(webView, contextAction.selector, callback)
+        }
+    }
+
     fun click(webView: WebView, selector: String, callback: (Boolean) -> Unit) {
         val quoted = JSONObject.quote(selector)
         val script = """
