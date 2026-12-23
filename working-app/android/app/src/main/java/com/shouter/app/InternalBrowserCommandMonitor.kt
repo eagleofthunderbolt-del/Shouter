@@ -515,7 +515,7 @@ internal class InternalBrowserCommandMonitor(
             }
             if (sendCandidates.size != 1) {
                 val isChatGPT = android.net.Uri.parse(refreshed.url).host
-                    ?.endsWith("chatgpt.com", ignoreCase = true) == true
+                    ?.equals("chatgpt.com", ignoreCase = true) == true
                 val generating = isChatGPT && refreshed.controls.any { control ->
                     control.enabled &&
                         (control.tag == "button" || control.role == "button") &&
@@ -627,7 +627,7 @@ internal class InternalBrowserCommandMonitor(
         val oldParts = previous.pathSegments
         val newParts = current.pathSegments
         previous.host.equals(current.host, ignoreCase = true) &&
-            previous.host?.endsWith("chatgpt.com", ignoreCase = true) == true &&
+            previous.host.equals("chatgpt.com", ignoreCase = true) &&
             oldParts.size >= 4 && newParts.size >= 4 &&
             oldParts[0] == "g" && newParts[0] == "g" &&
             oldParts[1] == newParts[1] &&
