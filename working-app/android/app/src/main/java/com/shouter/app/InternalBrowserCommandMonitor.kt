@@ -24,6 +24,7 @@ internal class InternalBrowserCommandMonitor(
     private val prefs = context.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
     private var active = false
     private var pollCount = 0
+    private var lastObservedConversationId = ""
     private var contextRecoveryStartedAt = 0L
     private var contextRecoveryFailed = false
     private var shouterControlPageLogged = false
@@ -56,6 +57,18 @@ internal class InternalBrowserCommandMonitor(
                     record("INSPECT", "Page snapshot unavailable")
                 } else {
                     shouterControlPageLogged = false
+                    val currentConversationId = conversationId(page.url)
+                    if (currentConversationId.isNotBlank() &&
+                        lastObservedConversationId.isNotBlank() &&
+                        currentConversationId != lastObservedConversationId) {
+                        record(
+                            "CHAT_SWITCH",
+                            "Different conversation detected · previous=$lastObservedConversationId · current=$currentConversationId · URL=${safeUrl(page.url)}"
+                        )
+                    }
+                    if (currentConversationId.isNotBlank()) {
+                        lastObservedConversationId = currentConversationId
+                    }
                     val parsed = page.visibleText.lineSequence()
                         .mapNotNull(CommandParser::parse)
                         .distinctBy { it.id }
@@ -347,10 +360,15 @@ internal class InternalBrowserCommandMonitor(
             val sendCandidates = refreshed.controls.filter { control ->
                 control.enabled &&
                     (control.tag == "button" || control.role == "button") &&
-                    control.label.trim().lowercase() in SEND_LABELS
+                    (control.label.trim().lowercase() in SEND_LABELS ||
+                        control.type.trim().lowercase() == "submit")
             }
             if (sendCandidates.size != 1) {
-                record("SEND", "Expected one Send control, found ${sendCandidates.size} · UUID=$commandId URL=${safeUrl(refreshed.url)}")
+                val candidates = refreshed.controls
+                    .filter { it.tag == "button" || it.role == "button" }
+                    .take(20)
+                    .joinToString(" || ") { "label=${it.label.take(70)} type=${it.type} selector=${it.selector.take(100)}" }
+                record("SEND", "Expected one Send control, found ${sendCandidates.size} · visible buttons=$candidates · UUID=$commandId URL=${safeUrl(refreshed.url)}")
                 publishStatus("Text is ready, but a unique Send control was not identified. Will retry Send detection.")
                 completion(false)
                 return@inspect
@@ -615,6 +633,12 @@ internal class InternalBrowserCommandMonitor(
     private fun record(stage: String, detail: String) {
         InternalBrowserDiagnostics.record(context, browserId, stage, detail)
     }
+
+    private fun conversationId(raw: String): String = try {
+        val segments = android.net.Uri.parse(raw).pathSegments
+        val index = segments.indexOf("c")
+        if (index >= 0 && index + 1 < segments.size) segments[index + 1].take(100) else ""
+    } catch (_: Exception) { "" }
 
     private fun safeUrl(raw: String): String = try {
         android.net.Uri.parse(raw).buildUpon().clearQuery().fragment(null).build().toString().take(180)
