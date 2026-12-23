@@ -49,6 +49,7 @@ internal object ShouterDeveloperProtocol {
         error: String? = null,
         capturedAt: String = Instant.now().toString()
     ): String {
+        val safeCapturedAt = capturedAt.filterNot(Char::isISOControl).take(64)
         val safeData = data.entries.take(10).associate { entry ->
             entry.key.filterNot(Char::isISOControl).take(64) to
                 entry.value.filterNot(Char::isISOControl).take(350)
@@ -58,7 +59,7 @@ internal object ShouterDeveloperProtocol {
             append("\"request_id\":").append(jsonString(request.id)).append(",")
             append("\"command\":").append(jsonString(request.command.wireName)).append(",")
             append("\"status\":").append(jsonString(status.name)).append(",")
-            append("\"captured_at\":").append(jsonString(capturedAt)).append(",")
+            append("\"captured_at\":").append(jsonString(safeCapturedAt)).append(",")
             append("\"data\":{")
             safeData.entries.forEachIndexed { index, entry ->
                 if (index > 0) append(",")
@@ -70,7 +71,7 @@ internal object ShouterDeveloperProtocol {
         }
         return if (payload.length <= MAX_RESPONSE_CHARS) payload else {
             "{\"request_id\":${jsonString(request.id)},\"command\":${jsonString(request.command.wireName)}," +
-                "\"status\":\"UNKNOWN\",\"captured_at\":${jsonString(capturedAt)},\"data\":{},\"truncated\":true}"
+                "\"status\":\"UNKNOWN\",\"captured_at\":${jsonString(safeCapturedAt)},\"data\":{},\"truncated\":true}"
         }
     }
 
