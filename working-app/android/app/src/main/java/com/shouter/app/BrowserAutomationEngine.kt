@@ -128,15 +128,13 @@ internal object BrowserAutomationEngine {
               .filter(x => x.text.length >= 12 && x.text.length <= 1200 && phrase.test(x.text))
               .sort((a, b) => a.text.length - b.text.length)[0];
             if (!notice) return 'context_notice_element=not_found';
-            const lines = [];
+            const lines = ['NOTICE text=' + notice.text.slice(0, 180)];
             let root = notice.el;
             for (let depth = 0; root && root !== document.body && depth < 5; depth++, root = root.parentElement) {
-              const summary = (root.innerText || root.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 260);
               lines.push('ANCESTOR depth=' + depth + ' tag=' + root.tagName.toLowerCase() +
                 ' role=' + (root.getAttribute('role') || '') +
                 ' class=' + String(root.className || '').slice(0, 100) +
-                ' testid=' + (root.getAttribute('data-testid') || '') +
-                ' text=' + summary);
+                ' testid=' + (root.getAttribute('data-testid') || ''));
               const actions = Array.from(root.querySelectorAll(
                 'button,a,[role],[tabindex],[onclick],input,svg'
               )).filter(visible).slice(0, 35);
