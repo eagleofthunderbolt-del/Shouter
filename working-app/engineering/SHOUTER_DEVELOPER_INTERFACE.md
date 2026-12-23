@@ -52,9 +52,9 @@ adb shell am instrument -w -e shouter_command inspect_accessibility \
 
 Every command returns a bounded JSON envelope containing `schema_version`, `request_id`, `command`, `captured_at`, `status`, `evidence_source`, and `data`.
 
-- `OK`: the command's defined evidence is present.
+- `OK`: the diagnostic probe ran and returned the evidence required by that command. It does NOT mean the inspected subsystem is healthy or ready. For example, accessibility may be disabled while its setting is successfully inspected.
 - `FAIL`: a required self-test check failed.
-- `UNKNOWN`: evidence is missing, stale, ambiguous, or cannot establish the requested state.
+- `UNKNOWN`: evidence is missing, stale, ambiguous, or cannot establish the requested state. An absent composer or Send control in a fixture is expected to remain UNKNOWN, not FAIL or OK.
 - Responses are bounded; oversized output is reduced to an `UNKNOWN` truncation envelope.
 - No command returns chat message text, credentials, cookies, tokens, or arbitrary page content.
 
