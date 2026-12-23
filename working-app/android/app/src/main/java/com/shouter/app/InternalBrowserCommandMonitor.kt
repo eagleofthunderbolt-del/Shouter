@@ -28,6 +28,7 @@ internal class InternalBrowserCommandMonitor(
     private var contextRecoveryFailed = false
     private var shouterControlPageLogged = false
     private var contextNewChatLookupAfter = 0L
+    private var lastContextDebugLogged = ""
     private var pendingContextCommand: ShouterCommand? = null
     private var activeCommand: ShouterCommand? = null
     private val retryAfterByCommand = mutableMapOf<String, Long>()
@@ -85,8 +86,20 @@ internal class InternalBrowserCommandMonitor(
                             if (newChat == null) {
                                 record(
                                     "CONTEXT",
-                                    "Context limit detected, but no uniquely labelled New Chat button was identified inside the context panel · matches=${panelNewChatCandidates.size}"
+                                    "New Chat selection failed · context candidates=${panelNewChatCandidates.size} · total controls=${page.controls.size} · labelled New Chat controls=${page.controls.count { normalizeLabel(it.label + " " + it.placeholder).contains("new chat") }}"
                                 )
+                                val controlAudit = page.controls
+                                    .filter { it.tag == "button" || it.role.isNotBlank() || it.label.isNotBlank() }
+                                    .take(45)
+                                    .joinToString("\n") { control ->
+                                        val labelMatch = normalizeLabel(control.label + " " + control.placeholder).contains("new chat")
+                                        "CONTROL tag=${control.tag} role=${control.role} enabled=${control.enabled} inPanel=${control.inContextPanel} newChatLabel=$labelMatch label=${control.label.take(100)} selector=${control.selector.take(160)}"
+                                    }
+                                val diagnostic = (page.contextDebug + "\nCONTROL_AUDIT\n" + controlAudit).take(8500)
+                                if (diagnostic != lastContextDebugLogged) {
+                                    record("CONTEXT_DOM", diagnostic)
+                                    lastContextDebugLogged = diagnostic
+                                }
                                 contextNewChatLookupAfter = now + NEW_CHAT_LOOKUP_BACKOFF_MS
                                 publishStatus("Context window is full, but the New Chat control inside its panel could not be identified.")
                             } else {
