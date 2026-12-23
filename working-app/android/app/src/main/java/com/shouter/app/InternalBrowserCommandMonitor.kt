@@ -60,7 +60,10 @@ internal class InternalBrowserCommandMonitor(
                         .distinctBy { it.id }
                         .toList()
                     val now = System.currentTimeMillis()
-                    if (isContextLimitNotice(page.visibleText) || hasContextPanelNewChat(page)) {
+                    val continuationBannerConfirmed =
+                        contextRecoveryStartedAt != 0L && isContinuationBanner(page.visibleText)
+                    if ((isContextLimitNotice(page.visibleText) || hasContextPanelNewChat(page)) &&
+                        !continuationBannerConfirmed) {
                         if (pendingContextCommand == null) {
                             // Context recovery outranks page classification. Preserve
                             // the accepted command if its activation text is still pending.
@@ -118,11 +121,10 @@ internal class InternalBrowserCommandMonitor(
                         contextNewChatLookupAfter = 0L
                         pendingContextCommand = null
                     } else if (contextRecoveryStartedAt != 0L) {
-                        if (isContinuationBanner(page.visibleText)) {
-                            // A ready composer alone could be a blank conversation.
-                            // Resume only when ChatGPT explicitly confirms that the
-                            // prior conversation was continued.
-                            record("CONTEXT", "Continuation banner confirmed; resuming command")
+                        if (continuationBannerConfirmed) {
+                            // The explicit continuation banner outranks old context-limit
+                            // wording retained in the continued transcript.
+                            record("CONTEXT", "Exact 'continued from your past chat' banner confirmed; resuming command")
                             contextRecoveryStartedAt = 0L
                             val pending = pendingContextCommand
                             pendingContextCommand = null
