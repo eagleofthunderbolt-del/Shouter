@@ -42,7 +42,8 @@ internal class InternalBrowserCommandMonitor(
             }
             BrowserAutomationEngine.inspect(webView) { page ->
                 if (!active) return@inspect
-                if (page != null && isShouterControlConversation(page.url)) {
+                if (page != null && isShouterControlConversation(page.url) &&
+                    !isContextLimitNotice(page.visibleText) && !hasContextPanelNewChat(page)) {
                     if (!shouterControlPageLogged) {
                         record("MONITOR", "Skipped Shouter control conversation; this page belongs to the user-facing layer")
                         shouterControlPageLogged = true
@@ -59,7 +60,11 @@ internal class InternalBrowserCommandMonitor(
                     val now = System.currentTimeMillis()
                     if (isContextLimitNotice(page.visibleText) || hasContextPanelNewChat(page)) {
                         if (pendingContextCommand == null) {
-                            pendingContextCommand = parsed.firstOrNull { candidate ->
+                            // Context recovery outranks page classification. Preserve
+                            // the accepted command if its activation text is still pending.
+                            pendingContextCommand = activeCommand?.takeIf {
+                                pendingSendUrl(it.id) != null
+                            } ?: parsed.firstOrNull { candidate ->
                                 !isHandledOrInFlight(candidate.id)
                             }
                         }
@@ -269,26 +274,23 @@ internal class InternalBrowserCommandMonitor(
                 completion(false)
                 return@inspect
             }
-            if (refreshed.url != expectedUrl) {
-                clearPendingSend(commandId)
-                publishStatus("Page changed before Send could be confirmed. Will retry.")
-                completion(false)
-                return@inspect
-            }
-            // A context-limit notice outranks the ordinary Send path. Do not
-            // dispatch Send into a blocked/full conversation; let the monitor's
-            // context-recovery branch start New Chat and resume this UUID there.
+            // The context-limit panel can replace/canonicalize the page URL.
+            // Detect it before URL mismatch handling so it cannot bypass recovery.
             if (isContextLimitNotice(refreshed.visibleText) || hasContextPanelNewChat(refreshed)) {
-                // Preserve the exact command while the blocked conversation is
-                // recovered. The context-panel structure is authoritative even
-                // when ChatGPT changes the wording of its visible notice.
                 pendingContextCommand = activeCommand?.takeIf { it.id == commandId }
                     ?: refreshed.visibleText.lineSequence()
                         .mapNotNull(CommandParser::parse)
                         .firstOrNull { it.id == commandId }
                 clearPendingSend(commandId)
-                record("CONTEXT", "Context panel detected before Send; preserving command for New Chat recovery · UUID=$commandId")
+                record("CONTEXT", "Context window full detected before URL or Send checks; preserving command for New Chat recovery · UUID=$commandId")
                 publishStatus("Context window is full. New Chat recovery takes priority; Send is paused.")
+                completion(false)
+                return@inspect
+            }
+            if (refreshed.url != expectedUrl) {
+                record("NAVIGATION", "Page URL changed before Send and no context-limit panel was detected · UUID=$commandId")
+                clearPendingSend(commandId)
+                publishStatus("Page changed before Send could be confirmed. Will retry.")
                 completion(false)
                 return@inspect
             }
