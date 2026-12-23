@@ -100,9 +100,12 @@ internal object BrowserAutomationEngine {
           const controls = Array.from(new Set(ordered)).slice(0, 320).map(el => ({
               tag: el.tagName.toLowerCase(),
               role: el.getAttribute('role') || '',
+              // Prefer the human-facing accessible/text label. data-testid is
+              // only a fallback because it often contains implementation names
+              // such as "new-chat-button" rather than the visible action label.
               label: (el.getAttribute('aria-label') || el.getAttribute('title') ||
-                el.getAttribute('data-testid') || el.innerText || el.value ||
-                el.textContent || '').trim().slice(0, 220),
+                el.innerText || el.value || el.textContent ||
+                el.getAttribute('data-testid') || '').trim().slice(0, 220),
               placeholder: el.getAttribute('placeholder') || '',
               value: (el.value || (el.isContentEditable ? el.innerText : '') || '').trim().slice(0, 4000),
               type: el.getAttribute('type') || '',
