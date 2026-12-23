@@ -31,10 +31,17 @@ internal object ShouterDeveloperProtocol {
     enum class Status { OK, FAIL, UNKNOWN }
     data class Request(val id: String, val command: Command)
 
-    /** Parse only exact developer markers. Existing user-command syntax is untouched. */
-    fun parseRequests(visibleText: String): List<Request> {
+    /**
+     * Parse exact developer markers. Conflicting payloads sharing an ID are
+     * rejected as a group. Reserved IDs are filtered before the execution
+     * quota, so old visible markers cannot consume every available slot.
+     */
+    fun parseRequests(
+        visibleText: String,
+        reservedIds: Set<String> = emptySet()
+    ): List<Request> {
         if (visibleText.isEmpty()) return emptyList()
-        return visibleText.lineSequence()
+        val grouped = visibleText.lineSequence()
             .take(MAX_SCAN_LINES)
             .mapNotNull { line ->
                 val match = requestPattern.matchEntire(line.trim()) ?: return@mapNotNull null
@@ -45,9 +52,14 @@ internal object ShouterDeveloperProtocol {
                 if (parsedId.version() != 4 || parsedId.toString() != id) return@mapNotNull null
                 Request(id, command)
             }
-            .distinctBy { it.id }
+            .groupBy { it.id }
+
+        return grouped.values.mapNotNull { occurrences ->
+            val commands = occurrences.map { it.command }.distinct()
+            if (commands.size == 1) occurrences.first() else null
+        }
+            .filterNot { it.id in reservedIds }
             .take(MAX_REQUESTS_PER_SNAPSHOT)
-            .toList()
     }
 
     /** Select the next request not already reserved across monitor/process restarts. */
