@@ -88,9 +88,10 @@ class BrowserWorkspaceActivity : Activity() {
         BrowserProfileRepository.profiles(this).forEach { addPanel(it) }
         updateEmptyState()
         val restoreIds = savedInstanceState?.getStringArrayList(STATE_EXPANDED)
+            ?: readPersistedExpandedPanels()
         val initialId = intent.getStringExtra(EXTRA_PROFILE_ID)
-        val requested = restoreIds ?: listOfNotNull(initialId)
-        requested.distinct().forEach { id ->
+        val requested = (restoreIds + listOfNotNull(initialId)).distinct()
+        requested.forEach { id ->
             panels[id]?.let(::expandPanel)
         }
         focusedPanelId = savedInstanceState?.getString(STATE_FOCUSED)
@@ -602,6 +603,7 @@ class BrowserWorkspaceActivity : Activity() {
         panel.focusButton.isEnabled = true
         expandedOrder.remove(panel.profile.id)
         expandedOrder.add(panel.profile.id)
+        persistExpandedPanels()
 
         panel.monitor = InternalBrowserCommandMonitor(this, webView, panel.profile.id) { message ->
             runOnUiThread {
@@ -658,6 +660,7 @@ class BrowserWorkspaceActivity : Activity() {
         panel.focusButton.isEnabled = false
         if (focusedPanelId == panel.profile.id) focusedPanelId = null
         expandedOrder.remove(panel.profile.id)
+        persistExpandedPanels()
         refreshPanelLayout()
     }
 
@@ -683,7 +686,28 @@ class BrowserWorkspaceActivity : Activity() {
         panel.focusButton.isEnabled = false
         if (focusedPanelId == panel.profile.id) focusedPanelId = null
         expandedOrder.remove(panel.profile.id)
+        persistExpandedPanels()
         refreshPanelLayout()
+    }
+
+    /**
+     * Keep the user's open/closed choice across leaving and reopening the
+     * workspace. A destroyed Activity must recreate open WebViews from their
+     * isolated profile and last URL instead of silently collapsing every panel.
+     */
+    private fun readPersistedExpandedPanels(): List<String> =
+        getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE)
+            .getString(STATE_EXPANDED_PREF, "")
+            .orEmpty()
+            .split(',')
+            .map(String::trim)
+            .filter(String::isNotEmpty)
+
+    private fun persistExpandedPanels() {
+        getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE)
+            .edit()
+            .putString(STATE_EXPANDED_PREF, expandedOrder.distinct().joinToString(","))
+            .apply()
     }
 
     private fun savePanel(panel: Panel) {
@@ -868,6 +892,7 @@ class BrowserWorkspaceActivity : Activity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        persistExpandedPanels()
         outState.putStringArrayList(STATE_EXPANDED, ArrayList(expandedOrder))
         outState.putStringArrayList(STATE_HIDDEN, ArrayList(hiddenChromePanelIds))
         outState.putString(STATE_FOCUSED, focusedPanelId)
@@ -875,6 +900,7 @@ class BrowserWorkspaceActivity : Activity() {
     }
 
     override fun onDestroy() {
+        persistExpandedPanels()
         panels.values.toList().forEach { panel ->
             panel.monitor?.stop()
             panel.webView?.let { webView ->
@@ -966,6 +992,8 @@ class BrowserWorkspaceActivity : Activity() {
 
     companion object {
         const val EXTRA_PROFILE_ID = "com.shouter.app.extra.WORKSPACE_PROFILE_ID"
+        private const val WORKSPACE_PREFS = "shouter_browser_workspace"
+        private const val STATE_EXPANDED_PREF = "expanded_profiles"
         private const val STATE_EXPANDED = "workspace_expanded_profiles"
         private const val STATE_HIDDEN = "workspace_hidden_browser_chrome"
         private const val STATE_FOCUSED = "workspace_focused_profile"
