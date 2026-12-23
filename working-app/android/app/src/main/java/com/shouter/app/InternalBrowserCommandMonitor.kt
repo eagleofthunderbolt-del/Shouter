@@ -43,6 +43,7 @@ internal class InternalBrowserCommandMonitor(
             BrowserAutomationEngine.inspect(webView) { page ->
                 if (!active) return@inspect
                 if (page != null && isShouterControlConversation(page.url) &&
+                    contextRecoveryStartedAt == 0L &&
                     !isContextLimitNotice(page.visibleText) && !hasContextPanelNewChat(page)) {
                     if (!shouterControlPageLogged) {
                         record("MONITOR", "Skipped Shouter control conversation; this page belongs to the user-facing layer")
@@ -276,17 +277,26 @@ internal class InternalBrowserCommandMonitor(
             }
             // The context-limit panel can replace/canonicalize the page URL.
             // Detect it before URL mismatch handling so it cannot bypass recovery.
-            if (isContextLimitNotice(refreshed.visibleText) || hasContextPanelNewChat(refreshed)) {
+            val contextNoticeDetected = isContextLimitNotice(refreshed.visibleText)
+            val contextPanelDetected = hasContextPanelNewChat(refreshed)
+            if (contextNoticeDetected || contextPanelDetected) {
                 pendingContextCommand = activeCommand?.takeIf { it.id == commandId }
                     ?: refreshed.visibleText.lineSequence()
                         .mapNotNull(CommandParser::parse)
                         .firstOrNull { it.id == commandId }
                 clearPendingSend(commandId)
-                record("CONTEXT", "Context window full detected before URL or Send checks; preserving command for New Chat recovery · UUID=$commandId")
+                record(
+                    "CONTEXT",
+                    "Context-window-full detected after insertion; Send blocked; notice=$contextNoticeDetected panelNewChat=$contextPanelDetected · UUID=$commandId"
+                )
                 publishStatus("Context window is full. New Chat recovery takes priority; Send is paused.")
                 completion(false)
                 return@inspect
             }
+            record(
+                "CONTEXT_CHECK",
+                "Post-insertion check found no context-limit notice or context-panel New Chat control; Send lookup may proceed · UUID=$commandId"
+            )
             if (refreshed.url != expectedUrl) {
                 record("NAVIGATION", "Page URL changed before Send and no context-limit panel was detected · UUID=$commandId")
                 clearPendingSend(commandId)
@@ -391,12 +401,11 @@ internal class InternalBrowserCommandMonitor(
     }
 
     private fun isContinuationBanner(text: String): Boolean {
+        // This is the explicit confirmation shown by ChatGPT after its
+        // context-limit New Chat action. Do not treat a generic new-chat page
+        // or unrelated "previous conversation" text as successful recovery.
         val normalized = normalizeLabel(text)
-        return normalized.contains("continued from") ||
-            normalized.contains("continuing from") ||
-            normalized.contains("past conversation") ||
-            normalized.contains("previous conversation") ||
-            normalized.contains("new chat started")
+        return normalized.contains("continued from your past chat")
     }
 
     private fun normalizeLabel(value: String): String =
