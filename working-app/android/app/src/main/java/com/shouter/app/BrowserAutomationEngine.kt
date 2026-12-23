@@ -67,14 +67,29 @@ internal object BrowserAutomationEngine {
             ].filter(Boolean).join(' ').toLowerCase().replace(/[^a-z0-9]+/g, ' ');
             return /new chat|new conversation|start new|new thread|new session/.test(label);
           };
+          const normalizedControlLabel = (el) => {
+            const raw = el.getAttribute('aria-label') || el.getAttribute('title') ||
+              el.innerText || el.value || el.textContent || '';
+            return raw.toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+          };
           const contextPanelFor = (el) => {
-            let node = el;
+            // Only the two actual actions in ChatGPT's context-limit panel belong
+            // to it. Do not mark every control below a broad page ancestor.
+            const ownLabel = normalizedControlLabel(el);
+            if (ownLabel !== 'new chat' && ownLabel !== 'upgrade to pro') return false;
+
+            let node = el.parentElement;
             for (let depth = 0; node && node !== document.body && depth < 10; depth++, node = node.parentElement) {
               const text = (node.innerText || node.textContent || '').toLowerCase().replace(/\s+/g, ' ');
-              if (/context window|maximum context|maximum length|conversation.{0,35}(too long|limit)|chat.{0,25}(too long|limit)|start a new chat|new chat to continue|continue.{0,20}new chat|keep talking by starting/.test(text)) return true;
-              if (node.getAttribute('role') === 'dialog' || node.getAttribute('aria-modal') === 'true') {
-                if (/new chat|new conversation|continue|start over/.test(text)) return true;
-              }
+              if (!/context window|maximum context|maximum length|conversation.{0,35}(too long|limit)|chat.{0,25}(too long|limit)|start a new chat|new chat to continue|continue.{0,20}new chat|keep talking by starting/.test(text)) continue;
+
+              const panelActionLabels = Array.from(node.querySelectorAll('button,[role="button"],[role="menuitem"],[role="link"],a'))
+                .filter(visible)
+                .map(normalizedControlLabel)
+                .filter(label => label === 'new chat' || label === 'upgrade to pro');
+              const uniqueActions = new Set(panelActionLabels);
+              if (panelActionLabels.length === 2 &&
+                  uniqueActions.has('new chat') && uniqueActions.has('upgrade to pro')) return true;
             }
             return false;
           };
