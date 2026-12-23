@@ -384,6 +384,16 @@ internal class InternalBrowserCommandMonitor(
         if (pendingUrl != null) clearPendingSend(commandId)
 
         val queuedMessage = queuedActivationMessage()
+        if (queuedMessage != null && page.controls.any { control ->
+                control.enabled &&
+                    (control.tag == "button" || control.role == "button") &&
+                    normalizeLabel(control.label) in setOf("stop", "stop generating", "stop response", "stop responding")
+            }) {
+            record("QUEUE_WAIT", "A custom activation message is queued; current AI generation is still active, so insertion is waiting · browser=$browserId · UUID=$commandId")
+            publishStatus("Custom message queued. Waiting for the AI to finish before inserting it.")
+            completion(false)
+            return
+        }
         val activationText = queuedMessage ?: prefs.getString(
             ShouterState.ACTIVATION_TEXT,
             ShouterState.DEFAULT_ACTIVATION_TEXT
