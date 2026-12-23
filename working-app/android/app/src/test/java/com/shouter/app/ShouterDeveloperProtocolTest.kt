@@ -45,6 +45,50 @@ class ShouterDeveloperProtocolTest {
         assertEquals(secondId, next?.id)
     }
 
+    @Test fun unknownComposerAndSendEvidenceDoesNotReportOk() {
+        assertEquals(
+            ShouterDeveloperProtocol.Status.UNKNOWN,
+            ShouterDeveloperProtocol.statusFor(
+                ShouterDeveloperProtocol.Command.INSPECT_COMPOSER,
+                mapOf("composer_state" to "NOT_FOUND")
+            )
+        )
+        assertEquals(
+            ShouterDeveloperProtocol.Status.UNKNOWN,
+            ShouterDeveloperProtocol.statusFor(
+                ShouterDeveloperProtocol.Command.INSPECT_SEND,
+                mapOf("send_state" to "AMBIGUOUS")
+            )
+        )
+    }
+
+    @Test fun successfulComposerAndSelfTestReportOk() {
+        assertEquals(
+            ShouterDeveloperProtocol.Status.OK,
+            ShouterDeveloperProtocol.statusFor(
+                ShouterDeveloperProtocol.Command.INSPECT_COMPOSER,
+                mapOf("composer_state" to "UNIQUE_CANDIDATE")
+            )
+        )
+        assertEquals(
+            ShouterDeveloperProtocol.Status.OK,
+            ShouterDeveloperProtocol.statusFor(
+                ShouterDeveloperProtocol.Command.RUN_SELF_TEST,
+                mapOf("result" to "PASS")
+            )
+        )
+    }
+
+    @Test fun failedSelfTestReportsFail() {
+        assertEquals(
+            ShouterDeveloperProtocol.Status.FAIL,
+            ShouterDeveloperProtocol.statusFor(
+                ShouterDeveloperProtocol.Command.RUN_SELF_TEST,
+                mapOf("result" to "FAIL")
+            )
+        )
+    }
+
     @Test fun responseIsBoundedJsonAndKeepsRequestCorrelation() {
         val request = ShouterDeveloperProtocol.Request(
             "90e60ee9-a943-445d-ac33-9f9aaa02f0d4",
