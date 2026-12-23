@@ -499,7 +499,13 @@ class BrowserWorkspaceActivity : Activity() {
             copyBrowserDiagnostics(panel)
         }, equalButton())
 
-        val status = text("Page interpreter ready", 11f, mutedColor)
+        // Restore the last first-layer state so the workspace shadow is accurate
+        // immediately, even when the workspace was recreated after backgrounding.
+        val status = text(
+            InternalBrowserDiagnostics.readStatus(this, panel.profile.id) ?: "Page interpreter ready",
+            11f,
+            mutedColor
+        )
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
