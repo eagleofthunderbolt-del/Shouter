@@ -54,6 +54,20 @@ internal object ShouterDeveloperProtocol {
     fun firstUnreserved(requests: List<Request>, reservedIds: Set<String>): Request? =
         requests.firstOrNull { it.id !in reservedIds }
 
+    /** Top-level status must not claim success when a diagnostic has no reliable target evidence. */
+    fun statusFor(command: Command, data: Map<String, String>): Status = when (command) {
+        Command.RUN_SELF_TEST -> if (data["result"] == "PASS") Status.OK else Status.FAIL
+        Command.INSPECT_ACCESSIBILITY ->
+            if (data["state"] == "UNKNOWN") Status.UNKNOWN else Status.OK
+        Command.INSPECT_COMPOSER ->
+            if (data["composer_state"] == "UNIQUE_CANDIDATE") Status.OK else Status.UNKNOWN
+        Command.INSPECT_SEND ->
+            if (data["send_state"] == "UNIQUE_CANDIDATE") Status.OK else Status.UNKNOWN
+        Command.INSPECT_BROWSER ->
+            if (data["live_host"] == null || data["live_host"] == "UNKNOWN") Status.UNKNOWN else Status.OK
+        else -> Status.OK
+    }
+
     /** JSON is deliberately string-valued and bounded so diagnostics cannot balloon chat context. */
     fun responseJson(
         request: Request,
