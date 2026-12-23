@@ -362,6 +362,9 @@ internal class InternalBrowserCommandMonitor(
             return
         }
         record("ACTION", "Handling ${command.type} UUID=${command.id}")
+        activeCommand?.let { previous ->
+            prefs.edit().remove(contextReplayTextKey(previous.id)).apply()
+        }
         activeCommand = command
         when (command.type) {
             CommandType.IM_DEACTIVATING -> {
@@ -381,7 +384,13 @@ internal class InternalBrowserCommandMonitor(
         }
     }
 
-    private fun activateComposer(commandId: String, page: BrowserPageModel, preferVisibleComposer: Boolean = false, completion: (Boolean) -> Unit) {
+    private fun activateComposer(
+        commandId: String,
+        page: BrowserPageModel,
+        preferVisibleComposer: Boolean = false,
+        activationTextOverride: String? = null,
+        completion: (Boolean) -> Unit
+    ) {
         val pendingUrl = pendingSendUrl(commandId)
         if (pendingUrl != null && pendingSendClicked(commandId)) {
             // ChatGPT may assign a conversation URL after the first submitted
@@ -406,7 +415,7 @@ internal class InternalBrowserCommandMonitor(
             completion(false)
             return
         }
-        val activationText = queuedMessage ?: prefs.getString(
+        val activationText = activationTextOverride?.takeIf { it.isNotBlank() } ?: queuedMessage ?: prefs.getString(
             ShouterState.ACTIVATION_TEXT,
             ShouterState.DEFAULT_ACTIVATION_TEXT
         ).orEmpty()
@@ -504,6 +513,7 @@ internal class InternalBrowserCommandMonitor(
                     ?: refreshed.visibleText.lineSequence()
                         .mapNotNull(CommandParser::parse)
                         .firstOrNull { it.id == commandId }
+                rememberContextReplayText(commandId, pendingSendText(commandId).orEmpty())
                 clearPendingSend(commandId)
                 record(
                     "CONTEXT",
@@ -630,6 +640,7 @@ internal class InternalBrowserCommandMonitor(
             }
             val composerCleared = composerCandidates.size == 1 && composerCandidates.single().value.isBlank()
             if (submittedInTranscript && composerCleared) {
+                rememberContextReplayText(commandId, expectedText)
                 clearPendingSend(commandId)
                 consumeQueuedActivationMessage(expectedText)
                 record("SEND", "Message visible in conversation and composer cleared; submission confirmed · UUID=$commandId")
@@ -727,6 +738,18 @@ internal class InternalBrowserCommandMonitor(
     private fun normalizeLabel(value: String): String =
         value.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim().replace(Regex("\\s+"), " ")
 
+    private fun contextReplayTextKey(id: String): String = CONTEXT_REPLAY_TEXT_PREFIX + id
+
+    private fun rememberContextReplayText(id: String, text: String) {
+        if (text.isNotBlank() && activeCommand?.id == id &&
+            activeCommand?.type in setOf(CommandType.IM_DEACTIVATING, CommandType.NOTIFY_BUT_CONTINUE)) {
+            prefs.edit().putString(contextReplayTextKey(id), text).apply()
+        }
+    }
+
+    private fun contextReplayText(id: String): String? =
+        prefs.getString(contextReplayTextKey(id), null)?.takeIf { it.isNotBlank() }
+
     private fun contextReplayKey(id: String): String = CONTEXT_REPLAY_STARTED_PREFIX + id
 
     private fun contextReplayStarted(id: String): Boolean =
@@ -743,8 +766,14 @@ internal class InternalBrowserCommandMonitor(
      * the confirmed new conversation. Do not rerun notification/owner actions.
      */
     private fun replayContextActivation(command: ShouterCommand, page: BrowserPageModel, attempt: Int = 0) {
-        activateComposer(command.id, page, preferVisibleComposer = true) { succeeded ->
+        activateComposer(
+            command.id,
+            page,
+            preferVisibleComposer = true,
+            activationTextOverride = contextReplayText(command.id)
+        ) { succeeded ->
             finishAttempt(command.id, succeeded)
+            if (succeeded) prefs.edit().remove(contextReplayTextKey(command.id)).apply()
             if (!succeeded && attempt < CONTEXT_REPLAY_RETRY_ATTEMPTS && active) {
                 record(
                     "CONTEXT_REPLAY",
@@ -972,6 +1001,7 @@ internal class InternalBrowserCommandMonitor(
     private companion object {
         const val QUEUED_MESSAGE_PREF_PREFIX = "workspace_queued_message_"
         const val CONTEXT_REPLAY_STARTED_PREFIX = "internal_browser_context_replay_started_"
+        const val CONTEXT_REPLAY_TEXT_PREFIX = "internal_browser_context_replay_text_"
         const val CONTEXT_REPLAY_RETRY_ATTEMPTS = 2
         const val POLL_INTERVAL_MS = 1_500L
         const val BACKGROUND_POLL_INTERVAL_MS = 5_000L
