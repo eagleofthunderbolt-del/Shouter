@@ -76,11 +76,12 @@ internal class InternalBrowserCommandMonitor(
                                 }
                                 if (score == 0) null else control to score
                             }
-                            val bestScore = newConversationCandidates.maxOfOrNull { it.second } ?: 0
-                            val bestCandidates = newConversationCandidates.filter { it.second == bestScore }
-                            // The upper control in the context-limit panel is the
-                            // "New Conversation" action. Select it by screen position,
-                            // not by guessing between duplicate "New Chat" labels.
+                            val panelCandidates = newConversationCandidates.filter { it.first.inContextPanel }
+                            val bestScore = panelCandidates.maxOfOrNull { it.second } ?: 0
+                            val bestCandidates = panelCandidates.filter { it.second == bestScore }
+                            // Only select controls inside the context-limit panel. When
+                            // that panel exposes two equivalent actions, the upper one
+                            // is the "New Conversation" action.
                             val newConversation = bestCandidates.minByOrNull { it.first.top }?.first
                             if (newConversation == null) {
                                 val visibleActions = page.controls
@@ -94,10 +95,10 @@ internal class InternalBrowserCommandMonitor(
                                     }
                                 record(
                                     "CONTEXT",
-                                    "Context limit detected, but no visible New Conversation control was found · action labels=${visibleActions.ifBlank { "none" }}"
+                                    "Context limit detected, but no New Conversation control was identified inside the context panel · action labels=${visibleActions.ifBlank { "none" }}"
                                 )
                                 contextNewChatLookupAfter = now + NEW_CHAT_LOOKUP_BACKOFF_MS
-                                onStatus("Context window is full, but the New Conversation control could not be identified.")
+                                onStatus("Context window is full, but the New Conversation control inside its panel could not be identified.")
                             } else {
                                 contextRecoveryStartedAt = now
                                 record("CONTEXT", "Context limit detected; clicking upper New Conversation control")
