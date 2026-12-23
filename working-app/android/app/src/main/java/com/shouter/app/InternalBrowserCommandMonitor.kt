@@ -209,7 +209,7 @@ internal class InternalBrowserCommandMonitor(
                             if (pending == null) {
                                 record(
                                     "CONTEXT",
-                                    "'continued from' banner confirmed; active UUID=${activeCommand?.id ?: "none"} was already submitted or no command needs replay. No duplicate insertion."
+                                    "New Chat transition confirmed; active UUID=${activeCommand?.id ?: "none"} was already submitted or no command needs replay. No duplicate insertion."
                                 )
                                 contextRecoveryStartedAt = 0L
                                 contextRecoveryBannerConfirmed = false
@@ -243,7 +243,7 @@ internal class InternalBrowserCommandMonitor(
                                     }
                                     page.documentReadyState != "complete" || composerCount != 1 -> {
                                         if (readiness != lastRecoveryReadinessLogged) {
-                                            record("COMPOSER_READINESS_WAIT", "Continuation confirmed; waiting for one visible composer · $readiness\n${page.composerAudit}".take(4200))
+                                            record("COMPOSER_READINESS_WAIT", "New Chat confirmed; waiting for one visible composer · $readiness\n${page.composerAudit}".take(4200))
                                             lastRecoveryReadinessLogged = readiness
                                         }
                                         publishStatus("New Chat continued. Waiting for the page and composer to become ready.")
@@ -251,11 +251,12 @@ internal class InternalBrowserCommandMonitor(
                                     else -> {
                                         record(
                                             "CONTEXT",
-                                            "'continued from' banner confirmed; resuming original UUID=${pending.id} · URL=${safeUrl(page.url)} · documentReady=${page.documentReadyState} · pageBusy=${page.pageBusy}"
+                                            "New Chat transition confirmed; resuming original UUID=${pending.id} · URL=${safeUrl(page.url)} · documentReady=${page.documentReadyState} · pageBusy=${page.pageBusy}"
                                         )
                                         record("COMPOSER_READINESS", "Post-recovery composer ready · URL=${safeUrl(page.url)} · $readiness\n${page.composerAudit}".take(4200))
                                         contextRecoveryStartedAt = 0L
                                         contextRecoveryBannerConfirmed = false
+                                        contextRecoveryOriginUrl = ""
                                         lastRecoveryReadinessLogged = ""
                                         pendingContextCommand = null
                                         record("DETECTED", "${pending.type} UUID=${pending.id} resumed after New Chat confirmation")
@@ -264,7 +265,7 @@ internal class InternalBrowserCommandMonitor(
                                 }
                                 if (contextRecoveryStartedAt != 0L &&
                                     now - contextRecoveryStartedAt > CONTEXT_RECOVERY_TIMEOUT_MS) {
-                                    record("CONTEXT", "Continuation was confirmed, but the new composer did not become ready before timeout; recovery stopped · UUID=${pending.id}")
+                                    record("CONTEXT", "New Chat transition was confirmed, but the new composer did not become ready before timeout; recovery stopped · UUID=${pending.id}")
                                     contextRecoveryStartedAt = 0L
                                     contextRecoveryBannerConfirmed = false
                                     contextRecoveryOriginUrl = ""
@@ -275,9 +276,10 @@ internal class InternalBrowserCommandMonitor(
                                 }
                             }
                         } else if (now - contextRecoveryStartedAt > CONTEXT_RECOVERY_TIMEOUT_MS) {
-                            record("CONTEXT", "Continuation banner not detected before timeout; recovery stopped")
+                            record("CONTEXT", "New Chat transition was not detected before timeout; recovery stopped")
                             contextRecoveryStartedAt = 0L
                             contextRecoveryBannerConfirmed = false
+                            contextRecoveryOriginUrl = ""
                             contextRecoveryFailed = true
                             lastRecoveryReadinessLogged = ""
                             pendingContextCommand = null
@@ -666,22 +668,27 @@ internal class InternalBrowserCommandMonitor(
         inputMethod.hideSoftInputFromWindow(webView.windowToken, 0)
     }
 
-    private fun isChatGPTNewConversationTransition(previousUrl: String, currentUrl: String): Boolean = try {
-        val previous = android.net.Uri.parse(previousUrl)
-        val current = android.net.Uri.parse(currentUrl)
-        if (!previous.host.equals("chatgpt.com", ignoreCase = true) ||
-            !current.host.equals("chatgpt.com", ignoreCase = true)) return false
-        val oldParts = previous.pathSegments
-        val newParts = current.pathSegments
-        val oldChatIndex = oldParts.indexOf("c")
-        val newChatIndex = newParts.indexOf("c")
-        oldChatIndex >= 0 && newChatIndex >= 0 &&
-            oldParts.take(oldChatIndex) == newParts.take(newChatIndex) &&
-            oldParts.getOrNull(oldChatIndex + 1).orEmpty().isNotBlank() &&
-            newParts.getOrNull(newChatIndex + 1).orEmpty().isNotBlank() &&
-            oldParts[oldChatIndex + 1] != newParts[newChatIndex + 1]
-    } catch (_: Exception) {
-        false
+    private fun isChatGPTNewConversationTransition(previousUrl: String, currentUrl: String): Boolean {
+        return try {
+            val previous = android.net.Uri.parse(previousUrl)
+            val current = android.net.Uri.parse(currentUrl)
+            if (!previous.host.equals("chatgpt.com", ignoreCase = true) ||
+                !current.host.equals("chatgpt.com", ignoreCase = true)) {
+                false
+            } else {
+                val oldParts = previous.pathSegments
+                val newParts = current.pathSegments
+                val oldChatIndex = oldParts.indexOf("c")
+                val newChatIndex = newParts.indexOf("c")
+                oldChatIndex >= 0 && newChatIndex >= 0 &&
+                    oldParts.take(oldChatIndex) == newParts.take(newChatIndex) &&
+                    oldParts.getOrNull(oldChatIndex + 1).orEmpty().isNotBlank() &&
+                    newParts.getOrNull(newChatIndex + 1).orEmpty().isNotBlank() &&
+                    oldParts[oldChatIndex + 1] != newParts[newChatIndex + 1]
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun isContinuationBanner(text: String): Boolean {
