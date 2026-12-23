@@ -148,7 +148,7 @@ internal object ShouterDeveloperDiagnostics {
         val status = prefs(context)
         val checks = linkedMapOf<String, Boolean>()
         checks["package_identity"] = context.packageName == "com.shouter.app"
-        checks["status_preferences_readable"] = runCatching { status.all.size >= 0 }.getOrDefault(false)
+        checks["status_preferences_readable"] = runCatching { status.all.keys.all { it.isNotBlank() } }.getOrDefault(false)
         checks["diagnostics_store_readable"] = runCatching { ShouterDiagnostics.read(context); true }.getOrDefault(false)
         checks["browser_profile_repository_readable"] = runCatching { BrowserProfileRepository.find(context, browserId); true }.getOrDefault(false)
         checks["accessibility_settings_readable"] = runCatching { accessibilityEnabled(context); true }.getOrDefault(false)
@@ -158,14 +158,14 @@ internal object ShouterDeveloperDiagnostics {
             manager.getMemoryInfo(memory)
             memory.totalMem > 0L
         }.getOrDefault(false)
-        checks["page_snapshot_schema_valid"] = page.url.isNotBlank() && page.documentReadyState in setOf("loading", "interactive", "complete")
+        checks["page_snapshot_fixture_schema_valid"] = page.url.isNotBlank() && page.documentReadyState in setOf("loading", "interactive", "complete")
         checks.forEach { (name, passed) -> put(name, passed.toString()) }
         val failed = checks.filterValues { !it }.keys
         put("passed", (checks.size - failed.size).toString())
         put("failed", failed.size.toString())
         put("result", if (failed.isEmpty()) "PASS" else "FAIL")
         put("read_only", "true")
-        put("evidence_scope", "native diagnostic provider and local app state; no live target-app interaction")
+        put("evidence_scope", "native diagnostic provider, local app state, and supplied page-model schema only; no live target-app interaction")
         put("note", "A PASS confirms these local probes only. It does not certify accessibility delivery, live browser DOM, composer readiness, Send behavior, or physical-device compatibility.")
     }
     private fun accessibilityEnabled(context: Context): Boolean {
