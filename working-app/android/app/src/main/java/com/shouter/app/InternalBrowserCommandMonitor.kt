@@ -56,7 +56,7 @@ internal class InternalBrowserCommandMonitor(
                         .distinctBy { it.id }
                         .toList()
                     val now = System.currentTimeMillis()
-                    if (isContextLimitNotice(page.visibleText)) {
+                    if (isContextLimitNotice(page.visibleText) || hasContextPanelNewChat(page)) {
                         if (pendingContextCommand == null) {
                             pendingContextCommand = parsed.firstOrNull { candidate ->
                                 !isHandledOrInFlight(candidate.id)
@@ -276,9 +276,15 @@ internal class InternalBrowserCommandMonitor(
             // A context-limit notice outranks the ordinary Send path. Do not
             // dispatch Send into a blocked/full conversation; let the monitor's
             // context-recovery branch start New Chat and resume this UUID there.
-            if (isContextLimitNotice(refreshed.visibleText)) {
+            if (isContextLimitNotice(refreshed.visibleText) || hasContextPanelNewChat(refreshed)) {
+                // Preserve the exact command while the blocked conversation is
+                // recovered. The context-panel structure is authoritative even
+                // when ChatGPT changes the wording of its visible notice.
+                pendingContextCommand = refreshed.visibleText.lineSequence()
+                    .mapNotNull(CommandParser::parse)
+                    .firstOrNull { it.id == commandId }
                 clearPendingSend(commandId)
-                record("CONTEXT", "Context window full before Send; pausing command for New Chat recovery · UUID=$commandId")
+                record("CONTEXT", "Context panel detected before Send; preserving command for New Chat recovery · UUID=$commandId")
                 publishStatus("Context window is full. New Chat recovery takes priority; Send is paused.")
                 completion(false)
                 return@inspect
@@ -367,6 +373,12 @@ internal class InternalBrowserCommandMonitor(
     } catch (_: Exception) {
         false
     }
+
+    private fun hasContextPanelNewChat(page: BrowserPageModel): Boolean =
+        page.controls.any { control ->
+            control.enabled && control.inContextPanel &&
+                normalizeLabel(control.label.ifBlank { control.placeholder }) == "new chat"
+        }
 
     private fun isContextLimitNotice(text: String): Boolean {
         val normalized = normalizeLabel(text)
