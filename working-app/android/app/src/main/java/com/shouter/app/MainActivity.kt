@@ -207,9 +207,9 @@ class MainActivity : Activity() {
         )
         memoryCard.addView(makeSwitch(
             "Automatic memory-pressure management",
-            prefs.getBoolean("memory_pressure_manager_enabled", true)
+            prefs.getBoolean(ShouterMemoryPressureManager.PREF_ENABLED, true)
         ) { checked ->
-            prefs.edit().putBoolean("memory_pressure_manager_enabled", checked).apply()
+            prefs.edit().putBoolean(ShouterMemoryPressureManager.PREF_ENABLED, checked).apply()
             Toast.makeText(
                 this@MainActivity,
                 if (checked) "Memory-pressure management is on." else "Memory-pressure management is off.",
