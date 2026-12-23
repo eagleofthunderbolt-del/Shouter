@@ -7,13 +7,13 @@
 - Android package: `com.shouter.app`
 - Release configuration: version name/code default to `1.1.4` / `1000014`; release signing is supplied through the existing permanent-keystore CI secrets.
 - Existing CI workflow: `.github/workflows/plugin-app-android.yml`; it runs backbone tests and Android unit tests and builds/verifies a signed release APK. It does not currently run Android emulator instrumentation tests.
-- No production code has been changed in this implementation branch yet.
+- The native-side developer channel is implemented in `InternalBrowserCommandMonitor.kt`; it parses a separate marker, collects read-only diagnostics, inserts a bounded JSON response, and uses the existing Send-verification path. The channel does not add a JavaScript bridge to arbitrary websites.
 
 ## Internal-browser constraint
 
 The development assistant is being used inside Shouter's internal browser. The browser workspace enables JavaScript for website operation, but the existing native automation surface is deliberately based on `WebView.evaluateJavascript` and does **not** register an `addJavascriptInterface` bridge. Keep that boundary: do not expose a generic native interface to arbitrary website JavaScript.
 
-The intended bridge is native-side polling of the already-inspected AI page, using a distinct developer-command marker and parser. It must be separate from the existing three user commands. Responses are correlated by UUID and returned to the same AI conversation using a bounded, explicit composer/send operation. Restrict command recognition to supported, explicitly allowlisted AI origins and reject developer markers on unrelated pages.
+The implemented bridge is native-side polling of the already-inspected AI page, using a distinct developer-command marker and parser. It is separate from the existing three user commands. Responses are correlated by UUID and returned to the same AI conversation using a bounded composer/send operation with the existing submission-verification path. Command recognition is restricted to the supported AI host allowlist and unrelated pages are ignored. The live path still needs emulator and physical-device verification.
 
 ## Developer request protocol
 
