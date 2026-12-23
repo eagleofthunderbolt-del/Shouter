@@ -138,7 +138,7 @@ class BrowserWorkspaceActivity : Activity() {
             // WebView still owns it. Release this workspace's WebViews before
             // opening the manager so removing a browser works in one visit.
             expandedOrder.toList().forEach { id ->
-                panels[id]?.let(::collapsePanel)
+                panels[id]?.let { collapsePanel(it, updatePersistedState = false) }
             }
             startActivity(android.content.Intent(this@BrowserWorkspaceActivity, BrowserManagerActivity::class.java))
         }, LinearLayout.LayoutParams(dp(104), dp(46)).apply { leftMargin = dp(8) })
@@ -640,7 +640,7 @@ class BrowserWorkspaceActivity : Activity() {
         }
     }
 
-    private fun collapsePanel(panel: Panel) {
+    private fun collapsePanel(panel: Panel, updatePersistedState: Boolean = true) {
         val webView = panel.webView ?: return
         panel.monitor?.stop()
         panel.monitor = null
@@ -660,7 +660,7 @@ class BrowserWorkspaceActivity : Activity() {
         panel.focusButton.isEnabled = false
         if (focusedPanelId == panel.profile.id) focusedPanelId = null
         expandedOrder.remove(panel.profile.id)
-        persistExpandedPanels()
+        if (updatePersistedState) persistExpandedPanels()
         refreshPanelLayout()
     }
 
@@ -703,10 +703,10 @@ class BrowserWorkspaceActivity : Activity() {
             .map(String::trim)
             .filter(String::isNotEmpty)
 
-    private fun persistExpandedPanels() {
+    private fun persistExpandedPanels(ids: List<String> = expandedOrder) {
         getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE)
             .edit()
-            .putString(STATE_EXPANDED_PREF, expandedOrder.distinct().joinToString(","))
+            .putString(STATE_EXPANDED_PREF, ids.distinct().joinToString(","))
             .apply()
     }
 
@@ -869,8 +869,20 @@ class BrowserWorkspaceActivity : Activity() {
         }
         updateEmptyState()
         refreshPanelLayout()
-        expandedOrder.toList().forEach { id ->
-            panels[id]?.let { it.webView?.onResume(); it.monitor?.start() }
+        // Recreate any panels temporarily released while visiting the browser
+        // manager, as well as after returning from another Activity.
+        val desiredOpenIds = readPersistedExpandedPanels().filter { it in currentIds }
+        if (desiredOpenIds != readPersistedExpandedPanels()) {
+            persistExpandedPanels(desiredOpenIds)
+        }
+        desiredOpenIds.forEach { id ->
+            panels[id]?.let { panel ->
+                if (!panel.expanded) expandPanel(panel)
+                else {
+                    panel.webView?.onResume()
+                    panel.monitor?.start()
+                }
+            }
         }
     }
 
