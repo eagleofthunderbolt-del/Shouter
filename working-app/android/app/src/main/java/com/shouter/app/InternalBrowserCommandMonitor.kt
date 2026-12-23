@@ -155,14 +155,17 @@ internal class InternalBrowserCommandMonitor(
                                     "CONTEXT",
                                     "New Chat selection failed · context candidates=${panelNewChatCandidates.size} · total controls=${page.controls.size} · labelled New Chat controls=${page.controls.count { normalizeLabel(it.label + " " + it.placeholder).contains("new chat") }}"
                                 )
-                                val controlAudit = page.controls
-                                    .filter { it.tag == "button" || it.role.isNotBlank() || it.label.isNotBlank() }
-                                    .take(45)
-                                    .joinToString("\n") { control ->
-                                        val labelMatch = normalizeLabel(control.label + " " + control.placeholder).contains("new chat")
-                                        "CONTROL tag=${control.tag} role=${control.role} enabled=${control.enabled} inPanel=${control.inContextPanel} newChatLabel=$labelMatch label=${control.label.take(100)} selector=${control.selector.take(160)}"
-                                    }
-                                val diagnostic = (page.contextDebug + "\nCONTROL_AUDIT\n" + controlAudit).take(8500)
+                                val labelledNewChatControls = page.controls.withIndex().filter { (_, control) ->
+                                    normalizeLabel(control.label + " " + control.placeholder).contains("new chat")
+                                }
+                                val controlAudit = labelledNewChatControls.joinToString("\n") { (index, control) ->
+                                    "NEW_CHAT_CANDIDATE index=$index tag=${control.tag} role=${control.role} enabled=${control.enabled} editable=${control.editable} inPanel=${control.inContextPanel} label=${control.label.take(120)} placeholder=${control.placeholder.take(120)} selector=${control.selector.take(220)}"
+                                }.ifBlank { "NEW_CHAT_CANDIDATES none" }
+                                val diagnostic = (
+                                    page.contextDebug +
+                                        "\nNEW_CHAT_CANDIDATE_AUDIT count=${labelledNewChatControls.size} panelEligible=${panelNewChatCandidates.size}" +
+                                        "\nCONTROL_AUDIT\n" + controlAudit
+                                    ).take(8500)
                                 if (diagnostic != lastContextDebugLogged) {
                                     record("CONTEXT_DOM", diagnostic)
                                     lastContextDebugLogged = diagnostic
@@ -315,19 +318,14 @@ internal class InternalBrowserCommandMonitor(
                         }
                     } else {
                         val command = parsed.firstOrNull { candidate ->
-                            !isHandledOrInFlight(candidate.id) &&
-                                retryAfter(candidate.id) <= now
+                            !isHandledOrInFlight(candidate.id) && retryAfter(candidate.id) <= now
                         }
                         if (command != null) {
-                            record("DETECTED", "${command.type} UUID=${command.id} URL=${safeUrl(page.url)}")
+                            record("DETECTED", command.type.toString() + " UUID=" + command.id + " URL=" + safeUrl(page.url))
                             handle(command, page)
                         } else if (pollCount++ % SCAN_LOG_EVERY == 0) {
-                            val markerLines = page.visibleText.lineSequence()
-                                .count { it.contains("Shouter-", ignoreCase = true) }
-                            record(
-                                "SCAN",
-                                "No new command · parsed=${parsed.size} markerLines=$markerLines chars=${page.visibleText.length} URL=${safeUrl(page.url)}"
-                            )
+                            val markerLines = page.visibleText.lineSequence().count { it.contains("Shouter-", ignoreCase = true) }
+                            record("SCAN", "No new command · parsed=" + parsed.size + " markerLines=" + markerLines + " chars=" + page.visibleText.length + " URL=" + safeUrl(page.url))
                         }
                     }
                 }
@@ -646,10 +644,8 @@ internal class InternalBrowserCommandMonitor(
         }
     }
 
-    /**
-     * The Shouter GPT conversation is the user's control surface, not an AI
-     * target. Never parse commands or run page automation inside that page.
-     */
+    /** Developer diagnostics are exposed only through Android instrumentation, never page text. */
+
     private fun isShouterControlConversation(rawUrl: String): Boolean = try {
         android.net.Uri.parse(rawUrl).pathSegments.any { segment ->
             segment.equals("shouter", ignoreCase = true) ||
