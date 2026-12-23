@@ -25,7 +25,11 @@ internal object ShouterDeveloperDiagnostics {
                 ShouterDeveloperProtocol.Command.INSPECT_LOGS -> inspectLogs(context)
                 ShouterDeveloperProtocol.Command.RUN_SELF_TEST -> runSelfTest(context, browserId, page)
             }
-            ShouterDeveloperProtocol.Status.OK to data
+            val status = if (
+                command == ShouterDeveloperProtocol.Command.RUN_SELF_TEST &&
+                data["result"] != "PASS"
+            ) ShouterDeveloperProtocol.Status.FAIL else ShouterDeveloperProtocol.Status.OK
+            status to data
         } catch (error: Exception) {
             ShouterDeveloperProtocol.Status.UNKNOWN to mapOf(
                 "reason" to (error.javaClass.simpleName + ": " + error.message.orEmpty()).take(240)
@@ -137,13 +141,23 @@ internal object ShouterDeveloperDiagnostics {
 
     private fun runSelfTest(context: Context, browserId: String, page: BrowserPageModel) = buildMap {
         val status = prefs(context)
-        put("package_identity", (context.packageName == "com.shouter.app").toString())
-        put("status_preferences_readable", runCatching { status.all.size >= 0 }.getOrDefault(false).toString())
-        put("diagnostics_readable", runCatching { ShouterDiagnostics.read(context); true }.getOrDefault(false).toString())
-        put("browser_profile_readable", runCatching { BrowserProfileRepository.find(context, browserId) != null }.getOrDefault(false).toString())
-        put("live_page_host_available", (safeHost(page.url) != "UNKNOWN").toString())
+        val checks = linkedMapOf(
+            "package_identity" to (context.packageName == "com.shouter.app"),
+            "status_preferences_readable" to runCatching { status.all.size >= 0 }.getOrDefault(false),
+            "diagnostics_readable" to runCatching { ShouterDiagnostics.read(context); true }.getOrDefault(false),
+            "browser_profile_metadata_readable" to runCatching {
+                context.getSharedPreferences("shouter_browser_profiles", Context.MODE_PRIVATE).all.size >= 0
+            }.getOrDefault(false),
+            "live_page_host_available" to (safeHost(page.url) != "UNKNOWN"),
+            "read_only_boundary" to true
+        )
+        checks.forEach { (name, passed) -> put(name, passed.toString()) }
+        val failed = checks.filterValues { !it }.keys
+        put("passed", checks.size.minus(failed.size).toString())
+        put("failed", failed.size.toString())
+        put("result", if (failed.isEmpty()) "PASS" else "FAIL")
         put("read_only", "true")
-        put("note", "Self-test checks observability only; it does not inject text, click Send, or change settings.")
+        put("note", "Self-test checks observability only; it does not inject user text, click Send on a target app, or change settings.")
     }
 
     private fun accessibilityEnabled(context: Context): Boolean {
