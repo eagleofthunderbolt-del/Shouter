@@ -193,7 +193,8 @@ internal class InternalBrowserCommandMonitor(
 
     private fun activateComposer(commandId: String, page: BrowserPageModel, completion: (Boolean) -> Unit) {
         if (pendingSendUrl(commandId) == page.url) {
-            attemptSend(commandId, page.url, completion)
+            if (pendingSendClicked(commandId)) verifySendSubmission(commandId, page.url, pendingSendText(commandId).orEmpty(), 0, completion)
+            else attemptSend(commandId, page.url, completion)
             return
         }
 
@@ -231,7 +232,10 @@ internal class InternalBrowserCommandMonitor(
             }
             record("INSERT", "Activation text inserted · method=${result.reason} · UUID=$commandId URL=${safeUrl(page.url)}")
             onStatus("Activation text inserted in the target AI. Preparing Send.")
-            savePendingSend(commandId, page.url)
+            savePendingSend(commandId, page.url, prefs.getString(
+                ShouterState.ACTIVATION_TEXT,
+                ShouterState.DEFAULT_ACTIVATION_TEXT
+            ).orEmpty())
             handler.postDelayed({
                 if (!active) {
                     completion(false)
@@ -284,13 +288,59 @@ internal class InternalBrowserCommandMonitor(
                 return@inspect
             }
             BrowserAutomationEngine.click(webView, sendCandidates.single().selector) { clicked ->
-                if (clicked) clearPendingSend(commandId)
-                record("SEND", if (clicked) "Send click dispatched · UUID=$commandId" else "Send click FAILED · UUID=$commandId")
-                onStatus(
-                    if (clicked) "Internal browser Send click dispatched."
-                    else "Internal browser Send click failed. Will retry Send detection."
-                )
-                completion(clicked)
+                if (!clicked) {
+                    record("SEND", "Send click FAILED · UUID=$commandId")
+                    onStatus("Send control could not be activated. Will retry.")
+                    completion(false)
+                } else {
+                    markPendingSendClicked(commandId)
+                    record("SEND", "Send click dispatched; verifying actual submission · UUID=$commandId")
+                    onStatus("Send activated. Checking that the message appeared in the conversation.")
+                    handler.postDelayed({
+                        verifySendSubmission(commandId, expectedUrl, pendingSendText(commandId).orEmpty(), 0, completion)
+                    }, SEND_VERIFY_DELAY_MS)
+                }
+            }
+        }
+    }
+
+    private fun verifySendSubmission(
+        commandId: String,
+        expectedUrl: String,
+        expectedText: String,
+        attempt: Int,
+        completion: (Boolean) -> Unit
+    ) {
+        if (!active) { completion(false); return }
+        if (attempt >= SEND_VERIFY_ATTEMPTS) {
+            record("SEND", "Submission not confirmed; preserving pending state to avoid duplicate Send · UUID=$commandId")
+            onStatus("Send was activated, but submission could not be confirmed. Shouter will verify again without sending a duplicate.")
+            completion(false)
+            return
+        }
+        BrowserAutomationEngine.inspect(webView) { page ->
+            if (!active) { completion(false); return@inspect }
+            if (page == null || page.url != expectedUrl) {
+                handler.postDelayed({ verifySendSubmission(commandId, expectedUrl, expectedText, attempt + 1, completion) }, SEND_VERIFY_DELAY_MS)
+                return@inspect
+            }
+            val normalize = { value: String -> value.lowercase().replace(Regex("\\s+"), " ").trim() }
+            val submittedInTranscript = normalize(page.visibleText).contains(normalize(expectedText))
+            val composerCandidates = page.controls.filter { control ->
+                control.enabled && control.editable &&
+                    (control.label + " " + control.placeholder).lowercase().let { description ->
+                        description.contains("message") || description.contains("prompt") ||
+                            description.contains("chat") || description.contains("reply") || description.contains("ask")
+                    }
+            }
+            val composerCleared = composerCandidates.size == 1 && composerCandidates.single().value.isBlank()
+            if (submittedInTranscript && composerCleared) {
+                clearPendingSend(commandId)
+                record("SEND", "Message visible in conversation and composer cleared; submission confirmed · UUID=$commandId")
+                onStatus("Message submitted and confirmed in the conversation.")
+                completion(true)
+            } else {
+                handler.postDelayed({ verifySendSubmission(commandId, expectedUrl, expectedText, attempt + 1, completion) }, SEND_VERIFY_DELAY_MS)
             }
         }
     }
@@ -326,14 +376,18 @@ internal class InternalBrowserCommandMonitor(
     private fun normalizeLabel(value: String): String =
         value.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim().replace(Regex("\\s+"), " ")
 
-    private fun pendingSendUrl(id: String): String? =
-        prefs.getString(PENDING_SEND_URL_PREFIX + id, null)
+    private fun pendingSendUrl(id: String): String? = prefs.getString(PENDING_SEND_URL_PREFIX + id, null)
+    private fun pendingSendText(id: String): String? = prefs.getString(PENDING_SEND_TEXT_PREFIX + id, null)
+    private fun pendingSendClicked(id: String): Boolean = prefs.getBoolean(PENDING_SEND_CLICKED_PREFIX + id, false)
+    private fun markPendingSendClicked(id: String) { prefs.edit().putBoolean(PENDING_SEND_CLICKED_PREFIX + id, true).apply() }
 
-    private fun savePendingSend(id: String, url: String) = synchronized(HANDLED_LOCK) {
+    private fun savePendingSend(id: String, url: String, text: String) = synchronized(HANDLED_LOCK) {
         val ids = readIds(PENDING_SEND_IDS_KEY).filterNot { it == id } + id
         prefs.edit()
             .putString(PENDING_SEND_IDS_KEY, ids.takeLast(MAX_REMEMBERED_IDS).joinToString("\n"))
             .putString(PENDING_SEND_URL_PREFIX + id, url)
+            .putString(PENDING_SEND_TEXT_PREFIX + id, text)
+            .remove(PENDING_SEND_CLICKED_PREFIX + id)
             .apply()
     }
 
@@ -342,6 +396,8 @@ internal class InternalBrowserCommandMonitor(
         prefs.edit()
             .putString(PENDING_SEND_IDS_KEY, ids.joinToString("\n"))
             .remove(PENDING_SEND_URL_PREFIX + id)
+            .remove(PENDING_SEND_TEXT_PREFIX + id)
+            .remove(PENDING_SEND_CLICKED_PREFIX + id)
             .apply()
     }
 
@@ -508,6 +564,10 @@ internal class InternalBrowserCommandMonitor(
         const val IN_FLIGHT_IDS_KEY = "internal_browser_in_flight_ids"
         const val PENDING_SEND_IDS_KEY = "internal_browser_pending_send_ids"
         const val PENDING_SEND_URL_PREFIX = "internal_browser_pending_send_url_"
+        const val PENDING_SEND_TEXT_PREFIX = "internal_browser_pending_send_text_"
+        const val PENDING_SEND_CLICKED_PREFIX = "internal_browser_pending_send_clicked_"
+        const val SEND_VERIFY_DELAY_MS = 600L
+        const val SEND_VERIFY_ATTEMPTS = 10
         const val RETRY_AFTER_PREFIX = "internal_browser_retry_after_"
         const val IN_FLIGHT_TTL_MS = 30_000L
         val SEND_LABELS = setOf("send", "send message", "send prompt", "submit")
