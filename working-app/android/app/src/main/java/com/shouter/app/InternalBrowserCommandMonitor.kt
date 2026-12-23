@@ -31,6 +31,7 @@ internal class InternalBrowserCommandMonitor(
     private var contextNewChatLookupAfter = 0L
     private var lastContextDebugLogged = ""
     private var contextRecoveryBannerConfirmed = false
+    private var contextRecoveryOriginUrl = ""
     private var lastRecoveryReadinessLogged = ""
     private var pendingContextCommand: ShouterCommand? = null
     private var activeCommand: ShouterCommand? = null
@@ -87,9 +88,20 @@ internal class InternalBrowserCommandMonitor(
                         .distinctBy { it.id }
                         .toList()
                     val now = System.currentTimeMillis()
-                    if (contextRecoveryStartedAt != 0L && isContinuationBanner(page.visibleText)) {
+                    val continuationBannerDetected = isContinuationBanner(page.visibleText)
+                    val continuationUrlDetected = contextRecoveryStartedAt != 0L &&
+                        isChatGPTNewConversationTransition(contextRecoveryOriginUrl, page.url)
+                    if (contextRecoveryStartedAt != 0L &&
+                        (continuationBannerDetected || continuationUrlDetected)) {
+                        if (!contextRecoveryBannerConfirmed && continuationUrlDetected && !continuationBannerDetected) {
+                            record(
+                                "CONTEXT",
+                                "New Chat confirmed by ChatGPT conversation URL transition even though the continuation banner was not exposed · from=${safeUrl(contextRecoveryOriginUrl)} · to=${safeUrl(page.url)}"
+                            )
+                        }
                         contextRecoveryBannerConfirmed = true
                     }
+                    if (contextRecoveryStartedAt != 0L) hideWebViewKeyboard()
                     val continuationBannerConfirmed =
                         contextRecoveryStartedAt != 0L && contextRecoveryBannerConfirmed
                     if (!isContextLimitNotice(page.visibleText) && !hasContextPanelNewChat(page)) {
@@ -151,18 +163,21 @@ internal class InternalBrowserCommandMonitor(
                             } else {
                                 contextRecoveryStartedAt = now
                                 contextRecoveryBannerConfirmed = false
+                                contextRecoveryOriginUrl = page.url
                                 lastRecoveryReadinessLogged = ""
                                 record("CONTEXT", "Context limit detected; clicking the explicitly labelled New Chat button")
                                 BrowserAutomationEngine.clickContextNewChat(webView) { clicked ->
                                     if (!clicked) {
                                         contextRecoveryStartedAt = 0L
                                         contextRecoveryBannerConfirmed = false
+                                        contextRecoveryOriginUrl = ""
                                         lastRecoveryReadinessLogged = ""
                                         contextNewChatLookupAfter = System.currentTimeMillis() + NEW_CHAT_LOOKUP_BACKOFF_MS
                                     }
+                                    if (clicked) hideWebViewKeyboard()
                                     record(
                                         "CONTEXT",
-                                        if (clicked) "New Chat click dispatched; waiting for continuation banner"
+                                        if (clicked) "New Chat click dispatched; waiting for continuation banner or a confirmed conversation URL transition"
                                         else "New Chat click was rejected; waiting for page update before retry"
                                     )
                                     publishStatus(
@@ -172,9 +187,10 @@ internal class InternalBrowserCommandMonitor(
                                 }
                             }
                         } else if (contextRecoveryStartedAt != 0L && now - contextRecoveryStartedAt > CONTEXT_RECOVERY_TIMEOUT_MS) {
-                            record("CONTEXT", "Continuation banner not detected before timeout; recovery stopped")
+                            record("CONTEXT", "New Chat transition was not confirmed before timeout; recovery stopped")
                             contextRecoveryStartedAt = 0L
                             contextRecoveryBannerConfirmed = false
+                            contextRecoveryOriginUrl = ""
                             contextRecoveryFailed = true
                             lastRecoveryReadinessLogged = ""
                             pendingContextCommand = null
@@ -184,6 +200,7 @@ internal class InternalBrowserCommandMonitor(
                         contextRecoveryFailed = false
                         contextNewChatLookupAfter = 0L
                         contextRecoveryBannerConfirmed = false
+                        contextRecoveryOriginUrl = ""
                         lastRecoveryReadinessLogged = ""
                         pendingContextCommand = null
                     } else if (contextRecoveryStartedAt != 0L) {
@@ -196,6 +213,7 @@ internal class InternalBrowserCommandMonitor(
                                 )
                                 contextRecoveryStartedAt = 0L
                                 contextRecoveryBannerConfirmed = false
+                                contextRecoveryOriginUrl = ""
                                 lastRecoveryReadinessLogged = ""
                             } else {
                                 val composerCount = page.controls.count { control ->
@@ -212,6 +230,7 @@ internal class InternalBrowserCommandMonitor(
                                         record("CONTEXT", "UUID=${pending.id} was already submitted before recovery; refusing duplicate reinsertion")
                                         contextRecoveryStartedAt = 0L
                                         contextRecoveryBannerConfirmed = false
+                                        contextRecoveryOriginUrl = ""
                                         lastRecoveryReadinessLogged = ""
                                         pendingContextCommand = null
                                     }
@@ -248,6 +267,7 @@ internal class InternalBrowserCommandMonitor(
                                     record("CONTEXT", "Continuation was confirmed, but the new composer did not become ready before timeout; recovery stopped · UUID=${pending.id}")
                                     contextRecoveryStartedAt = 0L
                                     contextRecoveryBannerConfirmed = false
+                                    contextRecoveryOriginUrl = ""
                                     contextRecoveryFailed = true
                                     lastRecoveryReadinessLogged = ""
                                     pendingContextCommand = null
@@ -411,6 +431,7 @@ internal class InternalBrowserCommandMonitor(
                 completion(false)
                 return@enterText
             }
+            hideWebViewKeyboard()
             record("INSERT", "Activation text inserted · method=${result.reason} · UUID=$commandId URL=${safeUrl(page.url)}")
             publishStatus("Activation text inserted in the target AI. Preparing Send.")
             savePendingSend(
@@ -633,6 +654,32 @@ internal class InternalBrowserCommandMonitor(
             oldParts[1] == newParts[1] &&
             oldParts[2] == "c" && newParts[2] == "c" &&
             newParts.last().startsWith("local-chatgpt:", ignoreCase = true)
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun hideWebViewKeyboard() {
+        val activity = context as? android.app.Activity ?: return
+        if (activity.currentFocus is android.widget.EditText) return
+        val inputMethod = context.getSystemService(Context.INPUT_METHOD_SERVICE)
+            as? android.view.inputmethod.InputMethodManager ?: return
+        inputMethod.hideSoftInputFromWindow(webView.windowToken, 0)
+    }
+
+    private fun isChatGPTNewConversationTransition(previousUrl: String, currentUrl: String): Boolean = try {
+        val previous = android.net.Uri.parse(previousUrl)
+        val current = android.net.Uri.parse(currentUrl)
+        if (!previous.host.equals("chatgpt.com", ignoreCase = true) ||
+            !current.host.equals("chatgpt.com", ignoreCase = true)) return false
+        val oldParts = previous.pathSegments
+        val newParts = current.pathSegments
+        val oldChatIndex = oldParts.indexOf("c")
+        val newChatIndex = newParts.indexOf("c")
+        oldChatIndex >= 0 && newChatIndex >= 0 &&
+            oldParts.take(oldChatIndex) == newParts.take(newChatIndex) &&
+            oldParts.getOrNull(oldChatIndex + 1).orEmpty().isNotBlank() &&
+            newParts.getOrNull(newChatIndex + 1).orEmpty().isNotBlank() &&
+            oldParts[oldChatIndex + 1] != newParts[newChatIndex + 1]
     } catch (_: Exception) {
         false
     }
