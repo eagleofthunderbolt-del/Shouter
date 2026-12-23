@@ -149,7 +149,7 @@ internal class InternalBrowserCommandMonitor(
                             pendingContextCommand = null
                             if (pending != null && !isHandledOrInFlight(pending.id)) {
                                 record("DETECTED", "${pending.type} UUID=${pending.id} resumed after New Chat confirmation")
-                                handle(pending, page)
+                                handle(pending, page, afterContextRecovery = true)
                             }
                         } else if (now - contextRecoveryStartedAt > CONTEXT_RECOVERY_TIMEOUT_MS) {
                             record("CONTEXT", "Continuation banner not detected before timeout; recovery stopped")
@@ -196,7 +196,7 @@ internal class InternalBrowserCommandMonitor(
         record("MONITOR", "Stopped · URL=${safeUrl(webView.url.orEmpty())}")
     }
 
-    private fun handle(command: ShouterCommand, page: BrowserPageModel) {
+    private fun handle(command: ShouterCommand, page: BrowserPageModel, afterContextRecovery: Boolean = false) {
         if (!reserve(command.id)) {
             record("DUPLICATE", "UUID=${command.id} already handled/in flight")
             return
@@ -205,7 +205,7 @@ internal class InternalBrowserCommandMonitor(
         activeCommand = command
         when (command.type) {
             CommandType.IM_DEACTIVATING -> {
-                activateComposer(commandId = command.id, page = page) { succeeded -> finishAttempt(command.id, succeeded) }
+                activateComposer(commandId = command.id, page = page, preferVisibleComposer = afterContextRecovery) { succeeded -> finishAttempt(command.id, succeeded) }
             }
             CommandType.NOTIFY_BUT_CONTINUE -> {
                 notifyOwnerOnce(command.id, command.message.orEmpty())
@@ -221,7 +221,7 @@ internal class InternalBrowserCommandMonitor(
         }
     }
 
-    private fun activateComposer(commandId: String, page: BrowserPageModel, completion: (Boolean) -> Unit) {
+    private fun activateComposer(commandId: String, page: BrowserPageModel, preferVisibleComposer: Boolean = false, completion: (Boolean) -> Unit) {
         val pendingUrl = pendingSendUrl(commandId)
         if (pendingUrl != null && pendingSendClicked(commandId)) {
             // ChatGPT may assign a conversation URL after the first submitted
@@ -262,7 +262,8 @@ internal class InternalBrowserCommandMonitor(
             prefs.getString(
                 ShouterState.ACTIVATION_TEXT,
                 ShouterState.DEFAULT_ACTIVATION_TEXT
-            ).orEmpty()
+            ).orEmpty(),
+            preferVisibleMatch = preferVisibleComposer
         ) { result ->
             if (!result.inserted) {
                 record("INSERT", "Text insertion FAILED · reason=${result.reason} · UUID=$commandId URL=${safeUrl(page.url)}")
