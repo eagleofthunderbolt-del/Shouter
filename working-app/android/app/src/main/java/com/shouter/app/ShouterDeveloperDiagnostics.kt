@@ -141,7 +141,7 @@ internal object ShouterDeveloperDiagnostics {
         put("status_preferences_readable", runCatching { status.all.size >= 0 }.getOrDefault(false).toString())
         put("diagnostics_readable", runCatching { ShouterDiagnostics.read(context); true }.getOrDefault(false).toString())
         put("browser_profile_readable", runCatching { BrowserProfileRepository.find(context, browserId) != null }.getOrDefault(false).toString())
-        put("live_page_host_available", safeHost(page.url) != "UNKNOWN" .toString())
+        put("live_page_host_available", (safeHost(page.url) != "UNKNOWN").toString())
         put("read_only", "true")
         put("note", "Self-test checks observability only; it does not inject text, click Send, or change settings.")
     }
