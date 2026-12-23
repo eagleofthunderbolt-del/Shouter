@@ -59,14 +59,14 @@ internal object BrowserAutomationEngine {
             }
             return parts.join(' > ');
           };
-          const selectorList = 'button,[role="button"],[role="menuitem"],[role="link"],a,input,textarea,select,[contenteditable="true"],[role="textbox"],[aria-label*="new chat" i],[title*="new chat" i],[data-testid*="new-chat" i]';
+          const selectorList = 'button,[role="button"],[role="menuitem"],[role="link"],a,[tabindex]:not([tabindex="-1"]),[onclick],input,textarea,select,[contenteditable="true"],[role="textbox"],[aria-label*="new chat" i],[title*="new chat" i],[data-testid*="new-chat" i]';
           const candidates = Array.from(document.querySelectorAll(selectorList)).filter(visible);
           const isNewChatCandidate = (el) => {
             const label = [
               el.getAttribute('aria-label'), el.getAttribute('title'),
               el.getAttribute('data-testid'), el.innerText, el.textContent
             ].filter(Boolean).join(' ').toLowerCase().replace(/[^a-z0-9]+/g, ' ');
-            return /new chat|new conversation|start new|new thread|new session/.test(label);
+            return /new chat/.test(label);
           };
           const normalizedControlLabel = (el) => {
             // Keep every available label source. An aria-label such as "Continue"
@@ -78,30 +78,17 @@ internal object BrowserAutomationEngine {
             return raw.toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
           };
           const contextPanelFor = (el) => {
-            // Determine membership from the surrounding context-limit panel,
-            // not from an exact accessible name on the control itself.
+            // Use the DOM ancestry itself: the New Chat control belongs to the
+            // context panel when a nearby, non-page-level ancestor contains the
+            // context-limit notice. No renamed labels or global-nav guessing.
             const ownLabel = normalizedControlLabel(el);
-            if (!/new chat|new conversation|start new|upgrade to pro/.test(ownLabel)) return false;
-
+            if (!/new chat/.test(ownLabel)) return false;
             let node = el.parentElement;
-            for (let depth = 0; node && node !== document.body && depth < 10; depth++, node = node.parentElement) {
-              const text = (node.innerText || node.textContent || '').toLowerCase().replace(/\s+/g, ' ');
-              if (!/context window|maximum context|maximum length|conversation.{0,35}(too long|limit)|chat.{0,25}(too long|limit)|start a new chat|new chat to continue|continue.{0,20}new chat|keep talking by starting/.test(text)) continue;
-
-              const panelActionLabels = Array.from(node.querySelectorAll('button,[role="button"],[role="menuitem"],[role="link"],a'))
-                .filter(visible)
-                .map(normalizedControlLabel);
-              const hasNewChatAction = panelActionLabels.some(label =>
-                /new chat|new conversation|start new/.test(label));
-              const hasUpgradeAction = panelActionLabels.some(label =>
-                /upgrade to pro/.test(label));
-              const isDialogRegion = node.matches('[role="dialog"],[role="alertdialog"],[aria-modal="true"]');
-              // ChatGPT may expose this panel as an accessible dialog without
-              // rendering both actions in the same ancestor. A dialog carrying
-              // the context-limit notice and its own New Chat action is enough.
-              // Non-dialog ancestors still require the second, distinct action
-              // to avoid classifying the global navigation button.
-              if (hasNewChatAction && (isDialogRegion || hasUpgradeAction)) return true;
+            for (let depth = 0; node && node !== document.body && depth < 8; depth++, node = node.parentElement) {
+              const text = (node.innerText || node.textContent || '').toLowerCase().replace(/\\s+/g, ' ');
+              const isContextNotice =
+                /context window|maximum context|maximum length|conversation.{0,35}(too long|limit)|chat.{0,25}(too long|limit)|start a new chat|new chat to continue|continue.{0,20}new chat|keep talking by starting/.test(text);
+              if (isContextNotice) return true;
             }
             return false;
           };
