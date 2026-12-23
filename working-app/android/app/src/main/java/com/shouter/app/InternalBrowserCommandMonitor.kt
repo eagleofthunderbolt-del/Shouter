@@ -260,7 +260,7 @@ internal class InternalBrowserCommandMonitor(
         }.ifBlank { "none" }
         record(
             "COMPOSER_PREFLIGHT",
-            "URL=${safeUrl(page.url)} · documentReady=${page.documentReadyState} · pageBusy=${page.pageBusy} · selectedCandidates=${composerCandidates.size} · selectorResolution=DOM querySelector at insertion time\n${candidateSummary}\n${page.composerAudit}".take(5200)
+            "URL=${safeUrl(page.url)} · documentReady=${page.documentReadyState} · pageBusy=${page.pageBusy} · selectedCandidates=${composerCandidates.size} · selectorResolution=first visible matching element at insertion time\n${candidateSummary}\n${page.composerAudit}".take(5200)
         )
         if (composerCandidates.size != 1) {
             record("COMPOSER", "Expected one editable composer, found ${composerCandidates.size} · UUID=$commandId URL=${safeUrl(page.url)}")
