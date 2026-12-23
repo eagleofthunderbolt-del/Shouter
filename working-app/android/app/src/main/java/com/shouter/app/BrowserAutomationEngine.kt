@@ -16,7 +16,8 @@ internal data class BrowserControl(
     val editable: Boolean,
     val contentEditable: Boolean,
     val href: String,
-    val top: Double
+    val top: Double,
+    val inContextPanel: Boolean
 )
 
 internal data class BrowserPageModel(
@@ -66,6 +67,14 @@ internal object BrowserAutomationEngine {
             ].filter(Boolean).join(' ').toLowerCase().replace(/[^a-z0-9]+/g, ' ');
             return /new chat|new conversation|start new|new thread|new session/.test(label);
           };
+          const contextPanelFor = (el) => {
+            let node = el;
+            for (let depth = 0; node && node !== document.body && depth < 7; depth++, node = node.parentElement) {
+              const text = (node.innerText || node.textContent || '').toLowerCase().replace(/\\s+/g, ' ');
+              if (/context window (is )?(full|limit)|maximum context length|conversation is too long|chat is too long/.test(text)) return true;
+            }
+            return false;
+          };
           const prioritized = candidates.filter(isNewChatCandidate);
           const prioritizedSet = new Set(prioritized);
           const ordered = prioritized.concat(candidates.filter(el => !prioritizedSet.has(el)));
@@ -83,7 +92,8 @@ internal object BrowserAutomationEngine {
                 el.tagName === 'TEXTAREA' || el.getAttribute('role') === 'textbox',
               contentEditable: !!el.isContentEditable,
               href: el.href || '',
-              top: el.getBoundingClientRect().top
+              top: el.getBoundingClientRect().top,
+              inContextPanel: contextPanelFor(el)
             }));
           return JSON.stringify({
             title: document.title || '',
@@ -239,7 +249,8 @@ internal object BrowserAutomationEngine {
                             editable = item.optBoolean("editable", false),
                             contentEditable = item.optBoolean("contentEditable", false),
                             href = item.optString("href"),
-                            top = item.optDouble("top", Double.MAX_VALUE)
+                            top = item.optDouble("top", Double.MAX_VALUE),
+                            inContextPanel = item.optBoolean("inContextPanel", false)
                         )
                     )
                 }
