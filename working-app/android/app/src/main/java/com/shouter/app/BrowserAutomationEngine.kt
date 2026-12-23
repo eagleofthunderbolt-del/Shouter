@@ -69,15 +69,19 @@ internal object BrowserAutomationEngine {
             return /new chat|new conversation|start new|new thread|new session/.test(label);
           };
           const normalizedControlLabel = (el) => {
-            const raw = el.getAttribute('aria-label') || el.getAttribute('title') ||
-              el.innerText || el.value || el.textContent || '';
+            // Keep every available label source. An aria-label such as "Continue"
+            // must not hide visible button text or a useful test id.
+            const raw = [
+              el.getAttribute('aria-label'), el.getAttribute('title'),
+              el.innerText, el.value, el.textContent, el.getAttribute('data-testid')
+            ].filter(Boolean).join(' ');
             return raw.toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
           };
           const contextPanelFor = (el) => {
-            // Only the two actual actions in ChatGPT's context-limit panel belong
-            // to it. Do not mark every control below a broad page ancestor.
+            // Determine membership from the surrounding context-limit panel,
+            // not from an exact accessible name on the control itself.
             const ownLabel = normalizedControlLabel(el);
-            if (ownLabel !== 'new chat' && ownLabel !== 'upgrade to pro') return false;
+            if (!/new chat|new conversation|start new|upgrade to pro/.test(ownLabel)) return false;
 
             let node = el.parentElement;
             for (let depth = 0; node && node !== document.body && depth < 10; depth++, node = node.parentElement) {
@@ -86,11 +90,11 @@ internal object BrowserAutomationEngine {
 
               const panelActionLabels = Array.from(node.querySelectorAll('button,[role="button"],[role="menuitem"],[role="link"],a'))
                 .filter(visible)
-                .map(normalizedControlLabel)
-                .filter(label => label === 'new chat' || label === 'upgrade to pro');
-              const uniqueActions = new Set(panelActionLabels);
-              const hasNewChatAction = uniqueActions.has('new chat');
-              const hasUpgradeAction = uniqueActions.has('upgrade to pro');
+                .map(normalizedControlLabel);
+              const hasNewChatAction = panelActionLabels.some(label =>
+                /new chat|new conversation|start new/.test(label));
+              const hasUpgradeAction = panelActionLabels.some(label =>
+                /upgrade to pro/.test(label));
               const isDialogRegion = node.matches('[role="dialog"],[role="alertdialog"],[aria-modal="true"]');
               // ChatGPT may expose this panel as an accessible dialog without
               // rendering both actions in the same ancestor. A dialog carrying
@@ -145,9 +149,12 @@ internal object BrowserAutomationEngine {
         // cannot redirect the click to ChatGPT's global New Conversation control.
         inspect(webView) { page ->
             val contextActions = page?.controls.orEmpty().filter { control ->
-                val label = (control.label.ifBlank { control.placeholder })
-                    .lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
-                control.inContextPanel && label == "new chat" && control.enabled
+                val label = listOf(control.label, control.placeholder)
+                    .filter { it.isNotBlank() }.joinToString(" ")
+                    .lowercase().replace(Regex("[^a-z0-9]+"), " ").replace(Regex("\\s+"), " ").trim()
+                control.inContextPanel &&
+                    (label.contains("new chat") || label.contains("new conversation") || label.contains("start new")) &&
+                    control.enabled
             }
             val contextAction = contextActions.singleOrNull()
             if (contextAction == null) callback(false)
