@@ -60,8 +60,8 @@ jobs:
           SHOUTER_KEYSTORE_PASSWORD: ${{ secrets.SHOUTER_KEYSTORE_PASSWORD }}
           SHOUTER_KEY_ALIAS: ${{ secrets.SHOUTER_KEY_ALIAS }}
           SHOUTER_KEY_PASSWORD: ${{ secrets.SHOUTER_KEY_PASSWORD }}
-          SHOUTER_VERSION_NAME: "1.1.2"
-          SHOUTER_VERSION_CODE: "1000012"
+          SHOUTER_VERSION_NAME: "1.1.3"
+          SHOUTER_VERSION_CODE: "1000013"
         run: gradle -p working-app/android :app:assembleRelease
       - name: Verify release APK signatures and package structure
         run: |
@@ -73,7 +73,7 @@ jobs:
           printf '%s\n' "$SIGNATURES" | grep -F "Verified using v2 scheme (APK Signature Scheme v2): true"
           printf '%s\n' "$SIGNATURES" | grep -F "certificate SHA-256 digest: da869aedb5632adcc195b2f54f10106995a5830b2bb68d50e596bf0771a17abb"
           BADGING="$("$BUILD_TOOLS/aapt" dump badging "$APK")"
-          printf '%s\n' "$BADGING" | grep -F "package: name='com.shouter.app' versionCode='1000012' versionName='1.1.2'"
+          printf '%s\n' "$BADGING" | grep -F "package: name='com.shouter.app' versionCode='1000013' versionName='1.1.3'"
           if ! printf '%s\n' "$SIGNATURES" | grep -Fq "Verified using v1 scheme (JAR signing): true"; then
             echo "::warning::APK v1/JAR signing is not enabled or did not verify; v2 signing is verified."
           fi
@@ -81,6 +81,6 @@ jobs:
       - name: Upload signed release APK
         uses: actions/upload-artifact@v4
         with:
-          name: shouter-official-1.1.2-internal-browser
+          name: shouter-official-1.1.3-foreground-service
           path: working-app/android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
