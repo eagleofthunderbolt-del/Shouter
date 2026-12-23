@@ -13,6 +13,7 @@
         <activity
             android:name=".BrowserWorkspaceActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustResize"
             android:exported="false" />
         <activity android:name=".BrowserManagerActivity" android:exported="false" />
         <activity
