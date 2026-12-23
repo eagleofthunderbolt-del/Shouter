@@ -9,6 +9,26 @@ import java.util.UUID
 class DeveloperCommandProtocolTest {
     @Before fun reset() = DeveloperCommandProtocol.clearRecentRequestsForTest()
 
+    @Test fun parsesDedicatedDeveloperMarker() {
+        val id = UUID.randomUUID().toString()
+        val parsed = DeveloperCommandProtocol.parseRequestLine(
+            "//Shouter-Dev id=$id command=inspect_browser issued_at=1000000 permission=READ",
+            1_000_001L
+        )
+        assertTrue(parsed is DeveloperCommandProtocol.Validation.Accepted)
+    }
+
+    @Test fun rejectsMalformedDeveloperMarker() {
+        val parsed = DeveloperCommandProtocol.parseRequestLine(
+            "//Shouter-Dev id=not-a-uuid command=inspect_browser",
+            1_000_001L
+        )
+        assertEquals(
+            DeveloperCommandProtocol.Validation.Rejected("INVALID_REQUEST_FORMAT"),
+            parsed
+        )
+    }
+
     @Test fun acceptsAllowlistedReadCommandWithUuidV4() {
         val id = UUID.randomUUID().toString()
         val result = DeveloperCommandProtocol.validateAndReserve(
