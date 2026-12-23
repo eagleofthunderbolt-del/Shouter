@@ -52,8 +52,14 @@ class DeveloperInterfaceTest {
         assertEquals(requestId, result.optString("request_id"))
         assertTrue("Developer response exceeded 32 KB", result.toString().length <= MAX_RESPONSE_CHARS)
         if (commandName == "run_self_test") {
+            val data = result.optJSONObject("data")
             assertEquals("OK", result.optString("status"))
-            assertEquals("PASS", result.optJSONObject("data")?.optString("result"))
+            assertEquals("PASS", data?.optString("result"))
+            assertEquals("true", data?.optString("page_snapshot_fixture_schema_valid"))
+            assertEquals(
+                "native diagnostic provider, local app state, and supplied page-model schema only; no live target-app interaction",
+                data?.optString("evidence_scope")
+            )
         }
     }
 
