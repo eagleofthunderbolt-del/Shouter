@@ -1,75 +1,85 @@
-# Shouter Developer Interface and Automated Testing
+# Shouter Native Developer Diagnostics and Autonomous Tests
 
-## Implementation status
+## Purpose
 
-- Work branch: `feat/developer-interface-automated-tests`
-- Baseline: `fix/chatgpt-composer-and-continuation-navigation` at `f3fa1d25082240852a633356ee7b0703fbb3cc6f`
-- Android package: `com.shouter.app`
-- Release configuration: version name/code default to `1.1.4` / `1000014`; release signing is supplied through the existing permanent-keystore CI secrets.
-- Existing CI workflow: `.github/workflows/plugin-app-android.yml`; it runs backbone tests and Android unit tests and builds/verifies a signed release APK. It does not currently run Android emulator instrumentation tests.
-- The native-side developer channel is implemented in `InternalBrowserCommandMonitor.kt`; it parses a separate marker, collects read-only diagnostics, inserts a bounded JSON response, and uses the existing Send-verification path. The channel does not add a JavaScript bridge to arbitrary websites.
+Provide a repeatable, native-only command interface so Shouter can test and report its own supported capabilities through Android instrumentation and CI. The interface must not depend on a human copying diagnostic prompts into a chat, and it must not use a target app's composer or Send button as a result transport.
 
-## Internal-browser constraint
+## Security and execution boundary
 
-The development assistant is being used inside Shouter's internal browser. The browser workspace enables JavaScript for website operation, but the existing native automation surface is deliberately based on `WebView.evaluateJavascript` and does **not** register an `addJavascriptInterface` bridge. Keep that boundary: do not expose a generic native interface to arbitrary website JavaScript.
+- Developer commands are supplied through Android instrumentation arguments (`am instrument`) or the CI test runner.
+- Production page polling does not parse `//Shouter-Dev` markers. WebView text is untrusted input and cannot authorize native diagnostics.
+- No developer command inserts text into a target composer, clicks Send, clicks browser controls, changes settings, or performs general-purpose shell/file operations.
+- The diagnostics provider is read-only. Results return through the instrumentation status bundle as `shouter_result` JSON.
+- This command runner is test-only and is not packaged into the release APK.
+- The existing user-facing Shouter command parser and its three commands remain separate and unchanged.
 
-The implemented bridge is native-side polling of the already-inspected AI page, using a distinct developer-command marker and parser. It is separate from the existing three user commands. Responses are correlated by UUID and returned to the same AI conversation using a bounded composer/send operation with the existing submission-verification path. Command recognition is restricted to the supported AI host allowlist and unrelated pages are ignored. The production monitor/parser path is implemented, but its end-to-end live WebView request/response behavior is not yet covered by the emulator instrumentation suite. Physical-device verification is also outstanding.
+## Command syntax
 
-## Developer request protocol
-
-Proposed marker (one request per line):
-
-```text
-//Shouter-Dev id=<UUIDv4> command=<command_name>
+```sh
+adb shell am instrument -w \
+  -e shouter_command run_self_test \
+  -e request_id 90e60ee9-a943-445d-ac33-9f9aaa02f0d4 \
+  com.shouter.app.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-Supported read commands:
+Supported `shouter_command` values:
 
-- `full_status`
-- `inspect_browser`
-- `inspect_accessibility`
-- `inspect_composer`
-- `inspect_send`
-- `inspect_memory`
-- `inspect_logs`
+| Command | Permission | Evidence returned |
+| --- | --- | --- |
+| `run_self_test` | TEST | Local package, preferences, diagnostics store, browser-profile repository, accessibility settings, memory probe, and page-snapshot schema checks |
+| `full_status` | READ | Package/version, monitoring state, accessibility state, scan counters, browser identity, page readiness |
+| `inspect_browser` | READ | Browser profile metadata and supplied snapshot metadata; no raw DOM export |
+| `inspect_accessibility` | READ | Accessibility service setting and local service counters |
+| `inspect_composer` | READ | Count and classification of editable controls in the supplied snapshot |
+| `inspect_send` | READ | Count and classification of Send/Stop controls; never clicks Send |
+| `inspect_memory` | READ | System memory pressure and app Java heap metrics |
+| `inspect_logs` | READ | Bounded timestamps/stage names only; no chat content or diagnostic detail payloads |
 
-Controlled test command:
+`request_id` must be a canonical UUIDv4. Invalid or absent IDs are replaced by a newly generated UUIDv4 in the instrumentation harness. `browser_id` is optional and limited to 64 safe identifier characters.
 
-- `run_self_test`
+To run a particular command, replace `run_self_test` in the example. For example:
 
-The response must be structured JSON containing at least `request_id`, `command`, `status` (`OK`, `FAIL`, or `UNKNOWN`), `captured_at`, and `data`. Unknown evidence remains `UNKNOWN`, never optimistic success. Bound response size and diagnostic history. Do not include chat message text, credentials, cookies, tokens, or arbitrary page content.
+```sh
+adb shell am instrument -w -e shouter_command inspect_memory \
+  com.shouter.app.test/androidx.test.runner.AndroidJUnitRunner
+adb shell am instrument -w -e shouter_command inspect_logs \
+  com.shouter.app.test/androidx.test.runner.AndroidJUnitRunner
+adb shell am instrument -w -e shouter_command inspect_accessibility \
+  com.shouter.app.test/androidx.test.runner.AndroidJUnitRunner
+```
 
-Developer request UUIDs must have a separate deduplication ledger and must never be passed to the existing user-command parser. A repeated UUID is logged and ignored; it must not repeat an action. The current implementation does not yet send a cached duplicate response.
+## Result contract
 
-## Permission model
+Every command returns a bounded JSON envelope containing `schema_version`, `request_id`, `command`, `captured_at`, `status`, `evidence_source`, and `data`.
 
-- **Read:** inspect state and bounded diagnostic summaries.
-- **Test:** run deterministic, non-destructive self-tests and fixtures.
-- **Modify:** change runtime settings or perform real UI actions. Requires a separate explicit owner approval for each operation; no general-purpose shell, file, or accessibility-control endpoint.
+- `OK`: the command's defined evidence is present.
+- `FAIL`: a required self-test check failed.
+- `UNKNOWN`: evidence is missing, stale, ambiguous, or cannot establish the requested state.
+- Responses are bounded; oversized output is reduced to an `UNKNOWN` truncation envelope.
+- No command returns chat message text, credentials, cookies, tokens, or arbitrary page content.
 
-## Automated testing target
+A fixture-based `inspect_composer` or `inspect_send` result is expected to be `UNKNOWN` when no real controls are supplied. It must not pretend that a live composer or Send control was tested.
 
-Add emulator instrumentation tests and a CI job that:
+## Automated test coverage
 
-1. Builds and installs the exact app package.
-2. Launches Shouter and checks startup.
-3. Exercises developer request parsing, UUID deduplication, and separation from user commands.
-4. Verifies diagnostic output bounds and redaction.
-5. The current instrumentation diagnostic harness reads app preferences, persisted accessibility snapshots, and bounded logs. It does not yet drive the live WebView request/response path or click Send against a fixture.
-6. The current emulator suite covers package identity, app launch, and the read-only instrumentation diagnostic commands. Rotation, background/foreground, process recreation, and split-screen coverage remain outstanding.
-7. Capture logcat and test artifacts on failure.
+The instrumentation suite must:
 
-Use an Android 12 / API 31 tablet-like emulator profile approximating the SM-T505N. Report emulator limitations explicitly; emulator success is not a claim of exact Samsung One UI behavior or physical-device verification.
+1. Invoke `ShouterDeveloperDiagnostics.inspect(...)`, the production diagnostics provider, rather than maintaining a second implementation of its checks.
+2. Exercise every declared command.
+3. Verify that an empty fixture reports composer and Send evidence as `UNKNOWN` / `NOT_FOUND`.
+4. Verify UUID validation, command allowlisting, JSON escaping, response bounds, and fail-closed truncation.
+5. Run on the Android emulator CI job and upload test reports and logcat even when tests fail.
 
-## Non-regression constraints
+Emulator tests do not establish Samsung One UI behaviour or physical-device compatibility. Report those as outstanding until tested on the actual device.
 
-- Do not change the existing three user commands or their parser semantics.
-- Do not modify verified Agogo Browser behavior.
-- Do not change `applicationId`, permanent signing key, or release identity.
-- Do not add root requirements.
-- Keep the implementation isolated and avoid new production dependencies unless a concrete requirement cannot be met otherwise.
-- Do not change a working integration without reproducible evidence and owner authorization.
+## Self-test interpretation
+
+`run_self_test` reports only local probes it actually executes. A `PASS` does not certify accessibility event delivery, live target-app DOM inspection, composer readiness, Send behaviour, context recovery, process recreation, or physical-device compatibility. Those require separate end-to-end fixtures or device tests.
+
+## Future command additions
+
+New commands must be read-only by default, typed, bounded, and backed by the production provider. A command that changes settings or performs UI actions requires a separately approved operation and a dedicated test boundary; do not add a generic `MODIFY` or arbitrary action command.
 
 ## Acceptance reporting
 
-Every run must identify commit SHA, package/version, emulator profile, build outcome, passed/failed/skipped tests, diagnostic artifacts, crash/ANR evidence, regression comparison, and one final result: `PASS`, `FAIL`, or `INCOMPLETE`. Compilation alone is never a PASS.
+Every CI run must identify commit SHA, package/version, emulator profile, build outcome, passed/failed/skipped tests, diagnostic artifacts, crash/ANR evidence, regression comparison, and one final result: `PASS`, `FAIL`, or `INCOMPLETE`. Compilation alone is never a PASS.
