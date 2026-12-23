@@ -26,7 +26,10 @@ internal data class BrowserPageModel(
     val url: String,
     val visibleText: String,
     val controls: List<BrowserControl>,
-    val contextDebug: String
+    val contextDebug: String,
+    val documentReadyState: String,
+    val pageBusy: Boolean,
+    val composerAudit: String
 )
 
 /**
@@ -118,6 +121,37 @@ internal object BrowserAutomationEngine {
               top: el.getBoundingClientRect().top,
               inContextPanel: contextPanelFor(el)
             }));
+          // Capture composer candidates independently of the visible-control list.
+          // Hidden and zero-sized candidates matter when a conversation is still rendering.
+          const composerAudit = (() => {
+            const selector = 'textarea,input,[contenteditable="true"],[contenteditable="plaintext-only"],[role="textbox"]';
+            const nodes = Array.from(document.querySelectorAll(selector)).slice(0, 20);
+            const rows = nodes.map((el, index) => {
+              const style = window.getComputedStyle(el);
+              const rect = el.getBoundingClientRect();
+              const label = [el.getAttribute('aria-label'), el.getAttribute('placeholder'),
+                el.getAttribute('title'), el.getAttribute('data-testid')]
+                .filter(Boolean).join(' ').replace(/\\s+/g, ' ').trim().slice(0, 120);
+              const visible = !!el.isConnected && style.display !== 'none' &&
+                style.visibility !== 'hidden' && Number(style.opacity || 1) > 0 &&
+                rect.width > 0 && rect.height > 0;
+              return 'CANDIDATE index=' + index + ' tag=' + el.tagName.toLowerCase() +
+                ' role=' + (el.getAttribute('role') || '') +
+                ' label=' + label + ' contenteditable=' + (el.getAttribute('contenteditable') || '') +
+                ' connected=' + !!el.isConnected + ' visible=' + visible +
+                ' rect=' + [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)].join(',') +
+                ' disabled=' + (!!el.disabled || el.getAttribute('aria-disabled') === 'true') +
+                ' selector=' + selectorFor(el);
+            });
+            return ['composer_candidate_count=' + nodes.length,
+              'document_ready_state=' + document.readyState,
+              'document_visibility=' + document.visibilityState,
+              'aria_busy_count=' + document.querySelectorAll('[aria-busy="true"]').length,
+              ...rows].join('\\n').slice(0, 3600);
+          })();
+          const documentReadyState = document.readyState || 'unknown';
+          const pageBusy = document.readyState !== 'complete' ||
+            document.querySelectorAll('[aria-busy="true"]').length > 0;
           // Capture evidence around the actual context-limit notice. This is
           // diagnostic-only: it never clicks or changes page elements.
           const contextDebug = (() => {
@@ -165,7 +199,10 @@ internal object BrowserAutomationEngine {
             url: location.href,
             visibleText: (document.body && document.body.innerText || '').slice(0, 16000),
             controls: controls,
-            contextDebug: contextDebug
+            contextDebug: contextDebug,
+            documentReadyState: documentReadyState,
+            pageBusy: pageBusy,
+            composerAudit: composerAudit
           });
         })()
     """.trimIndent()
@@ -345,7 +382,10 @@ internal object BrowserAutomationEngine {
                 url = root.optString("url"),
                 visibleText = root.optString("visibleText"),
                 controls = controls,
-                contextDebug = root.optString("contextDebug")
+                contextDebug = root.optString("contextDebug"),
+                documentReadyState = root.optString("documentReadyState", "unknown"),
+                pageBusy = root.optBoolean("pageBusy", false),
+                composerAudit = root.optString("composerAudit")
             )
         } catch (_: Exception) {
             null
