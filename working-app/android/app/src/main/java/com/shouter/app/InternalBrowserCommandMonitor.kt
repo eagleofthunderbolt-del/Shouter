@@ -31,6 +31,9 @@ internal class InternalBrowserCommandMonitor(
     private var contextNewChatLookupAfter = 0L
     private var lastContextDebugLogged = ""
     private var contextRecoveryBannerConfirmed = false
+    private var contextRecoveryClickConfirmed = false
+    private var contextRecoveryOriginalUrl = ""
+    private var lastContextConfirmationWait = ""
     private var lastRecoveryReadinessLogged = ""
     private var pendingContextCommand: ShouterCommand? = null
     private var activeCommand: ShouterCommand? = null
@@ -87,11 +90,29 @@ internal class InternalBrowserCommandMonitor(
                         .distinctBy { it.id }
                         .toList()
                     val now = System.currentTimeMillis()
-                    if (contextRecoveryStartedAt != 0L && isContinuationBanner(page.visibleText)) {
-                        contextRecoveryBannerConfirmed = true
+                    if (contextRecoveryStartedAt != 0L && contextRecoveryClickConfirmed) {
+                        val originalConversationId = conversationId(contextRecoveryOriginalUrl)
+                        val currentConversationId = conversationId(page.url)
+                        val newConversationConfirmed = originalConversationId.isNotBlank() &&
+                            currentConversationId.isNotBlank() &&
+                            currentConversationId != originalConversationId &&
+                            isChatGPTContinuationUrlTransition(contextRecoveryOriginalUrl, page.url)
+                        if (newConversationConfirmed && isContinuationBanner(page.visibleText)) {
+                            if (!contextRecoveryBannerConfirmed) {
+                                record("CONTEXT_CONFIRM", "New Chat click confirmed, GPT conversation changed, and continuation banner is visible · previous=$originalConversationId · current=$currentConversationId")
+                            }
+                            contextRecoveryBannerConfirmed = true
+                            lastContextConfirmationWait = ""
+                        } else if (isContinuationBanner(page.visibleText)) {
+                            val waitState = "clickConfirmed=true conversationChanged=$newConversationConfirmed previous=$originalConversationId current=$currentConversationId"
+                            if (waitState != lastContextConfirmationWait) {
+                                record("CONTEXT_CONFIRM_WAIT", "Continuation wording is visible, but the post-click conversation transition is not yet verified · $waitState")
+                                lastContextConfirmationWait = waitState
+                            }
+                        }
                     }
                     val continuationBannerConfirmed =
-                        contextRecoveryStartedAt != 0L && contextRecoveryBannerConfirmed
+                        contextRecoveryStartedAt != 0L && contextRecoveryClickConfirmed && contextRecoveryBannerConfirmed
                     if (!isContextLimitNotice(page.visibleText) && !hasContextPanelNewChat(page)) {
                         lastContextDebugLogged = ""
                     }
@@ -151,18 +172,26 @@ internal class InternalBrowserCommandMonitor(
                             } else {
                                 contextRecoveryStartedAt = now
                                 contextRecoveryBannerConfirmed = false
+                                contextRecoveryClickConfirmed = false
+                                contextRecoveryOriginalUrl = page.url
+                                lastContextConfirmationWait = ""
                                 lastRecoveryReadinessLogged = ""
                                 record("CONTEXT", "Context limit detected; clicking the explicitly labelled New Chat button")
                                 BrowserAutomationEngine.clickContextNewChat(webView) { clicked ->
                                     if (!clicked) {
                                         contextRecoveryStartedAt = 0L
                                         contextRecoveryBannerConfirmed = false
+                                        contextRecoveryClickConfirmed = false
+                                        contextRecoveryOriginalUrl = ""
+                                        lastContextConfirmationWait = ""
                                         lastRecoveryReadinessLogged = ""
                                         contextNewChatLookupAfter = System.currentTimeMillis() + NEW_CHAT_LOOKUP_BACKOFF_MS
+                                    } else {
+                                        contextRecoveryClickConfirmed = true
                                     }
                                     record(
                                         "CONTEXT",
-                                        if (clicked) "New Chat click dispatched; waiting for continuation banner"
+                                        if (clicked) "New Chat click dispatched; waiting for a different GPT conversation and its continuation banner"
                                         else "New Chat click was rejected; waiting for page update before retry"
                                     )
                                     publishStatus(
@@ -175,6 +204,9 @@ internal class InternalBrowserCommandMonitor(
                             record("CONTEXT", "Continuation banner not detected before timeout; recovery stopped")
                             contextRecoveryStartedAt = 0L
                             contextRecoveryBannerConfirmed = false
+                            contextRecoveryClickConfirmed = false
+                            contextRecoveryOriginalUrl = ""
+                            lastContextConfirmationWait = ""
                             contextRecoveryFailed = true
                             lastRecoveryReadinessLogged = ""
                             pendingContextCommand = null
@@ -184,6 +216,9 @@ internal class InternalBrowserCommandMonitor(
                         contextRecoveryFailed = false
                         contextNewChatLookupAfter = 0L
                         contextRecoveryBannerConfirmed = false
+                        contextRecoveryClickConfirmed = false
+                        contextRecoveryOriginalUrl = ""
+                        lastContextConfirmationWait = ""
                         lastRecoveryReadinessLogged = ""
                         pendingContextCommand = null
                     } else if (contextRecoveryStartedAt != 0L) {
@@ -196,6 +231,9 @@ internal class InternalBrowserCommandMonitor(
                                 )
                                 contextRecoveryStartedAt = 0L
                                 contextRecoveryBannerConfirmed = false
+                                contextRecoveryClickConfirmed = false
+                                contextRecoveryOriginalUrl = ""
+                                lastContextConfirmationWait = ""
                                 lastRecoveryReadinessLogged = ""
                             } else {
                                 val composerCount = page.controls.count { control ->
@@ -212,6 +250,9 @@ internal class InternalBrowserCommandMonitor(
                                         record("CONTEXT", "UUID=${pending.id} was already submitted before recovery; refusing duplicate reinsertion")
                                         contextRecoveryStartedAt = 0L
                                         contextRecoveryBannerConfirmed = false
+                                        contextRecoveryClickConfirmed = false
+                                        contextRecoveryOriginalUrl = ""
+                                        lastContextConfirmationWait = ""
                                         lastRecoveryReadinessLogged = ""
                                         pendingContextCommand = null
                                     }
@@ -237,6 +278,9 @@ internal class InternalBrowserCommandMonitor(
                                         record("COMPOSER_READINESS", "Post-recovery composer ready · URL=${safeUrl(page.url)} · $readiness\n${page.composerAudit}".take(4200))
                                         contextRecoveryStartedAt = 0L
                                         contextRecoveryBannerConfirmed = false
+                                        contextRecoveryClickConfirmed = false
+                                        contextRecoveryOriginalUrl = ""
+                                        lastContextConfirmationWait = ""
                                         lastRecoveryReadinessLogged = ""
                                         pendingContextCommand = null
                                         record("DETECTED", "${pending.type} UUID=${pending.id} resumed after New Chat confirmation")
@@ -248,6 +292,9 @@ internal class InternalBrowserCommandMonitor(
                                     record("CONTEXT", "Continuation was confirmed, but the new composer did not become ready before timeout; recovery stopped · UUID=${pending.id}")
                                     contextRecoveryStartedAt = 0L
                                     contextRecoveryBannerConfirmed = false
+                                    contextRecoveryClickConfirmed = false
+                                    contextRecoveryOriginalUrl = ""
+                                    lastContextConfirmationWait = ""
                                     contextRecoveryFailed = true
                                     lastRecoveryReadinessLogged = ""
                                     pendingContextCommand = null
@@ -258,6 +305,9 @@ internal class InternalBrowserCommandMonitor(
                             record("CONTEXT", "Continuation banner not detected before timeout; recovery stopped")
                             contextRecoveryStartedAt = 0L
                             contextRecoveryBannerConfirmed = false
+                            contextRecoveryClickConfirmed = false
+                            contextRecoveryOriginalUrl = ""
+                            lastContextConfirmationWait = ""
                             contextRecoveryFailed = true
                             lastRecoveryReadinessLogged = ""
                             pendingContextCommand = null
@@ -356,7 +406,7 @@ internal class InternalBrowserCommandMonitor(
             return
         }
         if (pendingUrl == page.url) {
-            attemptSend(commandId, page.url, completion)
+            attemptSend(commandId, page.url, completion, pendingSendContextRecovery(commandId))
             return
         }
         if (pendingUrl != null) clearPendingSend(commandId)
@@ -413,21 +463,31 @@ internal class InternalBrowserCommandMonitor(
             }
             record("INSERT", "Activation text inserted · method=${result.reason} · UUID=$commandId URL=${safeUrl(page.url)}")
             publishStatus("Activation text inserted in the target AI. Preparing Send.")
-            savePendingSend(commandId, page.url, prefs.getString(
-                ShouterState.ACTIVATION_TEXT,
-                ShouterState.DEFAULT_ACTIVATION_TEXT
-            ).orEmpty())
+            savePendingSend(
+                commandId,
+                page.url,
+                prefs.getString(
+                    ShouterState.ACTIVATION_TEXT,
+                    ShouterState.DEFAULT_ACTIVATION_TEXT
+                ).orEmpty(),
+                allowChatGPTContinuationTransition = preferVisibleComposer
+            )
             handler.postDelayed({
                 if (!active) {
                     completion(false)
                     return@postDelayed
                 }
-                attemptSend(commandId, page.url, completion)
+                attemptSend(commandId, page.url, completion, preferVisibleComposer)
             }, SEND_REFRESH_DELAY_MS)
         }
     }
 
-    private fun attemptSend(commandId: String, expectedUrl: String, completion: (Boolean) -> Unit) {
+    private fun attemptSend(
+        commandId: String,
+        expectedUrl: String,
+        completion: (Boolean) -> Unit,
+        allowChatGPTContinuationTransition: Boolean = false
+    ) {
         BrowserAutomationEngine.inspect(webView) { refreshed ->
             if (!active) {
                 // Activity pause is not evidence that the pending composer text vanished.
@@ -464,7 +524,34 @@ internal class InternalBrowserCommandMonitor(
                 "Post-insertion check found no context-limit notice or context-panel New Chat control; Send lookup may proceed · UUID=$commandId"
             )
             if (refreshed.url != expectedUrl) {
-                record("NAVIGATION", "Page URL changed before Send and no context-limit panel was detected · UUID=$commandId")
+                if (allowChatGPTContinuationTransition &&
+                    isChatGPTContinuationUrlTransition(expectedUrl, refreshed.url)) {
+                    val expectedText = pendingSendText(commandId).orEmpty()
+                    val normalizeText = { value: String -> value.lowercase().replace(Regex("\\s+"), " ").trim() }
+                    val composerCandidates = refreshed.controls.filter { control ->
+                        control.enabled && control.editable &&
+                            (control.label + " " + control.placeholder).lowercase().let { description ->
+                                description.contains("message") || description.contains("prompt") ||
+                                    description.contains("chat") || description.contains("reply") || description.contains("ask")
+                            }
+                    }
+                    val textStillInComposer = composerCandidates.size == 1 &&
+                        normalizeText(composerCandidates.single().value).contains(normalizeText(expectedText))
+                    if (textStillInComposer) {
+                        updatePendingSendUrl(commandId, refreshed.url)
+                        record("NAVIGATION", "ChatGPT continuation URL assigned after reinsertion; text remains in the unique composer. Waiting for URL to settle · UUID=" + commandId + " · URL=" + safeUrl(refreshed.url))
+                        handler.postDelayed({
+                            attemptSend(commandId, refreshed.url, completion, true)
+                        }, CHATGPT_NAVIGATION_SETTLE_DELAY_MS)
+                        return@inspect
+                    }
+                    record("NAVIGATION", "ChatGPT continuation URL changed, but pending text was not verified in exactly one composer; Send blocked · UUID=" + commandId)
+                    clearPendingSend(commandId)
+                    publishStatus("ChatGPT changed conversations and the pending text could not be verified. No Send was attempted.")
+                    completion(false)
+                    return@inspect
+                }
+                record("NAVIGATION", "Page URL changed before Send and no recognized ChatGPT continuation transition was confirmed · UUID=" + commandId)
                 clearPendingSend(commandId)
                 publishStatus("Page changed before Send could be confirmed. Will retry.")
                 completion(false)
@@ -477,6 +564,19 @@ internal class InternalBrowserCommandMonitor(
                         control.type.trim().lowercase() == "submit")
             }
             if (sendCandidates.size != 1) {
+                val isChatGPT = android.net.Uri.parse(refreshed.url).host
+                    ?.equals("chatgpt.com", ignoreCase = true) == true
+                val generating = isChatGPT && refreshed.controls.any { control ->
+                    control.enabled &&
+                        (control.tag == "button" || control.role == "button") &&
+                        normalizeLabel(control.label) in setOf("stop", "stop generating")
+                }
+                if (generating) {
+                    record("SEND_WAIT", "ChatGPT is still generating (Stop control visible); pending text is retained and Stop will not be clicked. Waiting for Send to appear · UUID=" + commandId)
+                    publishStatus("ChatGPT is still generating. Shouter is waiting for Send and will not interrupt the response.")
+                    completion(false)
+                    return@inspect
+                }
                 val candidates = refreshed.controls
                     .filter { it.tag == "button" || it.role == "button" }
                     .take(20)
@@ -571,6 +671,22 @@ internal class InternalBrowserCommandMonitor(
         return CONTEXT_LIMIT_PHRASES.any { phrase -> normalized.contains(normalizeLabel(phrase)) }
     }
 
+    private fun isChatGPTContinuationUrlTransition(previousUrl: String, currentUrl: String): Boolean = try {
+        val previous = android.net.Uri.parse(previousUrl)
+        val current = android.net.Uri.parse(currentUrl)
+        val oldParts = previous.pathSegments
+        val newParts = current.pathSegments
+        previous.host.equals(current.host, ignoreCase = true) &&
+            previous.host.equals("chatgpt.com", ignoreCase = true) &&
+            oldParts.size >= 4 && newParts.size >= 4 &&
+            oldParts[0] == "g" && newParts[0] == "g" &&
+            oldParts[1] == newParts[1] &&
+            oldParts[2] == "c" && newParts[2] == "c" &&
+            newParts.last().startsWith("local-chatgpt:", ignoreCase = true)
+    } catch (_: Exception) {
+        false
+    }
+
     private fun isContinuationBanner(text: String): Boolean {
         // This is the explicit confirmation shown by ChatGPT after its
         // context-limit New Chat action. Do not treat a generic new-chat page
@@ -588,14 +704,26 @@ internal class InternalBrowserCommandMonitor(
     private fun pendingSendUrl(id: String): String? = prefs.getString(PENDING_SEND_URL_PREFIX + id, null)
     private fun pendingSendText(id: String): String? = prefs.getString(PENDING_SEND_TEXT_PREFIX + id, null)
     private fun pendingSendClicked(id: String): Boolean = prefs.getBoolean(PENDING_SEND_CLICKED_PREFIX + id, false)
+    private fun pendingSendContextRecovery(id: String): Boolean =
+        prefs.getBoolean(PENDING_SEND_CONTEXT_RECOVERY_PREFIX + id, false)
     private fun markPendingSendClicked(id: String) { prefs.edit().putBoolean(PENDING_SEND_CLICKED_PREFIX + id, true).apply() }
 
-    private fun savePendingSend(id: String, url: String, text: String) = synchronized(HANDLED_LOCK) {
+    private fun updatePendingSendUrl(id: String, url: String) {
+        prefs.edit().putString(PENDING_SEND_URL_PREFIX + id, url).apply()
+    }
+
+    private fun savePendingSend(
+        id: String,
+        url: String,
+        text: String,
+        allowChatGPTContinuationTransition: Boolean = false
+    ) = synchronized(HANDLED_LOCK) {
         val ids = readIds(PENDING_SEND_IDS_KEY).filterNot { it == id } + id
         prefs.edit()
             .putString(PENDING_SEND_IDS_KEY, ids.takeLast(MAX_REMEMBERED_IDS).joinToString("\n"))
             .putString(PENDING_SEND_URL_PREFIX + id, url)
             .putString(PENDING_SEND_TEXT_PREFIX + id, text)
+            .putBoolean(PENDING_SEND_CONTEXT_RECOVERY_PREFIX + id, allowChatGPTContinuationTransition)
             .remove(PENDING_SEND_CLICKED_PREFIX + id)
             .apply()
     }
@@ -606,6 +734,7 @@ internal class InternalBrowserCommandMonitor(
             .putString(PENDING_SEND_IDS_KEY, ids.joinToString("\n"))
             .remove(PENDING_SEND_URL_PREFIX + id)
             .remove(PENDING_SEND_TEXT_PREFIX + id)
+            .remove(PENDING_SEND_CONTEXT_RECOVERY_PREFIX + id)
             .remove(PENDING_SEND_CLICKED_PREFIX + id)
             .apply()
     }
@@ -766,6 +895,7 @@ internal class InternalBrowserCommandMonitor(
         const val BACKGROUND_POLL_INTERVAL_MS = 5_000L
         const val SCAN_LOG_EVERY = 10
         const val SEND_REFRESH_DELAY_MS = 700L
+        const val CHATGPT_NAVIGATION_SETTLE_DELAY_MS = 1200L
         const val INSERT_RETRY_BACKOFF_MS = 8_000L
         const val CONTEXT_RECOVERY_TIMEOUT_MS = 45_000L
         const val NEW_CHAT_LOOKUP_BACKOFF_MS = 5_000L
@@ -795,6 +925,7 @@ internal class InternalBrowserCommandMonitor(
         const val PENDING_SEND_IDS_KEY = "internal_browser_pending_send_ids"
         const val PENDING_SEND_URL_PREFIX = "internal_browser_pending_send_url_"
         const val PENDING_SEND_TEXT_PREFIX = "internal_browser_pending_send_text_"
+        const val PENDING_SEND_CONTEXT_RECOVERY_PREFIX = "internal_browser_pending_send_context_recovery_"
         const val PENDING_SEND_CLICKED_PREFIX = "internal_browser_pending_send_clicked_"
         const val SEND_VERIFY_DELAY_MS = 600L
         const val SEND_VERIFY_ATTEMPTS = 10

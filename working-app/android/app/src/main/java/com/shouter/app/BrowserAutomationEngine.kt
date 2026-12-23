@@ -271,17 +271,49 @@ internal object BrowserAutomationEngine {
         val quotedValue = JSONObject.quote(value)
         val targetResolution = if (preferVisibleMatch) {
             """
-              const matches = Array.from(document.querySelectorAll($quotedSelector));
-              if (matches.length === 0) return fail('target_missing_or_stale');
-              const el = matches.find(candidate => {
+              // The selector came from a previous snapshot and can resolve to
+              // a different React node after ChatGPT changes composer layout.
+              // Resolve the live, visible semantic composer at insertion time.
+              const visible = (candidate) => {
                 if (!candidate.isConnected || candidate.disabled ||
                     candidate.getAttribute('aria-disabled') === 'true') return false;
                 const style = window.getComputedStyle(candidate);
                 const rect = candidate.getBoundingClientRect();
                 return style.display !== 'none' && style.visibility !== 'hidden' &&
                   Number(style.opacity || 1) > 0 && rect.width > 0 && rect.height > 0;
-              });
-              if (!el) return fail('target_not_visible');
+              };
+              let el = null;
+              if (location.hostname.toLowerCase() === 'chatgpt.com' || location.hostname.toLowerCase().endsWith('.chatgpt.com')) {
+                const editableCandidates = Array.from(document.querySelectorAll(
+                  'textarea,input,[contenteditable="true"],[contenteditable="plaintext-only"],[role="textbox"]'
+                )).filter(candidate => {
+                  if (!visible(candidate)) return false;
+                  const editable = candidate.isContentEditable ||
+                    candidate.getAttribute('contenteditable') === 'true' ||
+                    candidate.getAttribute('contenteditable') === 'plaintext-only' ||
+                    candidate.getAttribute('role') === 'textbox' ||
+                    candidate.tagName === 'INPUT' || candidate.tagName === 'TEXTAREA';
+                  if (!editable) return false;
+                  const label = [
+                    candidate.getAttribute('aria-label'),
+                    candidate.getAttribute('placeholder'),
+                    candidate.getAttribute('data-testid'),
+                    candidate.getAttribute('name')
+                  ].filter(Boolean).join(' ').toLowerCase();
+                  return /message|prompt|chat|reply|ask/.test(label);
+                });
+                if (editableCandidates.length !== 1) {
+                  return fail(editableCandidates.length === 0
+                    ? 'live_composer_not_found'
+                    : 'ambiguous_live_composer');
+                }
+                el = editableCandidates[0];
+              } else {
+                const matches = Array.from(document.querySelectorAll($quotedSelector));
+                if (matches.length === 0) return fail('target_missing_or_stale');
+                el = matches.find(visible);
+                if (!el) return fail('target_not_visible');
+              }
             """.trimIndent()
         } else {
             "const el = document.querySelector($quotedSelector);"
