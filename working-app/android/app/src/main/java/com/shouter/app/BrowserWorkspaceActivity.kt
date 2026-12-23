@@ -831,8 +831,10 @@ class BrowserWorkspaceActivity : Activity() {
                         .ifBlank { "${control.tag.uppercase()} element ${index + 1}" }
                     // In the inspector only, reserve "New Chat" for the context-window action.
                     // The separate upper-left/global action is presented as "New Conversation".
+                    val normalizedLabel = rawLabel.lowercase()
+                        .replace(Regex("[^a-z0-9]+"), " ").trim()
                     val label = if (!control.inContextPanel &&
-                        rawLabel.trim().equals("New Chat", ignoreCase = true)
+                        normalizedLabel.startsWith("new chat")
                     ) "New Conversation" else rawLabel
                     val row = LinearLayout(this).apply {
                         orientation = LinearLayout.HORIZONTAL
