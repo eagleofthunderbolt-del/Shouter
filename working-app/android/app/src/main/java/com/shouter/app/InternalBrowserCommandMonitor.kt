@@ -477,6 +477,17 @@ internal class InternalBrowserCommandMonitor(
                         control.type.trim().lowercase() == "submit")
             }
             if (sendCandidates.size != 1) {
+                val generating = refreshed.controls.any { control ->
+                    control.enabled &&
+                        (control.tag == "button" || control.role == "button") &&
+                        normalizeLabel(control.label) in setOf("stop", "stop generating")
+                }
+                if (generating) {
+                    record("SEND_WAIT", "ChatGPT is still generating (Stop control visible); pending text is retained and Stop will not be clicked. Waiting for Send to appear · UUID=" + commandId)
+                    publishStatus("ChatGPT is still generating. Shouter is waiting for Send and will not interrupt the response.")
+                    completion(false)
+                    return@inspect
+                }
                 val candidates = refreshed.controls
                     .filter { it.tag == "button" || it.role == "button" }
                     .take(20)
@@ -569,6 +580,22 @@ internal class InternalBrowserCommandMonitor(
     private fun isContextLimitNotice(text: String): Boolean {
         val normalized = normalizeLabel(text)
         return CONTEXT_LIMIT_PHRASES.any { phrase -> normalized.contains(normalizeLabel(phrase)) }
+    }
+
+    private fun isChatGPTContinuationUrlTransition(previousUrl: String, currentUrl: String): Boolean = try {
+        val previous = android.net.Uri.parse(previousUrl)
+        val current = android.net.Uri.parse(currentUrl)
+        val oldParts = previous.pathSegments
+        val newParts = current.pathSegments
+        previous.host.equals(current.host, ignoreCase = true) &&
+            previous.host?.endsWith("chatgpt.com", ignoreCase = true) == true &&
+            oldParts.size >= 4 && newParts.size >= 4 &&
+            oldParts[0] == "g" && newParts[0] == "g" &&
+            oldParts[1] == newParts[1] &&
+            oldParts[2] == "c" && newParts[2] == "c" &&
+            newParts.last().startsWith("local-chatgpt:", ignoreCase = true)
+    } catch (_: Exception) {
+        false
     }
 
     private fun isContinuationBanner(text: String): Boolean {
