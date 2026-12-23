@@ -64,7 +64,8 @@ class ShouterDeveloperProtocolTest {
         )
         val response = ShouterDeveloperProtocol.responseJson(
             request, ShouterDeveloperProtocol.Status.OK,
-            mapOf("large" to "x".repeat(10_000))
+            buildMap { repeat(10) { put("k" + it, "\"".repeat(350)) } },
+            capturedAt = "t".repeat(10_000)
         )
         assertTrue(response.length <= ShouterDeveloperProtocol.MAX_RESPONSE_CHARS)
         assertTrue(response.contains("\"status\":\"UNKNOWN\""))
