@@ -36,7 +36,6 @@ class ShouterKeepAliveService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        running = true
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
         ShouterDiagnostics.record(
@@ -66,7 +65,6 @@ class ShouterKeepAliveService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacks(enabledCheck)
-        running = false
         ShouterDiagnostics.record(
             this,
             "FOREGROUND_SERVICE",
@@ -113,8 +111,8 @@ class ShouterKeepAliveService : Service() {
         }
         return builder
             .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
-            .setContentTitle("Shouter is monitoring")
-            .setContentText("Background monitoring is active")
+            .setContentTitle("Shouter background service active")
+            .setContentText("Keeping Shouter available while monitoring is enabled")
             .setContentIntent(openApp)
             .setCategory(Notification.CATEGORY_SERVICE)
             .setOngoing(true)
@@ -136,9 +134,6 @@ class ShouterKeepAliveService : Service() {
         private const val NOTIFICATION_ID = 5101
         private const val ENABLED_CHECK_INTERVAL_MS = 2_000L
 
-        @Volatile
-        private var running = false
-
         /** Call from a visible Shouter Activity when its monitoring state changes. */
         fun sync(context: Context) {
             val appContext = context.applicationContext
@@ -149,7 +144,6 @@ class ShouterKeepAliveService : Service() {
 
             val serviceIntent = Intent(appContext, ShouterKeepAliveService::class.java)
             if (enabled) {
-                if (running) return
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         appContext.startForegroundService(serviceIntent)
