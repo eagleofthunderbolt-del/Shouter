@@ -85,6 +85,7 @@ class BrowserWorkspaceActivity : Activity() {
         var rendererRecoveryScheduled = false
         var rendererRecoveryToken = 0
         var rendererStableToken = 0
+        var lastWebTouchAtMs = 0L
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -597,8 +598,14 @@ class BrowserWorkspaceActivity : Activity() {
         if (panel.expanded) return
         panel.profile = BrowserProfileRepository.find(this, panel.profile.id) ?: panel.profile
         val webView = WebView(this).apply {
-            setOnFocusChangeListener { view, hasFocus ->
-                if (hasFocus) hideWorkspaceIme(this)
+            setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus && android.os.SystemClock.uptimeMillis() - panel.lastWebTouchAtMs > 900L) {
+                    postDelayed({
+                        if (android.os.SystemClock.uptimeMillis() - panel.lastWebTouchAtMs > 900L) {
+                            hideWorkspaceIme(this)
+                        }
+                    }, 80L)
+                }
             }
         }
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
@@ -735,7 +742,7 @@ class BrowserWorkspaceActivity : Activity() {
             }
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                webView.postDelayed({ hideWorkspaceIme(webView) }, 180L)
+                scheduleWorkspaceImeSuppression(panel, webView)
                 scheduleRendererStabilityReset(panel, webView)
                 if (!url.isNullOrBlank()) {
                     address.setText(url)
@@ -825,10 +832,15 @@ class BrowserWorkspaceActivity : Activity() {
         panel.body.addView(status, matchWrap().apply { topMargin = dp(3) })
         webView.setOnTouchListener { view, event ->
             when (event.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN,
-                android.view.MotionEvent.ACTION_MOVE -> view.parent?.requestDisallowInterceptTouchEvent(true)
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    panel.lastWebTouchAtMs = android.os.SystemClock.uptimeMillis()
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                android.view.MotionEvent.ACTION_MOVE ->
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
                 android.view.MotionEvent.ACTION_UP,
-                android.view.MotionEvent.ACTION_CANCEL -> view.parent?.requestDisallowInterceptTouchEvent(false)
+                android.view.MotionEvent.ACTION_CANCEL ->
+                    view.parent?.requestDisallowInterceptTouchEvent(false)
             }
             false
         }
@@ -1195,6 +1207,19 @@ class BrowserWorkspaceActivity : Activity() {
                 }
             }
         }, 30_000L)
+    }
+
+    private fun scheduleWorkspaceImeSuppression(panel: Panel, webView: WebView) {
+        // Chat pages sometimes autofocus their composer well after onPageFinished.
+        // Retry briefly, but never override a recent deliberate touch inside the page.
+        listOf(180L, 600L, 1_400L, 2_800L).forEach { delay ->
+            webView.postDelayed({
+                if (panel.webView === webView &&
+                    android.os.SystemClock.uptimeMillis() - panel.lastWebTouchAtMs > 900L) {
+                    hideWorkspaceIme(webView)
+                }
+            }, delay)
+        }
     }
 
     private fun hideWorkspaceIme(webView: WebView) {
