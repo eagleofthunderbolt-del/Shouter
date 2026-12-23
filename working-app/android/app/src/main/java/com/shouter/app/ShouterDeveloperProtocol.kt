@@ -34,13 +34,14 @@ internal object ShouterDeveloperProtocol {
     /** Unknown evidence must never be upgraded to success. */
     fun statusFor(command: Command, data: Map<String, String>): Status = when (command) {
         Command.RUN_SELF_TEST -> if (data["result"] == "PASS") Status.OK else Status.FAIL
-        Command.INSPECT_ACCESSIBILITY -> if (data["state"] == "UNKNOWN") Status.UNKNOWN else Status.OK
+        Command.INSPECT_ACCESSIBILITY -> if (data["state"] == "ENABLED_AND_RUNNING") Status.OK else Status.UNKNOWN
         Command.INSPECT_COMPOSER -> if (data["composer_state"] == "UNIQUE_CANDIDATE") Status.OK else Status.UNKNOWN
         Command.INSPECT_SEND -> if (data["send_state"] == "UNIQUE_CANDIDATE") Status.OK else Status.UNKNOWN
-        Command.INSPECT_BROWSER -> if (data["live_host"].isNullOrBlank() || data["live_host"] == "UNKNOWN") Status.UNKNOWN else Status.OK
-        else -> Status.OK
+        Command.INSPECT_BROWSER -> if (!data["live_host"].isNullOrBlank() && data["live_host"] != "UNKNOWN") Status.OK else Status.UNKNOWN
+        Command.FULL_STATUS -> if (!data["package_name"].isNullOrBlank()) Status.OK else Status.UNKNOWN
+        Command.INSPECT_MEMORY -> if ((data["system_total_bytes"]?.toLongOrNull() ?: 0L) > 0L) Status.OK else Status.UNKNOWN
+        Command.INSPECT_LOGS -> if (data["entry_count"] != null && data["chat_content_included"] == "false") Status.OK else Status.UNKNOWN
     }
-
     /** Bounded JSON envelope. Diagnostic values are control-character filtered and length capped. */
     fun responseJson(
         request: Request,
