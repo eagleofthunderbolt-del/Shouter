@@ -31,6 +31,9 @@ internal class InternalBrowserCommandMonitor(
     private var contextNewChatLookupAfter = 0L
     private var lastContextDebugLogged = ""
     private var contextRecoveryBannerConfirmed = false
+    private var contextRecoveryClickConfirmed = false
+    private var contextRecoveryOriginalUrl = ""
+    private var lastContextConfirmationWait = ""
     private var lastRecoveryReadinessLogged = ""
     private var pendingContextCommand: ShouterCommand? = null
     private var activeCommand: ShouterCommand? = null
@@ -87,11 +90,29 @@ internal class InternalBrowserCommandMonitor(
                         .distinctBy { it.id }
                         .toList()
                     val now = System.currentTimeMillis()
-                    if (contextRecoveryStartedAt != 0L && isContinuationBanner(page.visibleText)) {
-                        contextRecoveryBannerConfirmed = true
+                    if (contextRecoveryStartedAt != 0L && contextRecoveryClickConfirmed) {
+                        val originalConversationId = conversationId(contextRecoveryOriginalUrl)
+                        val currentConversationId = conversationId(page.url)
+                        val newConversationConfirmed = originalConversationId.isNotBlank() &&
+                            currentConversationId.isNotBlank() &&
+                            currentConversationId != originalConversationId &&
+                            isChatGPTContinuationUrlTransition(contextRecoveryOriginalUrl, page.url)
+                        if (newConversationConfirmed && isContinuationBanner(page.visibleText)) {
+                            if (!contextRecoveryBannerConfirmed) {
+                                record("CONTEXT_CONFIRM", "New Chat click confirmed, GPT conversation changed, and continuation banner is visible · previous=$originalConversationId · current=$currentConversationId")
+                            }
+                            contextRecoveryBannerConfirmed = true
+                            lastContextConfirmationWait = ""
+                        } else if (isContinuationBanner(page.visibleText)) {
+                            val waitState = "clickConfirmed=true conversationChanged=$newConversationConfirmed previous=$originalConversationId current=$currentConversationId"
+                            if (waitState != lastContextConfirmationWait) {
+                                record("CONTEXT_CONFIRM_WAIT", "Continuation wording is visible, but the post-click conversation transition is not yet verified · $waitState")
+                                lastContextConfirmationWait = waitState
+                            }
+                        }
                     }
                     val continuationBannerConfirmed =
-                        contextRecoveryStartedAt != 0L && contextRecoveryBannerConfirmed
+                        contextRecoveryStartedAt != 0L && contextRecoveryClickConfirmed && contextRecoveryBannerConfirmed
                     if (!isContextLimitNotice(page.visibleText) && !hasContextPanelNewChat(page)) {
                         lastContextDebugLogged = ""
                     }
@@ -151,18 +172,26 @@ internal class InternalBrowserCommandMonitor(
                             } else {
                                 contextRecoveryStartedAt = now
                                 contextRecoveryBannerConfirmed = false
+                                contextRecoveryClickConfirmed = false
+                                contextRecoveryOriginalUrl = page.url
+                                lastContextConfirmationWait = ""
                                 lastRecoveryReadinessLogged = ""
                                 record("CONTEXT", "Context limit detected; clicking the explicitly labelled New Chat button")
                                 BrowserAutomationEngine.clickContextNewChat(webView) { clicked ->
                                     if (!clicked) {
                                         contextRecoveryStartedAt = 0L
                                         contextRecoveryBannerConfirmed = false
+                                        contextRecoveryClickConfirmed = false
+                                        contextRecoveryOriginalUrl = ""
+                                        lastContextConfirmationWait = ""
                                         lastRecoveryReadinessLogged = ""
                                         contextNewChatLookupAfter = System.currentTimeMillis() + NEW_CHAT_LOOKUP_BACKOFF_MS
+                                    } else {
+                                        contextRecoveryClickConfirmed = true
                                     }
                                     record(
                                         "CONTEXT",
-                                        if (clicked) "New Chat click dispatched; waiting for continuation banner"
+                                        if (clicked) "New Chat click dispatched; waiting for a different GPT conversation and its continuation banner"
                                         else "New Chat click was rejected; waiting for page update before retry"
                                     )
                                     publishStatus(
@@ -175,6 +204,9 @@ internal class InternalBrowserCommandMonitor(
                             record("CONTEXT", "Continuation banner not detected before timeout; recovery stopped")
                             contextRecoveryStartedAt = 0L
                             contextRecoveryBannerConfirmed = false
+                            contextRecoveryClickConfirmed = false
+                            contextRecoveryOriginalUrl = ""
+                            lastContextConfirmationWait = ""
                             contextRecoveryFailed = true
                             lastRecoveryReadinessLogged = ""
                             pendingContextCommand = null
@@ -184,6 +216,9 @@ internal class InternalBrowserCommandMonitor(
                         contextRecoveryFailed = false
                         contextNewChatLookupAfter = 0L
                         contextRecoveryBannerConfirmed = false
+                        contextRecoveryClickConfirmed = false
+                        contextRecoveryOriginalUrl = ""
+                        lastContextConfirmationWait = ""
                         lastRecoveryReadinessLogged = ""
                         pendingContextCommand = null
                     } else if (contextRecoveryStartedAt != 0L) {
@@ -196,6 +231,9 @@ internal class InternalBrowserCommandMonitor(
                                 )
                                 contextRecoveryStartedAt = 0L
                                 contextRecoveryBannerConfirmed = false
+                                contextRecoveryClickConfirmed = false
+                                contextRecoveryOriginalUrl = ""
+                                lastContextConfirmationWait = ""
                                 lastRecoveryReadinessLogged = ""
                             } else {
                                 val composerCount = page.controls.count { control ->
@@ -212,6 +250,9 @@ internal class InternalBrowserCommandMonitor(
                                         record("CONTEXT", "UUID=${pending.id} was already submitted before recovery; refusing duplicate reinsertion")
                                         contextRecoveryStartedAt = 0L
                                         contextRecoveryBannerConfirmed = false
+                                        contextRecoveryClickConfirmed = false
+                                        contextRecoveryOriginalUrl = ""
+                                        lastContextConfirmationWait = ""
                                         lastRecoveryReadinessLogged = ""
                                         pendingContextCommand = null
                                     }
@@ -237,6 +278,9 @@ internal class InternalBrowserCommandMonitor(
                                         record("COMPOSER_READINESS", "Post-recovery composer ready · URL=${safeUrl(page.url)} · $readiness\n${page.composerAudit}".take(4200))
                                         contextRecoveryStartedAt = 0L
                                         contextRecoveryBannerConfirmed = false
+                                        contextRecoveryClickConfirmed = false
+                                        contextRecoveryOriginalUrl = ""
+                                        lastContextConfirmationWait = ""
                                         lastRecoveryReadinessLogged = ""
                                         pendingContextCommand = null
                                         record("DETECTED", "${pending.type} UUID=${pending.id} resumed after New Chat confirmation")
@@ -248,6 +292,9 @@ internal class InternalBrowserCommandMonitor(
                                     record("CONTEXT", "Continuation was confirmed, but the new composer did not become ready before timeout; recovery stopped · UUID=${pending.id}")
                                     contextRecoveryStartedAt = 0L
                                     contextRecoveryBannerConfirmed = false
+                                    contextRecoveryClickConfirmed = false
+                                    contextRecoveryOriginalUrl = ""
+                                    lastContextConfirmationWait = ""
                                     contextRecoveryFailed = true
                                     lastRecoveryReadinessLogged = ""
                                     pendingContextCommand = null
@@ -258,6 +305,9 @@ internal class InternalBrowserCommandMonitor(
                             record("CONTEXT", "Continuation banner not detected before timeout; recovery stopped")
                             contextRecoveryStartedAt = 0L
                             contextRecoveryBannerConfirmed = false
+                            contextRecoveryClickConfirmed = false
+                            contextRecoveryOriginalUrl = ""
+                            lastContextConfirmationWait = ""
                             contextRecoveryFailed = true
                             lastRecoveryReadinessLogged = ""
                             pendingContextCommand = null
