@@ -87,8 +87,12 @@ class BrowserWorkspaceActivity : Activity() {
         hiddenChromePanelIds.addAll(savedInstanceState?.getStringArrayList(STATE_HIDDEN).orEmpty())
         BrowserProfileRepository.profiles(this).forEach { addPanel(it) }
         updateEmptyState()
-        val restoreIds = savedInstanceState?.getStringArrayList(STATE_EXPANDED)
-            ?: readPersistedExpandedPanels()
+        val workspacePrefs = getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE)
+        val restoreIds = if (workspacePrefs.contains(STATE_EXPANDED_PREF)) {
+            readPersistedExpandedPanels()
+        } else {
+            savedInstanceState?.getStringArrayList(STATE_EXPANDED).orEmpty()
+        }
         val initialId = intent.getStringExtra(EXTRA_PROFILE_ID)
         val requested = (restoreIds + listOfNotNull(initialId)).distinct()
         requested.forEach { id ->
