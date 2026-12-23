@@ -220,17 +220,17 @@ class BrowserManagerActivity : Activity() {
             .setMessage("This deletes this browser's saved website data and login sessions. Other browser profiles are not affected.")
             .setPositiveButton("Remove") { _, _ ->
                 try {
+                    // Closing the live panel is best-effort. The explicit Remove action
+                    // must not be blocked by a renderer that Android has not released yet.
+                    runCatching {
+                        BrowserWorkspaceActivity.releaseProfileForRemoval(this, profile.id)
+                    }
                     BrowserProfileRepository.delete(this, profile.id)
                     Toast.makeText(this, "Browser profile removed.", Toast.LENGTH_SHORT).show()
                     render()
-                } catch (_: IllegalStateException) {
-                    Toast.makeText(
-                        this,
-                        "WebView still has this profile open. Close its browser window, then try again.",
-                        Toast.LENGTH_LONG
-                    ).show()
                 } catch (error: Exception) {
                     Toast.makeText(this, error.message ?: "Could not remove profile.", Toast.LENGTH_LONG).show()
+                    render()
                 }
             }
             .setNegativeButton("Cancel", null)

@@ -2,6 +2,8 @@ package com.shouter.app
 
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewFeature
 import java.util.UUID
@@ -101,19 +103,34 @@ internal object BrowserProfileRepository {
     }
 
     /**
-     * Deletes WebKit's isolated data only after the WebView has been destroyed.
-     * If WebKit still considers the profile live, the caller keeps the metadata.
+     * Removes the profile from Shouter immediately. WebKit data deletion is best-effort:
+     * a live renderer must never prevent the user's explicit Remove action.
      */
     fun delete(context: Context, id: String) {
-        check(supportsIsolatedProfiles()) { "Isolated WebView profiles are unavailable." }
-        ProfileStore.getInstance().deleteProfile(profileName(id))
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val ids = readIds(prefs).filterNot { it == id }
-        prefs.edit()
-            .putString(IDS_KEY, ids.joinToString(","))
-            .remove(LABEL_PREFIX + id)
-            .remove(URL_PREFIX + id)
-            .apply()
+        var webkitDeleted = false
+        try {
+            if (supportsIsolatedProfiles()) {
+                ProfileStore.getInstance().deleteProfile(profileName(id))
+                webkitDeleted = true
+            }
+        } catch (_: Exception) {
+            // WebKit can reject deletion while a renderer is still releasing the profile.
+        } finally {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val ids = readIds(prefs).filterNot { it == id }
+            prefs.edit()
+                .putString(IDS_KEY, ids.joinToString(","))
+                .remove(LABEL_PREFIX + id)
+                .remove(URL_PREFIX + id)
+                .commit()
+        }
+
+        if (!webkitDeleted) {
+            // Give WebView's renderer teardown a moment, then retry data deletion once.
+            Handler(Looper.getMainLooper()).postDelayed({
+                runCatching { ProfileStore.getInstance().deleteProfile(profileName(id)) }
+            }, 750L)
+        }
     }
 
     fun profileName(id: String): String = "shouter-$id"
