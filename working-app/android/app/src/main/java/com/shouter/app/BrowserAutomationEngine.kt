@@ -25,7 +25,8 @@ internal data class BrowserPageModel(
     val title: String,
     val url: String,
     val visibleText: String,
-    val controls: List<BrowserControl>
+    val controls: List<BrowserControl>,
+    val contextDebug: String
 )
 
 /**
@@ -117,11 +118,56 @@ internal object BrowserAutomationEngine {
               top: el.getBoundingClientRect().top,
               inContextPanel: contextPanelFor(el)
             }));
+          // Capture evidence around the actual context-limit notice. This is
+          // diagnostic-only: it never clicks or changes page elements.
+          const contextDebug = (() => {
+            const phrase = /context window|maximum context|maximum length|conversation.{0,35}(too long|limit)|chat.{0,25}(too long|limit)|start a new chat|context.{0,25}(full|exceeded)/i;
+            const all = Array.from(document.querySelectorAll('body *')).filter(visible);
+            const notice = all
+              .map(el => ({ el, text: (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim() }))
+              .filter(x => x.text.length >= 12 && x.text.length <= 1200 && phrase.test(x.text))
+              .sort((a, b) => a.text.length - b.text.length)[0];
+            if (!notice) return 'context_notice_element=not_found';
+            const lines = [];
+            let root = notice.el;
+            for (let depth = 0; root && root !== document.body && depth < 5; depth++, root = root.parentElement) {
+              const summary = (root.innerText || root.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 260);
+              lines.push('ANCESTOR depth=' + depth + ' tag=' + root.tagName.toLowerCase() +
+                ' role=' + (root.getAttribute('role') || '') +
+                ' class=' + String(root.className || '').slice(0, 100) +
+                ' testid=' + (root.getAttribute('data-testid') || '') +
+                ' text=' + summary);
+              const actions = Array.from(root.querySelectorAll(
+                'button,a,[role],[tabindex],[onclick],input,svg'
+              )).filter(visible).slice(0, 35);
+              for (const el of actions) {
+                const label = [
+                  el.getAttribute('aria-label'), el.getAttribute('title'),
+                  el.innerText, el.value, el.textContent
+                ].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+                const r = el.getBoundingClientRect();
+                lines.push('ACTION tag=' + el.tagName.toLowerCase() +
+                  ' role=' + (el.getAttribute('role') || '') +
+                  ' type=' + (el.getAttribute('type') || '') +
+                  ' disabled=' + (!!el.disabled || el.getAttribute('aria-disabled') === 'true') +
+                  ' tabindex=' + (el.getAttribute('tabindex') || '') +
+                  ' onclick=' + el.hasAttribute('onclick') +
+                  ' aria=' + (el.getAttribute('aria-label') || '').slice(0, 80) +
+                  ' title=' + (el.getAttribute('title') || '').slice(0, 80) +
+                  ' testid=' + (el.getAttribute('data-testid') || '').slice(0, 80) +
+                  ' text=' + label +
+                  ' selector=' + selectorFor(el) +
+                  ' rect=' + [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)].join(','));
+              }
+            }
+            return lines.join('\n').slice(0, 6500);
+          })();
           return JSON.stringify({
             title: document.title || '',
             url: location.href,
             visibleText: (document.body && document.body.innerText || '').slice(0, 16000),
-            controls: controls
+            controls: controls,
+            contextDebug: contextDebug
           });
         })()
     """.trimIndent()
@@ -300,7 +346,8 @@ internal object BrowserAutomationEngine {
                 title = root.optString("title"),
                 url = root.optString("url"),
                 visibleText = root.optString("visibleText"),
-                controls = controls
+                controls = controls,
+                contextDebug = root.optString("contextDebug")
             )
         } catch (_: Exception) {
             null
