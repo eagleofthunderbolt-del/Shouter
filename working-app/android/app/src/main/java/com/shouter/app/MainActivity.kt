@@ -231,7 +231,7 @@ class MainActivity : Activity() {
         addAction(
             toolsCard,
             makeButton("Open browser workspace", true) {
-                startActivity(Intent(this@MainActivity, BrowserWorkspaceActivity::class.java))
+                startActivity(Intent(this@MainActivity, BrowserWorkspaceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
             }
         )
         addAction(
