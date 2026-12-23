@@ -44,6 +44,7 @@ internal class InternalBrowserCommandMonitor(
                 if (!active) return@inspect
                 if (page != null && isShouterControlConversation(page.url) &&
                     contextRecoveryStartedAt == 0L &&
+                    activeCommand?.let { pendingSendUrl(it.id) != null } != true &&
                     !isContextLimitNotice(page.visibleText) && !hasContextPanelNewChat(page)) {
                     if (!shouterControlPageLogged) {
                         record("MONITOR", "Skipped Shouter control conversation; this page belongs to the user-facing layer")
@@ -587,7 +588,10 @@ internal class InternalBrowserCommandMonitor(
         val NEW_CHAT_LABELS = setOf("new chat")
         val CONTEXT_LIMIT_PHRASES = listOf(
             "context window full",
+            "context window is full",
+            "the context window is full",
             "context window limit",
+            "context limit reached",
             "maximum context length",
             "context length exceeded",
             "this conversation is too long",
