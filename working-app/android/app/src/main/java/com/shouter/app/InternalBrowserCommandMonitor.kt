@@ -79,11 +79,11 @@ internal class InternalBrowserCommandMonitor(
                             val panelCandidates = newConversationCandidates.filter { it.first.inContextPanel }
                             val bestScore = panelCandidates.maxOfOrNull { it.second } ?: 0
                             val bestCandidates = panelCandidates.filter { it.second == bestScore }
-                            // Only select controls inside the context-limit panel. When
-                            // that panel exposes two equivalent actions, the upper one
-                            // is the "New Conversation" action.
-                            val newConversation = bestCandidates.minByOrNull { it.first.top }?.first
-                            if (newConversation == null) {
+                            // The context-window recovery action is the lower New Chat
+                            // control in the panel. Keep it distinct from the separate
+                            // upper New Conversation action.
+                            val newChat = bestCandidates.maxByOrNull { it.first.top }?.first
+                            if (newChat == null) {
                                 val visibleActions = page.controls
                                     .filter { control ->
                                         control.enabled &&
@@ -95,26 +95,26 @@ internal class InternalBrowserCommandMonitor(
                                     }
                                 record(
                                     "CONTEXT",
-                                    "Context limit detected, but no New Conversation control was identified inside the context panel · action labels=${visibleActions.ifBlank { "none" }}"
+                                    "Context limit detected, but no New Chat control was identified inside the context panel · action labels=${visibleActions.ifBlank { "none" }}"
                                 )
                                 contextNewChatLookupAfter = now + NEW_CHAT_LOOKUP_BACKOFF_MS
-                                onStatus("Context window is full, but the New Conversation control inside its panel could not be identified.")
+                                onStatus("Context window is full, but the New Chat control inside its panel could not be identified.")
                             } else {
                                 contextRecoveryStartedAt = now
-                                record("CONTEXT", "Context limit detected; clicking upper New Conversation control")
-                                BrowserAutomationEngine.click(webView, newConversation.selector) { clicked ->
+                                record("CONTEXT", "Context limit detected; clicking lower New Chat control")
+                                BrowserAutomationEngine.click(webView, newChat.selector) { clicked ->
                                     if (!clicked) {
                                         contextRecoveryStartedAt = 0L
                                         contextNewChatLookupAfter = System.currentTimeMillis() + NEW_CHAT_LOOKUP_BACKOFF_MS
                                     }
                                     record(
                                         "CONTEXT",
-                                        if (clicked) "New Conversation click dispatched; waiting for continuation banner"
-                                        else "New Conversation click was rejected; waiting for page update before retry"
+                                        if (clicked) "New Chat click dispatched; waiting for continuation banner"
+                                        else "New Chat click was rejected; waiting for page update before retry"
                                     )
                                     onStatus(
-                                        if (clicked) "Starting a new conversation and waiting for continuation confirmation."
-                                        else "Could not click New Conversation."
+                                        if (clicked) "Starting a new chat and waiting for continuation confirmation."
+                                        else "Could not click New Chat."
                                     )
                                 }
                             }
