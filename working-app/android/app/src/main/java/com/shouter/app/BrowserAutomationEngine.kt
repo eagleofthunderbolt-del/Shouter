@@ -259,39 +259,19 @@ internal object BrowserAutomationEngine {
         val script = """
             (function() {
               const fail = (reason) => 'fail:' + reason;
-              // A structural selector can match several duplicate composer nodes.
-              // querySelector() would pick the first one, which may be a hidden stale editor.
-              // Resolve every match at insertion time and use a currently visible, enabled editor.
+              // The selector can match hidden duplicate composers after a new chat.
+              // Use the first matching composer that is actually visible.
               const matches = Array.from(document.querySelectorAll($quotedSelector));
               if (matches.length === 0) return fail('target_missing_or_stale');
-              const isUsableComposer = (candidate) => {
-                if (!candidate || !candidate.isConnected || candidate.disabled ||
+              const el = matches.find(candidate => {
+                if (!candidate.isConnected || candidate.disabled ||
                     candidate.getAttribute('aria-disabled') === 'true') return false;
-                const isTextControl = candidate.tagName === 'INPUT' || candidate.tagName === 'TEXTAREA';
-                const isEditable = candidate.isContentEditable ||
-                  candidate.getAttribute('contenteditable') === 'true' ||
-                  candidate.getAttribute('contenteditable') === 'plaintext-only' ||
-                  candidate.getAttribute('role') === 'textbox';
-                if (!isTextControl && !isEditable) return false;
                 const style = window.getComputedStyle(candidate);
                 const rect = candidate.getBoundingClientRect();
                 return style.display !== 'none' && style.visibility !== 'hidden' &&
-                  Number(style.opacity || 1) > 0 && rect.width > 0 && rect.height > 0 &&
-                  candidate.getClientRects().length > 0;
-              };
-              const usable = matches.filter(isUsableComposer);
-              if (usable.length === 0) {
-                const connected = matches.filter(candidate => candidate && candidate.isConnected);
-                return fail(connected.length > 0 ? 'target_not_visible' : 'target_missing_or_stale');
-              }
-              // Prefer the largest visible editor when a page exposes more than one
-              // visible match (for example, a compact overlay plus the main composer).
-              usable.sort((a, b) => {
-                const ar = a.getBoundingClientRect();
-                const br = b.getBoundingClientRect();
-                return (br.width * br.height) - (ar.width * ar.height);
+                  Number(style.opacity || 1) > 0 && rect.width > 0 && rect.height > 0;
               });
-              const el = usable[0];
+              if (!el) return fail('target_not_visible');
 
               const expected = $quotedValue;
               const normalize = (text) => (text || '').replace(/\s+/g, ' ').trim();
