@@ -141,7 +141,7 @@ internal object BrowserAutomationEngine {
                     .filter { it.isNotBlank() }.joinToString(" ")
                     .lowercase().replace(Regex("[^a-z0-9]+"), " ").replace(Regex("\\s+"), " ").trim()
                 control.inContextPanel &&
-                    (label.contains("new chat") || label.contains("new conversation") || label.contains("start new")) &&
+                    label.contains("new chat") &&
                     control.enabled
             }
             val contextAction = contextActions.singleOrNull()
