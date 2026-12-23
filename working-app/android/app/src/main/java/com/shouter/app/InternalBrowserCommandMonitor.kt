@@ -80,7 +80,9 @@ internal class InternalBrowserCommandMonitor(
                                 control.enabled &&
                                     (control.tag == "button" || control.role in setOf("button", "menuitem", "link") || control.tag == "a") &&
                                     control.inContextPanel &&
-                                    normalizeLabel(control.label) in NEW_CHAT_LABELS
+                                    (normalizeLabel(control.label).contains("new chat") ||
+                                     normalizeLabel(control.label).contains("new conversation") ||
+                                     normalizeLabel(control.label).contains("start new"))
                             }
                             val newChat = panelNewChatCandidates.singleOrNull()
                             if (newChat == null) {
@@ -395,7 +397,9 @@ internal class InternalBrowserCommandMonitor(
     private fun hasContextPanelNewChat(page: BrowserPageModel): Boolean =
         page.controls.any { control ->
             control.enabled && control.inContextPanel &&
-                normalizeLabel(control.label.ifBlank { control.placeholder }) == "new chat"
+                (normalizeLabel(control.label + " " + control.placeholder).contains("new chat") ||
+             normalizeLabel(control.label + " " + control.placeholder).contains("new conversation") ||
+             normalizeLabel(control.label + " " + control.placeholder).contains("start new"))
         }
 
     private fun isContextLimitNotice(text: String): Boolean {
