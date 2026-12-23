@@ -10,6 +10,7 @@ internal data class BrowserControl(
     val role: String,
     val label: String,
     val placeholder: String,
+    val value: String,
     val type: String,
     val selector: String,
     val enabled: Boolean,
@@ -103,6 +104,7 @@ internal object BrowserAutomationEngine {
                 el.getAttribute('data-testid') || el.innerText || el.value ||
                 el.textContent || '').trim().slice(0, 220),
               placeholder: el.getAttribute('placeholder') || '',
+              value: (el.value || (el.isContentEditable ? el.innerText : '') || '').trim().slice(0, 4000),
               type: el.getAttribute('type') || '',
               selector: selectorFor(el),
               enabled: !el.disabled && el.getAttribute('aria-disabled') !== 'true',
@@ -275,6 +277,7 @@ internal object BrowserAutomationEngine {
                             role = item.optString("role"),
                             label = item.optString("label"),
                             placeholder = item.optString("placeholder"),
+                            value = item.optString("value"),
                             type = item.optString("type"),
                             selector = item.optString("selector"),
                             enabled = item.optBoolean("enabled", false),
