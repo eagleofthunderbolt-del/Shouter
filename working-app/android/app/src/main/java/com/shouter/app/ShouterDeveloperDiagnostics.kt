@@ -6,7 +6,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.Settings
 
-/** Read-only data providers for requests arriving through the internal-browser developer channel. */
+/** Read-only native diagnostics shared by Android instrumentation commands. */
 internal object ShouterDeveloperDiagnostics {
     fun inspect(
         context: Context,
