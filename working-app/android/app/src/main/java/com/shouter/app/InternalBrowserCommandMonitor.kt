@@ -124,7 +124,7 @@ internal class InternalBrowserCommandMonitor(
                         if (continuationBannerConfirmed) {
                             // The explicit continuation banner outranks old context-limit
                             // wording retained in the continued transcript.
-                            record("CONTEXT", "Exact 'continued from your past chat' banner confirmed; resuming command")
+                            record("CONTEXT", "'continued from' banner confirmed; resuming the original command")
                             contextRecoveryStartedAt = 0L
                             val pending = pendingContextCommand
                             pendingContextCommand = null
@@ -408,7 +408,10 @@ internal class InternalBrowserCommandMonitor(
         // context-limit New Chat action. Do not treat a generic new-chat page
         // or unrelated "previous conversation" text as successful recovery.
         val normalized = normalizeLabel(text)
-        return normalized.contains("continued from your past chat")
+        // The continuation banner may render "continued from" as separate
+        // text and link nodes, so confirm the stable lead-in rather than the
+        // entire sentence or the clickable past-chat label.
+        return normalized.contains("continued from")
     }
 
     private fun normalizeLabel(value: String): String =
