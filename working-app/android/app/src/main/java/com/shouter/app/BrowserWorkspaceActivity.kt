@@ -108,6 +108,13 @@ class BrowserWorkspaceActivity : Activity() {
             return
         }
         buildShell()
+        BrowserProfileRepository.profiles(this).forEach { profile ->
+            InternalBrowserDiagnostics.record(
+                this, profile.id, "WORKSPACE_ACTIVITY_CREATED",
+                "pid=${android.os.Process.myPid()} restoredState=${savedInstanceState != null} " +
+                    "taskRoot=${isTaskRoot} finishing=$isFinishing"
+            )
+        }
         hiddenChromePanelIds.clear()
         hiddenChromePanelIds.addAll(savedInstanceState?.getStringArrayList(STATE_HIDDEN).orEmpty())
         BrowserProfileRepository.profiles(this).forEach { addPanel(it) }
@@ -1299,6 +1306,7 @@ class BrowserWorkspaceActivity : Activity() {
                 expandedOrder.remove(id)
             }
         }
+        refreshGlobalQueueTargets()
         currentProfiles.forEach { profile ->
             val existing = panels[profile.id]
             if (existing == null) {
@@ -1369,6 +1377,19 @@ class BrowserWorkspaceActivity : Activity() {
         startActivity(android.content.Intent(this, destination).addFlags(
             android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
         ))
+    }
+
+    override fun onDestroy() {
+        val detail = "pid=${android.os.Process.myPid()} finishing=$isFinishing " +
+            "changingConfigurations=$isChangingConfigurations " +
+            "destroyedPanels=${panels.values.count { it.webView == null }} " +
+            "liveWebViews=${panels.values.count { it.webView != null }}"
+        BrowserProfileRepository.profiles(this).forEach { profile ->
+            InternalBrowserDiagnostics.record(
+                this, profile.id, "WORKSPACE_ACTIVITY_DESTROYED", detail
+            )
+        }
+        super.onDestroy()
     }
 
     override fun onPause() {
