@@ -53,6 +53,23 @@ object DeveloperCommandProtocol {
     }
 
     private val recentIds = LinkedHashSet<String>()
+    private val requestLine = Regex(
+        """^\\s*//Shouter-Dev id=([0-9a-fA-F-]{36}) command=([a-z_]+) issued_at=(\\d+) permission=(READ|TEST|MODIFY)\\s*$"""
+    )
+
+    fun parseRequestLine(line: String, nowEpochMs: Long): Validation {
+        val match = requestLine.matchEntire(line)
+            ?: return Validation.Rejected("INVALID_REQUEST_FORMAT")
+        val issuedAt = match.groupValues[3].toLongOrNull()
+            ?: return Validation.Rejected("INVALID_TIMESTAMP")
+        return validateAndReserve(
+            requestId = match.groupValues[1].lowercase(),
+            commandName = match.groupValues[2],
+            issuedAtEpochMs = issuedAt,
+            permissionName = match.groupValues[4],
+            nowEpochMs = nowEpochMs
+        )
+    }
 
     @Synchronized
     fun validateAndReserve(
@@ -95,16 +112,31 @@ object DeveloperCommandProtocol {
     fun bounded(response: Response): Response {
         val safePayload = linkedMapOf<String, String>()
         var remaining = MAX_RESPONSE_BYTES
+        fun utf8Size(value: String) = value.toByteArray(Charsets.UTF_8).size
+        fun truncateUtf8(value: String, maxBytes: Int): String {
+            if (maxBytes <= 0) return ""
+            val out = StringBuilder()
+            var used = 0
+            for (character in value) {
+                val next = character.toString()
+                val size = utf8Size(next)
+                if (used + size > maxBytes) break
+                out.append(character)
+                used += size
+            }
+            return out.toString()
+        }
         for ((key, rawValue) in response.payload) {
             if (remaining <= 0) break
             val safeKey = key.filterNot(Char::isISOControl).take(80)
             if (safeKey.isBlank()) continue
-            val safeValue = rawValue.filterNot(Char::isISOControl).take(2048)
-            val cost = safeKey.length + safeValue.length
-            if (cost > remaining) {
-                safePayload[safeKey] = safeValue.take(remaining - safeKey.length)
-                break
-            }
+            val keyBytes = utf8Size(safeKey)
+            if (keyBytes >= remaining) break
+            val safeValue = truncateUtf8(
+                rawValue.filterNot(Char::isISOControl),
+                minOf(2048, remaining - keyBytes)
+            )
+            val cost = keyBytes + utf8Size(safeValue)
             safePayload[safeKey] = safeValue
             remaining -= cost
         }
