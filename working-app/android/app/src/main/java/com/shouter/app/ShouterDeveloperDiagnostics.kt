@@ -61,8 +61,9 @@ internal object ShouterDeveloperDiagnostics {
         put("live_host", safeHost(page.url))
         put("document_ready_state", page.documentReadyState.take(24))
         put("page_busy", page.pageBusy.toString())
-        put("live_dom_snapshot", "AVAILABLE")
+        put("page_model_received", "true")
         put("visible_control_count", page.controls.size.toString())
+        put("note", "Reports the supplied native page model; does not independently prove a live WebView inspection.")
     }
 
     private fun inspectAccessibility(context: Context) = buildMap {
@@ -72,7 +73,13 @@ internal object ShouterDeveloperDiagnostics {
         put("scan_count", status.getLong(ShouterState.SCAN_COUNT, 0L).toString())
         put("last_scan_epoch_ms", status.getLong(ShouterState.LAST_SCAN, 0L).toString())
         put("last_event_package", status.getString(ShouterState.LAST_EVENT_APP, "UNKNOWN").orEmpty().take(100))
-        put("state", if (status.getBoolean(ShouterState.SERVICE_RUNNING, false)) "RUNNING_FLAG_SET" else "UNKNOWN")
+        val enabled = accessibilityEnabled(context)
+        val running = status.getBoolean(ShouterState.SERVICE_RUNNING, false)
+        put("state", when {
+            enabled && running -> "ENABLED_AND_RUNNING"
+            enabled -> "ENABLED_NOT_RUNNING"
+            else -> "DISABLED"
+        })
     }
 
     private fun inspectComposer(page: BrowserPageModel) = buildMap {
