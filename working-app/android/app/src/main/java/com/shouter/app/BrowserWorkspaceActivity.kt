@@ -53,6 +53,7 @@ class BrowserWorkspaceActivity : Activity() {
     private lateinit var topBarToggle: Button
     private var topBarCollapsed = false
     private var focusedPanelId: String? = null
+    private var returnToManager = false
     private val panels = linkedMapOf<String, Panel>()
     private val expandedOrder = mutableListOf<String>()
     private val hiddenChromePanelIds = mutableSetOf<String>()
@@ -98,6 +99,7 @@ class BrowserWorkspaceActivity : Activity() {
         } else {
             savedInstanceState?.getStringArrayList(STATE_EXPANDED).orEmpty()
         }
+        returnToManager = intent.getBooleanExtra(EXTRA_RETURN_TO_MANAGER, false)
         val initialId = intent.getStringExtra(EXTRA_PROFILE_ID)
         val requested = (restoreIds + listOfNotNull(initialId)).distinct()
         requested.forEach { id ->
@@ -106,6 +108,15 @@ class BrowserWorkspaceActivity : Activity() {
         focusedPanelId = savedInstanceState?.getString(STATE_FOCUSED)
             ?.takeIf { id -> panels[id]?.expanded == true }
         refreshPanelLayout()
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        returnToManager = intent.getBooleanExtra(EXTRA_RETURN_TO_MANAGER, false)
+        intent.getStringExtra(EXTRA_PROFILE_ID)?.let { id ->
+            panels[id]?.let(::expandPanel)
+        }
     }
 
     private fun buildShell() {
@@ -143,12 +154,8 @@ class BrowserWorkspaceActivity : Activity() {
         actions.addView(actionButton("+ Add browser", true) { addBrowser() },
             LinearLayout.LayoutParams(0, dp(46), 1f))
         actions.addView(actionButton("Manage", false) {
-            // ProfileStore.deleteProfile refuses to delete a profile while any
-            // WebView still owns it. Release this workspace's WebViews before
-            // opening the manager so removing a browser works in one visit.
-            expandedOrder.toList().forEach { id ->
-                panels[id]?.let { collapsePanel(it, updatePersistedState = false) }
-            }
+            // Keep the live WebViews attached to this Activity while the manager
+            // is on top. A profile can be removed only after its panel is closed.
             startActivity(android.content.Intent(this@BrowserWorkspaceActivity, BrowserManagerActivity::class.java))
         }, LinearLayout.LayoutParams(dp(104), dp(46)).apply { leftMargin = dp(8) })
         workspaceTopBar.addView(actions, matchWrap().apply { bottomMargin = dp(8) })
@@ -971,15 +978,23 @@ class BrowserWorkspaceActivity : Activity() {
         if (focusedPanelId != null) {
             focusedPanelId = null
             refreshPanelLayout()
-        } else {
-            super.onBackPressed()
+            return
         }
+        // Move the existing destination screen to the foreground without
+        // finishing this Activity. The browser WebViews remain alive in the
+        // task back stack and are reused when the workspace is opened again.
+        val destination = if (returnToManager) BrowserManagerActivity::class.java
+            else MainActivity::class.java
+        startActivity(android.content.Intent(this, destination).addFlags(
+            android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+        ))
     }
 
     override fun onPause() {
-        expandedOrder.toList().forEach { id ->
-            panels[id]?.let { it.monitor?.stop(); savePanel(it); it.webView?.onPause() }
-        }
+        // Do not stop the page or its command monitor when another Shouter
+        // Activity is shown. Keeping this Activity in the task back stack keeps
+        // the same WebView document, JavaScript state and current conversation.
+        expandedOrder.toList().forEach { id -> panels[id]?.let(::savePanel) }
         super.onPause()
     }
 
@@ -1082,6 +1097,7 @@ class BrowserWorkspaceActivity : Activity() {
 
     companion object {
         const val EXTRA_PROFILE_ID = "com.shouter.app.extra.WORKSPACE_PROFILE_ID"
+        const val EXTRA_RETURN_TO_MANAGER = "com.shouter.app.extra.RETURN_TO_MANAGER"
         private const val WORKSPACE_PREFS = "shouter_browser_workspace"
         private const val STATE_EXPANDED_PREF = "expanded_profiles"
         private const val STATE_EXPANDED = "workspace_expanded_profiles"
