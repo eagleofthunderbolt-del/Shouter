@@ -29,6 +29,7 @@ internal class InternalBrowserCommandMonitor(
     private var shouterControlPageLogged = false
     private var contextNewChatLookupAfter = 0L
     private var pendingContextCommand: ShouterCommand? = null
+    private var activeCommand: ShouterCommand? = null
     private val retryAfterByCommand = mutableMapOf<String, Long>()
 
     private val pollRunnable: Runnable = object : Runnable {
@@ -173,6 +174,7 @@ internal class InternalBrowserCommandMonitor(
             return
         }
         record("ACTION", "Handling ${command.type} UUID=${command.id}")
+        activeCommand = command
         when (command.type) {
             CommandType.IM_DEACTIVATING -> {
                 activateComposer(commandId = command.id, page = page) { succeeded -> finishAttempt(command.id, succeeded) }
@@ -280,9 +282,10 @@ internal class InternalBrowserCommandMonitor(
                 // Preserve the exact command while the blocked conversation is
                 // recovered. The context-panel structure is authoritative even
                 // when ChatGPT changes the wording of its visible notice.
-                pendingContextCommand = refreshed.visibleText.lineSequence()
-                    .mapNotNull(CommandParser::parse)
-                    .firstOrNull { it.id == commandId }
+                pendingContextCommand = activeCommand?.takeIf { it.id == commandId }
+                    ?: refreshed.visibleText.lineSequence()
+                        .mapNotNull(CommandParser::parse)
+                        .firstOrNull { it.id == commandId }
                 clearPendingSend(commandId)
                 record("CONTEXT", "Context panel detected before Send; preserving command for New Chat recovery · UUID=$commandId")
                 publishStatus("Context window is full. New Chat recovery takes priority; Send is paused.")
