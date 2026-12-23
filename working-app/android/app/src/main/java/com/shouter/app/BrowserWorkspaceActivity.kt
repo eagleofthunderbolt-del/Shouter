@@ -904,7 +904,6 @@ class BrowserWorkspaceActivity : Activity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        persistExpandedPanels()
         outState.putStringArrayList(STATE_EXPANDED, ArrayList(expandedOrder))
         outState.putStringArrayList(STATE_HIDDEN, ArrayList(hiddenChromePanelIds))
         outState.putString(STATE_FOCUSED, focusedPanelId)
@@ -912,7 +911,6 @@ class BrowserWorkspaceActivity : Activity() {
     }
 
     override fun onDestroy() {
-        persistExpandedPanels()
         panels.values.toList().forEach { panel ->
             panel.monitor?.stop()
             panel.webView?.let { webView ->
