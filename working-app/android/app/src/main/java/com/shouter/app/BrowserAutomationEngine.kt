@@ -134,11 +134,12 @@ internal object BrowserAutomationEngine {
         // Re-inspect immediately before acting so a stale Understand snapshot
         // cannot redirect the click to ChatGPT's global New Conversation control.
         inspect(webView) { page ->
-            val contextAction = page?.controls?.firstOrNull { control ->
+            val contextActions = page?.controls.orEmpty().filter { control ->
                 val label = (control.label.ifBlank { control.placeholder })
                     .lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
                 control.inContextPanel && label == "new chat" && control.enabled
             }
+            val contextAction = contextActions.singleOrNull()
             if (contextAction == null) callback(false)
             else click(webView, contextAction.selector, callback)
         }
