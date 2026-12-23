@@ -70,7 +70,7 @@ internal object BrowserAutomationEngine {
           const contextPanelFor = (el) => {
             let node = el;
             for (let depth = 0; node && node !== document.body && depth < 7; depth++, node = node.parentElement) {
-              const text = (node.innerText || node.textContent || '').toLowerCase().replace(/\\s+/g, ' ');
+              const text = (node.innerText || node.textContent || '').toLowerCase().replace(/\s+/g, ' ');
               if (/context window (is )?(full|limit)|maximum context length|conversation is too long|chat is too long/.test(text)) return true;
             }
             return false;
