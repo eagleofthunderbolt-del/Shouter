@@ -192,11 +192,18 @@ internal class InternalBrowserCommandMonitor(
     }
 
     private fun activateComposer(commandId: String, page: BrowserPageModel, completion: (Boolean) -> Unit) {
-        if (pendingSendUrl(commandId) == page.url) {
-            if (pendingSendClicked(commandId)) verifySendSubmission(commandId, page.url, pendingSendText(commandId).orEmpty(), 0, completion)
-            else attemptSend(commandId, page.url, completion)
+        val pendingUrl = pendingSendUrl(commandId)
+        if (pendingUrl != null && pendingSendClicked(commandId)) {
+            // ChatGPT may assign a conversation URL after the first submitted
+            // message. Verify on the same origin rather than reinserting it.
+            verifySendSubmission(commandId, pendingUrl, pendingSendText(commandId).orEmpty(), 0, completion)
             return
         }
+        if (pendingUrl == page.url) {
+            attemptSend(commandId, page.url, completion)
+            return
+        }
+        if (pendingUrl != null) clearPendingSend(commandId)
 
         val composerCandidates = page.controls.filter { control ->
             if (!control.enabled || !control.editable) return@filter false
@@ -320,7 +327,9 @@ internal class InternalBrowserCommandMonitor(
         }
         BrowserAutomationEngine.inspect(webView) { page ->
             if (!active) { completion(false); return@inspect }
-            if (page == null || page.url != expectedUrl) {
+            val expectedHost = android.net.Uri.parse(expectedUrl).host
+            val currentHost = page?.url?.let { android.net.Uri.parse(it).host }
+            if (page == null || expectedHost.isNullOrBlank() || currentHost != expectedHost) {
                 handler.postDelayed({ verifySendSubmission(commandId, expectedUrl, expectedText, attempt + 1, completion) }, SEND_VERIFY_DELAY_MS)
                 return@inspect
             }
