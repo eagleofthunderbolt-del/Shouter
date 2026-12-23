@@ -801,6 +801,14 @@ class BrowserWorkspaceActivity : Activity() {
                 return@inspect
             }
 
+            // Understand Page is an explicit fresh inspection. Refresh the browser
+            // status from this exact snapshot instead of leaving the previous
+            // page's button count visible after SPA navigation or page updates.
+            val buttonCount = model.controls.count { control ->
+                control.tag == "button" || control.role == "button"
+            }
+            panel.status?.text = "Understood · $buttonCount buttons"
+
             val page = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(16), dp(12), dp(16), dp(16))
