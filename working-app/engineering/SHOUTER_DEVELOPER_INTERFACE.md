@@ -72,6 +72,25 @@ The instrumentation suite must:
 
 Emulator tests do not establish Samsung One UI behaviour or physical-device compatibility. Report those as outstanding until tested on the actual device.
 
+## Diagnostic finding semantics and overall report
+
+The command-envelope status and a subsystem finding's health status are different concepts. A command may execute successfully while reporting that accessibility is disabled or that no composer was observed. Do not treat command execution success as pipeline health.
+
+When findings are added, use these statuses:
+- `PASS`: the probe ran and direct evidence supports the stated condition.
+- `FAIL`: the probe ran and direct evidence violates a stated required condition.
+- `WARNING`: evidence is sufficient and shows a degraded, risky, or non-blocking condition.
+- `UNKNOWN`: the probe ran, but evidence is insufficient, stale, or conflicting.
+- `NOT_TESTED`: the probe did not run; include the reason.
+
+Each finding should separately record `required_for_overall_health`, `evidence_source`, `observed_at`, `freshness_or_fixture_scope`, `observed_facts`, `inference`, and `next_action`. These fields must not be collapsed into the status value.
+
+The full report should expose two independent summaries:
+1. `required_pipeline_health`: FAIL if any required finding is FAIL; otherwise UNKNOWN if any required finding is UNKNOWN; otherwise WARNING if any required finding is WARNING or NOT_TESTED; otherwise PASS when all required findings ran and passed; NOT_TESTED if no required finding ran.
+2. `coverage_completeness`: report how many planned checks ran, were skipped, or lacked usable evidence. Optional findings remain visible and may affect coverage, but must not silently change required pipeline health.
+
+A report must never say the pipeline is healthy merely because diagnostic commands executed successfully. In particular, fixture-only browser/composer/Send evidence cannot certify live UI readiness, delivery, or context recovery.
+
 ## Self-test interpretation
 
 `run_self_test` reports only local probes it actually executes. A `PASS` does not certify accessibility event delivery, live target-app DOM inspection, composer readiness, Send behaviour, context recovery, process recreation, or physical-device compatibility. Those require separate end-to-end fixtures or device tests.
