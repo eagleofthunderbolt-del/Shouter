@@ -168,7 +168,9 @@ internal class InternalBrowserCommandMonitor(
                         } else if (contextRecoveryStartedAt != 0L && now - contextRecoveryStartedAt > CONTEXT_RECOVERY_TIMEOUT_MS) {
                             record("CONTEXT", "Continuation banner not detected before timeout; recovery stopped")
                             contextRecoveryStartedAt = 0L
+                            contextRecoveryBannerConfirmed = false
                             contextRecoveryFailed = true
+                            lastRecoveryReadinessLogged = ""
                             pendingContextCommand = null
                             publishStatus("New Chat recovery could not be confirmed. No command was sent.")
                         }
