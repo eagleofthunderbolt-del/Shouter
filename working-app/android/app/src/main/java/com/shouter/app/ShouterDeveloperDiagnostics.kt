@@ -137,25 +137,28 @@ internal object ShouterDeveloperDiagnostics {
 
     private fun runSelfTest(context: Context, browserId: String, page: BrowserPageModel) = buildMap {
         val status = prefs(context)
-        val checks = linkedMapOf(
-            "package_identity" to (context.packageName == "com.shouter.app"),
-            "status_preferences_readable" to runCatching { status.all.size >= 0 }.getOrDefault(false),
-            "diagnostics_readable" to runCatching { ShouterDiagnostics.read(context); true }.getOrDefault(false),
-            "browser_profile_metadata_readable" to runCatching {
-                context.getSharedPreferences("shouter_browser_profiles", Context.MODE_PRIVATE).all.size >= 0
-            }.getOrDefault(false),
-            "live_page_host_available" to (safeHost(page.url) != "UNKNOWN"),
-            "read_only_boundary" to true
-        )
+        val checks = linkedMapOf<String, Boolean>()
+        checks["package_identity"] = context.packageName == "com.shouter.app"
+        checks["status_preferences_readable"] = runCatching { status.all.size >= 0 }.getOrDefault(false)
+        checks["diagnostics_store_readable"] = runCatching { ShouterDiagnostics.read(context); true }.getOrDefault(false)
+        checks["browser_profile_repository_readable"] = runCatching { BrowserProfileRepository.find(context, browserId); true }.getOrDefault(false)
+        checks["accessibility_settings_readable"] = runCatching { accessibilityEnabled(context); true }.getOrDefault(false)
+        checks["memory_probe_readable"] = runCatching {
+            val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val memory = ActivityManager.MemoryInfo()
+            manager.getMemoryInfo(memory)
+            memory.totalMem > 0L
+        }.getOrDefault(false)
+        checks["page_snapshot_schema_valid"] = page.url.isNotBlank() && page.documentReadyState in setOf("loading", "interactive", "complete")
         checks.forEach { (name, passed) -> put(name, passed.toString()) }
         val failed = checks.filterValues { !it }.keys
-        put("passed", checks.size.minus(failed.size).toString())
+        put("passed", (checks.size - failed.size).toString())
         put("failed", failed.size.toString())
         put("result", if (failed.isEmpty()) "PASS" else "FAIL")
         put("read_only", "true")
-        put("note", "Self-test checks observability only; it does not inject user text, click Send on a target app, or change settings.")
+        put("evidence_scope", "native diagnostic provider and local app state; no live target-app interaction")
+        put("note", "A PASS confirms these local probes only. It does not certify accessibility delivery, live browser DOM, composer readiness, Send behavior, or physical-device compatibility.")
     }
-
     private fun accessibilityEnabled(context: Context): Boolean {
         val enabled = Settings.Secure.getString(
             context.contentResolver,
