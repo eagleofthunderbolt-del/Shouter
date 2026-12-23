@@ -83,6 +83,10 @@ class BrowserWorkspaceActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(resolveTheme())
         super.onCreate(savedInstanceState)
+        window.setSoftInputMode(
+            android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        )
         ShouterKeepAliveService.sync(this)
         activeWorkspace = java.lang.ref.WeakReference(this)
         recordProcessStart()
@@ -464,7 +468,11 @@ class BrowserWorkspaceActivity : Activity() {
     private fun expandPanel(panel: Panel) {
         if (panel.expanded) return
         panel.profile = BrowserProfileRepository.find(this, panel.profile.id) ?: panel.profile
-        val webView = WebView(this)
+        val webView = WebView(this).apply {
+            setOnFocusChangeListener { view, hasFocus ->
+                if (hasFocus) hideWorkspaceIme(this)
+            }
+        }
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             // Keep the hidden renderer at important priority while Shouter is
             // backgrounded. This improves the chance that the live page remains
@@ -599,6 +607,7 @@ class BrowserWorkspaceActivity : Activity() {
             }
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                webView.postDelayed({ hideWorkspaceIme(webView) }, 180L)
                 scheduleRendererStabilityReset(panel, webView)
                 if (!url.isNullOrBlank()) {
                     address.setText(url)
@@ -1060,6 +1069,17 @@ class BrowserWorkspaceActivity : Activity() {
         }, 30_000L)
     }
 
+    private fun hideWorkspaceIme(webView: WebView) {
+        // Web pages can autofocus their composer after navigation, especially
+        // when ChatGPT creates a fresh conversation. Keep the workspace keyboard
+        // closed unless the user deliberately focused one of Shouter's native
+        // EditText controls (address bar or queued-message field).
+        if (currentFocus is EditText) return
+        val inputMethod = getSystemService(Context.INPUT_METHOD_SERVICE)
+            as? android.view.inputmethod.InputMethodManager ?: return
+        inputMethod.hideSoftInputFromWindow(webView.windowToken, 0)
+    }
+
     private fun recordProcessStart() {
         val prefs = getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE)
         val currentPid = android.os.Process.myPid()
@@ -1095,6 +1115,9 @@ class BrowserWorkspaceActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        panels.values.mapNotNull { it.webView }.forEach { webView ->
+            webView.postDelayed({ hideWorkspaceIme(webView) }, 180L)
+        }
         ShouterKeepAliveService.sync(this)
         // The manager can add, rename, or remove profiles while this Activity
         // remains on the back stack. Reconcile its cards with persisted profiles
