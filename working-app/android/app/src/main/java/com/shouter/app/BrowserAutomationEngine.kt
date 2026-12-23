@@ -69,9 +69,12 @@ internal object BrowserAutomationEngine {
           };
           const contextPanelFor = (el) => {
             let node = el;
-            for (let depth = 0; node && node !== document.body && depth < 7; depth++, node = node.parentElement) {
+            for (let depth = 0; node && node !== document.body && depth < 10; depth++, node = node.parentElement) {
               const text = (node.innerText || node.textContent || '').toLowerCase().replace(/\s+/g, ' ');
-              if (/context window (is )?(full|limit)|maximum context length|conversation is too long|chat is too long/.test(text)) return true;
+              if (/context window|maximum context|maximum length|conversation.{0,35}(too long|limit)|chat.{0,25}(too long|limit)|start a new chat|new chat to continue|continue.{0,20}new chat|keep talking by starting/.test(text)) return true;
+              if (node.getAttribute('role') === 'dialog' || node.getAttribute('aria-modal') === 'true') {
+                if (/new chat|new conversation|continue|start over/.test(text)) return true;
+              }
             }
             return false;
           };
