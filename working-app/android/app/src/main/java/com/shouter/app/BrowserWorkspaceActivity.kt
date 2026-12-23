@@ -1390,19 +1390,6 @@ class BrowserWorkspaceActivity : Activity() {
         ))
     }
 
-    override fun onDestroy() {
-        val detail = "pid=${android.os.Process.myPid()} finishing=$isFinishing " +
-            "changingConfigurations=$isChangingConfigurations " +
-            "destroyedPanels=${panels.values.count { it.webView == null }} " +
-            "liveWebViews=${panels.values.count { it.webView != null }}"
-        BrowserProfileRepository.profiles(this).forEach { profile ->
-            InternalBrowserDiagnostics.record(
-                this, profile.id, "WORKSPACE_ACTIVITY_DESTROYED", detail
-            )
-        }
-        super.onDestroy()
-    }
-
     override fun onPause() {
         // Do not stop the page or its command monitor when another Shouter
         // Activity is shown. Keeping this Activity in the task back stack keeps
@@ -1424,6 +1411,15 @@ class BrowserWorkspaceActivity : Activity() {
     }
 
     override fun onDestroy() {
+        val detail = "pid=${android.os.Process.myPid()} finishing=$isFinishing " +
+            "changingConfigurations=$isChangingConfigurations " +
+            "destroyedPanels=${panels.values.count { it.webView == null }} " +
+            "liveWebViews=${panels.values.count { it.webView != null }}"
+        BrowserProfileRepository.profiles(this).forEach { profile ->
+            InternalBrowserDiagnostics.record(
+                this, profile.id, "WORKSPACE_ACTIVITY_DESTROYED", detail
+            )
+        }
         if (activeWorkspace?.get() === this) activeWorkspace = null
         panels.values.toList().forEach { panel ->
             panel.monitor?.stop()
