@@ -1073,55 +1073,24 @@ class BrowserWorkspaceActivity : Activity() {
         prefs.edit().putInt(STATE_PROCESS_PID, currentPid).apply()
     }
 
-    private fun memoryMegabytes(bytes: Long): Long = bytes / (1024L * 1024L)
-
-    private fun recordMemoryPressure(stage: String, level: Int?, trimCache: Boolean) {
-        val manager = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-        val memory = android.app.ActivityManager.MemoryInfo()
-        manager.getMemoryInfo(memory)
-        val runtime = Runtime.getRuntime()
-        val heapUsed = runtime.totalMemory() - runtime.freeMemory()
-        val detail = buildString {
-            if (level != null) append("level=$level ")
-            append("availMemMb=${memoryMegabytes(memory.availMem)} ")
-            append("totalMemMb=${memoryMegabytes(memory.totalMem)} ")
-            append("lowMemory=${memory.lowMemory} ")
-            append("thresholdMb=${memoryMegabytes(memory.threshold)} ")
-            append("appHeapUsedMb=${memoryMegabytes(heapUsed)} ")
-            append("appHeapMaxMb=${memoryMegabytes(runtime.maxMemory())}")
-        }
-        BrowserProfileRepository.profiles(this).forEach { profile ->
-            InternalBrowserDiagnostics.record(this, profile.id, stage, detail)
-        }
-        if (trimCache) {
-            val activeWebView = panels.values.firstNotNullOfOrNull { it.webView }
-            val cleared = try {
-                activeWebView?.clearCache(false)
-                activeWebView != null
-            } catch (_: Exception) {
-                false
-            }
-            BrowserProfileRepository.profiles(this).forEach { profile ->
-                InternalBrowserDiagnostics.record(
-                    this, profile.id, "MEMORY_CACHE_TRIM",
-                    if (cleared) "WebView in-memory resource cache cleared; cookies and profile storage untouched"
-                    else "No active WebView was available to clear its in-memory resource cache"
-                )
-            }
-        }
+    private fun recordMemoryPressure(stage: String, level: Int?) {
+        ShouterMemoryPressureManager.handle(
+            context = this,
+            stage = stage,
+            level = level,
+            webViews = panels.values.mapNotNull { it.webView },
+            profileIds = BrowserProfileRepository.profiles(this).map { it.id }
+        )
     }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        val severe = level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
-            (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND &&
-                level != android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
-        recordMemoryPressure("TRIM_MEMORY", level, severe)
+        recordMemoryPressure("TRIM_MEMORY", level)
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
-        recordMemoryPressure("LOW_MEMORY", null, true)
+        recordMemoryPressure("LOW_MEMORY", null)
     }
 
     override fun onResume() {

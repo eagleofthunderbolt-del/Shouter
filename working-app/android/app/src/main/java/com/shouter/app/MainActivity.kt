@@ -199,6 +199,25 @@ class MainActivity : Activity() {
         )
         addCard(page, automationCard)
 
+        val memoryCard = makeCard()
+        addSectionHeader(
+            memoryCard,
+            "Memory management",
+            "Let Shouter respond to Android memory pressure by releasing its own disposable WebView cache. This does not clear other apps' data or close browser sessions."
+        )
+        memoryCard.addView(makeSwitch(
+            "Automatic memory-pressure management",
+            prefs.getBoolean(ShouterMemoryPressureManager.PREF_ENABLED, true)
+        ) { checked ->
+            prefs.edit().putBoolean(ShouterMemoryPressureManager.PREF_ENABLED, checked).apply()
+            Toast.makeText(
+                this@MainActivity,
+                if (checked) "Memory-pressure management is on." else "Memory-pressure management is off.",
+                Toast.LENGTH_SHORT
+            ).show()
+        })
+        addCard(page, memoryCard)
+
         val appsCard = makeCard()
         addSectionHeader(
             appsCard,
