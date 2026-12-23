@@ -89,7 +89,7 @@ internal object BrowserAutomationEngine {
                 .map(normalizedControlLabel)
                 .filter(label => label === 'new chat' || label === 'upgrade to pro');
               const uniqueActions = new Set(panelActionLabels);
-              if (panelActionLabels.length === 2 &&
+              if (panelActionLabels.length >= 2 &&
                   uniqueActions.has('new chat') && uniqueActions.has('upgrade to pro')) return true;
             }
             return false;
