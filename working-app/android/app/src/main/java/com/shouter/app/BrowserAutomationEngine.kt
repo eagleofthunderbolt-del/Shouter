@@ -90,7 +90,7 @@ internal object BrowserAutomationEngine {
             let node = el.parentElement;
             for (let depth = 0; node && node !== document.body && depth < 8; depth++, node = node.parentElement) {
               if (!node.matches('aside,[role="alert"],[role="status"]')) continue;
-              const text = (node.innerText || node.textContent || '').toLowerCase().replace(/\\s+/g, ' ');
+              const text = (node.innerText || node.textContent || '').toLowerCase().replace(/\s+/g, ' ');
               const isContextNotice =
                 /context window|maximum context|maximum length|conversation.{0,35}(too long|limit)|chat.{0,25}(too long|limit)|start a new chat|new chat to continue|continue.{0,20}new chat|keep talking by starting/.test(text);
               return isContextNotice && text.length <= 1800;
