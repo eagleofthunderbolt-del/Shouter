@@ -28,7 +28,7 @@ internal object ShouterDeveloperProtocol {
 
     fun isValidRequestId(value: String): Boolean {
         val parsed = runCatching { UUID.fromString(value) }.getOrNull() ?: return false
-        return parsed.version() == 4 && parsed.toString() == value.lowercase()
+        return parsed.version() == 4 && parsed.toString() == value
     }
 
     /** Unknown evidence must never be upgraded to success. */
