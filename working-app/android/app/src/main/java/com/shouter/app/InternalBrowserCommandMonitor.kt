@@ -276,7 +276,7 @@ internal class InternalBrowserCommandMonitor(
                 ShouterState.ACTIVATION_TEXT,
                 ShouterState.DEFAULT_ACTIVATION_TEXT
             ).orEmpty(),
-            preferVisibleMatch = preferVisibleComposer
+            preferVisibleMatch = true
         ) { result ->
             if (!result.inserted) {
                 record("INSERT", "Text insertion FAILED · reason=${result.reason} · UUID=$commandId URL=${safeUrl(page.url)}")
