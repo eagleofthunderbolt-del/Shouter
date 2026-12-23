@@ -82,17 +82,18 @@ internal object BrowserAutomationEngine {
             return raw.toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
           };
           const contextPanelFor = (el) => {
-            // Use the DOM ancestry itself: the New Chat control belongs to the
-            // context panel when a nearby, non-page-level ancestor contains the
-            // context-limit notice. No renamed labels or global-nav guessing.
+            // Only count New Chat controls inside the actual context notice
+            // container. A page-level ancestor may contain both the notice and
+            // the global header, which must not be mistaken for a panel action.
             const ownLabel = normalizedControlLabel(el);
             if (!/new chat/.test(ownLabel)) return false;
             let node = el.parentElement;
             for (let depth = 0; node && node !== document.body && depth < 8; depth++, node = node.parentElement) {
-              const text = (node.innerText || node.textContent || '').toLowerCase().replace(/\s+/g, ' ');
+              if (!node.matches('aside,[role="alert"],[role="status"]')) continue;
+              const text = (node.innerText || node.textContent || '').toLowerCase().replace(/\\s+/g, ' ');
               const isContextNotice =
                 /context window|maximum context|maximum length|conversation.{0,35}(too long|limit)|chat.{0,25}(too long|limit)|start a new chat|new chat to continue|continue.{0,20}new chat|keep talking by starting/.test(text);
-              if (isContextNotice && text.length <= 1800) return true;
+              return isContextNotice && text.length <= 1800;
             }
             return false;
           };
@@ -235,10 +236,16 @@ internal object BrowserAutomationEngine {
         val quoted = JSONObject.quote(selector)
         val script = """
             (function() {
-              const el = document.querySelector($quoted);
-              if (!el || !el.isConnected || el.disabled ||
-                  el.getAttribute('aria-disabled') === 'true' ||
-                  el.getClientRects().length === 0) return false;
+              const matches = Array.from(document.querySelectorAll($quoted));
+              const el = matches.find(candidate => {
+                if (!candidate.isConnected || candidate.disabled ||
+                    candidate.getAttribute('aria-disabled') === 'true') return false;
+                const style = window.getComputedStyle(candidate);
+                const rect = candidate.getBoundingClientRect();
+                return style.display !== 'none' && style.visibility !== 'hidden' &&
+                  Number(style.opacity || 1) > 0 && rect.width > 0 && rect.height > 0;
+              });
+              if (!el) return false;
               el.click();
               return true;
             })()
