@@ -84,3 +84,41 @@ jobs:
           name: shouter-official-1.1.4-resume-recovery
           path: working-app/android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+
+  android-emulator-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Run Android 12 tablet-profile instrumentation tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: google_apis
+          arch: x86_64
+          profile: Nexus 10
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: |
+            set +e
+            gradle -p working-app/android :app:testDebugUnitTest :app:connectedDebugAndroidTest
+            TEST_EXIT=$?
+            mkdir -p working-app/android/build
+            adb logcat -d -v threadtime > working-app/android/build/shouter-emulator-logcat.txt
+            exit $TEST_EXIT
+      - name: Upload emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shouter-android-emulator-diagnostics
+          path: |
+            working-app/android/build/shouter-emulator-logcat.txt
+            working-app/android/app/build/reports/androidTests/connected/
+            working-app/android/app/build/outputs/androidTest-results/connected/
+          if-no-files-found: warn
