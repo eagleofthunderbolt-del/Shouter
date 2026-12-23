@@ -222,7 +222,7 @@ internal class InternalBrowserCommandMonitor(
                                         }
                                         publishStatus("New Chat continued. Waiting for the existing command attempt to finish.")
                                     }
-                                    page.pageBusy || composerCount != 1 -> {
+                                    page.documentReadyState != "complete" || composerCount != 1 -> {
                                         if (readiness != lastRecoveryReadinessLogged) {
                                             record("COMPOSER_READINESS_WAIT", "Continuation confirmed; waiting for one visible composer · $readiness\n${page.composerAudit}".take(4200))
                                             lastRecoveryReadinessLogged = readiness
