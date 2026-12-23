@@ -76,10 +76,12 @@ internal object ShouterDeveloperDiagnostics {
         val enabled = accessibilityEnabled(context)
         val running = status.getBoolean(ShouterState.SERVICE_RUNNING, false)
         put("state", when {
-            enabled && running -> "ENABLED_AND_RUNNING"
-            enabled -> "ENABLED_NOT_RUNNING"
+            enabled && running -> "ENABLED_RUNNING_FLAG_SET"
+            enabled -> "ENABLED_RUNNING_FLAG_NOT_SET"
             else -> "DISABLED"
         })
+        put("running_flag_is_authoritative", "false")
+        put("note", "Android settings confirms enablement; the persisted service-running flag is diagnostic evidence, not proof of current process liveness.")
     }
 
     private fun inspectComposer(page: BrowserPageModel) = buildMap {
