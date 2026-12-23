@@ -63,26 +63,26 @@ internal class InternalBrowserCommandMonitor(
                             }
                         }
                         if (!contextRecoveryFailed && contextRecoveryStartedAt == 0L && now >= contextNewChatLookupAfter) {
-                            val newChatCandidates = page.controls.mapNotNull { control ->
+                            val newConversationCandidates = page.controls.mapNotNull { control ->
                                 if (!control.enabled ||
                                     (control.tag != "button" && control.role !in setOf("button", "menuitem", "link") && control.tag != "a")
                                 ) return@mapNotNull null
                                 val label = normalizeLabel(control.label + " " + control.placeholder)
                                 val score = when {
-                                    label == "new chat" || label == "start new chat" ||
-                                        label == "start a new chat" -> 100
-                                    label.contains("new chat") -> 90
-                                    label.contains("new conversation") -> 85
-                                    label.contains("start new") || label.contains("start a new") -> 80
+                                    label.contains("new chat") || label.contains("new conversation") ||
+                                        label.contains("start new") || label.contains("start a new") -> 100
                                     label.contains("new thread") || label.contains("new session") -> 70
                                     else -> 0
                                 }
                                 if (score == 0) null else control to score
                             }
-                            val bestScore = newChatCandidates.maxOfOrNull { it.second } ?: 0
-                            val bestCandidates = newChatCandidates.filter { it.second == bestScore }
-                            val newChat = bestCandidates.singleOrNull()?.first
-                            if (newChat == null) {
+                            val bestScore = newConversationCandidates.maxOfOrNull { it.second } ?: 0
+                            val bestCandidates = newConversationCandidates.filter { it.second == bestScore }
+                            // The upper control in the context-limit panel is the
+                            // "New Conversation" action. Select it by screen position,
+                            // not by guessing between duplicate "New Chat" labels.
+                            val newConversation = bestCandidates.minByOrNull { it.first.top }?.first
+                            if (newConversation == null) {
                                 val visibleActions = page.controls
                                     .filter { control ->
                                         control.enabled &&
@@ -94,26 +94,26 @@ internal class InternalBrowserCommandMonitor(
                                     }
                                 record(
                                     "CONTEXT",
-                                    "Context limit detected, but no unique visible New Chat control was found · action labels=${visibleActions.ifBlank { "none" }}"
+                                    "Context limit detected, but no visible New Conversation control was found · action labels=${visibleActions.ifBlank { "none" }}"
                                 )
                                 contextNewChatLookupAfter = now + NEW_CHAT_LOOKUP_BACKOFF_MS
-                                onStatus("Context window is full, but the New Chat control could not be identified.")
+                                onStatus("Context window is full, but the New Conversation control could not be identified.")
                             } else {
                                 contextRecoveryStartedAt = now
-                                record("CONTEXT", "Context limit detected; clicking visible New Chat control")
-                                BrowserAutomationEngine.click(webView, newChat.selector) { clicked ->
+                                record("CONTEXT", "Context limit detected; clicking upper New Conversation control")
+                                BrowserAutomationEngine.click(webView, newConversation.selector) { clicked ->
                                     if (!clicked) {
                                         contextRecoveryStartedAt = 0L
                                         contextNewChatLookupAfter = System.currentTimeMillis() + NEW_CHAT_LOOKUP_BACKOFF_MS
                                     }
                                     record(
                                         "CONTEXT",
-                                        if (clicked) "New Chat click dispatched; waiting for continuation banner"
-                                        else "New Chat click was rejected; waiting for page update before retry"
+                                        if (clicked) "New Conversation click dispatched; waiting for continuation banner"
+                                        else "New Conversation click was rejected; waiting for page update before retry"
                                     )
                                     onStatus(
-                                        if (clicked) "Starting a new chat and waiting for continuation confirmation."
-                                        else "Could not click New Chat."
+                                        if (clicked) "Starting a new conversation and waiting for continuation confirmation."
+                                        else "Could not click New Conversation."
                                     )
                                 }
                             }
