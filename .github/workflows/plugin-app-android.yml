@@ -105,4 +105,20 @@ jobs:
           profile: Nexus 10
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: gradle -p working-app/android :app:testDebugUnitTest :app:connectedDebugAndroidTest
+          script: |
+            set +e
+            gradle -p working-app/android :app:testDebugUnitTest :app:connectedDebugAndroidTest
+            TEST_EXIT=$?
+            mkdir -p working-app/android/build
+            adb logcat -d -v threadtime > working-app/android/build/shouter-emulator-logcat.txt
+            exit $TEST_EXIT
+      - name: Upload emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shouter-android-emulator-diagnostics
+          path: |
+            working-app/android/build/shouter-emulator-logcat.txt
+            working-app/android/app/build/reports/androidTests/connected/
+            working-app/android/app/build/outputs/androidTest-results/connected/
+          if-no-files-found: warn
