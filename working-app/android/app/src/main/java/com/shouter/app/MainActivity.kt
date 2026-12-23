@@ -776,6 +776,13 @@ class MainActivity : Activity() {
     private fun timeLabel(timestamp: Long): String =
         if (timestamp == 0L) "Never" else DateFormat.getTimeInstance().format(Date(timestamp))
 
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        // Keep the task, including its live browser workspace, in the background
+        // instead of finishing the Activity stack when the user leaves Shouter.
+        moveTaskToBack(true)
+    }
+
     private fun isShouterAccessibilityEnabled(): Boolean {
         val manager = getSystemService(ACCESSIBILITY_SERVICE) as AccessibilityManager
         val expected = ComponentName(this, ShouterAccessibilityService::class.java)
