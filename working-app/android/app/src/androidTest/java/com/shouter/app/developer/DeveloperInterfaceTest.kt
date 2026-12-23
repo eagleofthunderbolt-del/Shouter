@@ -62,7 +62,7 @@ class DeveloperInterfaceTest {
         val page = fixturePage()
         ShouterDeveloperProtocol.Command.values().forEach { command ->
             val (status, data) = ShouterDeveloperDiagnostics.inspect(context, "instrumentation", page, command)
-            assertTrue("Unexpected status for ${command.wireName}: $status", status in ShouterDeveloperProtocol.Status.values())
+            assertTrue("Missing diagnostic data for ${command.wireName}", data.isNotEmpty())
             assertTrue("Diagnostic payload too large for ${command.wireName}", data.entries.sumOf { it.key.length + it.value.length } <= MAX_RESPONSE_CHARS)
         }
     }
@@ -93,10 +93,8 @@ class DeveloperInterfaceTest {
         composerAudit = "fixture has no live controls"
     )
 
-    private fun validRequestId(raw: String?): String {
-        val parsed = runCatching { UUID.fromString(raw ?: "") }.getOrNull()
-        return if (parsed?.version() == 4) parsed.toString() else UUID.randomUUID().toString()
-    }
+    private fun validRequestId(raw: String?): String =
+        raw?.takeIf(ShouterDeveloperProtocol::isValidRequestId) ?: UUID.randomUUID().toString()
 
     private fun envelope(id: String, command: String, status: String, data: JSONObject) =
         JSONObject()
