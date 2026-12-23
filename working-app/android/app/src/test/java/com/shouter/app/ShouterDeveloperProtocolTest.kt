@@ -46,7 +46,7 @@ class ShouterDeveloperProtocolTest {
         )
         val response = ShouterDeveloperProtocol.responseJson(
             request, ShouterDeveloperProtocol.Status.OK,
-            mapOf("state" to "running", "quote" to "a \\\"quoted\\\" value"),
+            mapOf("state" to "running", "quote" to "a \"quoted\" value"),
             capturedAt = "2026-12-23T12:00:00Z"
         )
         assertTrue(response.startsWith("{"))
