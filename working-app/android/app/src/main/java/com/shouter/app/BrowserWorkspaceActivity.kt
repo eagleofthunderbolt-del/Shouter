@@ -674,11 +674,10 @@ class BrowserWorkspaceActivity : Activity() {
         persistExpandedPanels()
 
         panel.monitor = InternalBrowserCommandMonitor(this, webView, panel.profile.id) { message ->
+            // Passive shadow: mirror first-layer state without triggering actions
+            // or interruptive UI while the workspace is in the background.
             runOnUiThread {
-                if (panel.webView === webView) {
-                    status.text = message
-                    Toast.makeText(this@BrowserWorkspaceActivity, message, Toast.LENGTH_SHORT).show()
-                }
+                if (panel.webView === webView) status.text = message
             }
         }
         panel.profile.lastUrl.takeIf(String::isNotBlank)?.let(webView::loadUrl)
