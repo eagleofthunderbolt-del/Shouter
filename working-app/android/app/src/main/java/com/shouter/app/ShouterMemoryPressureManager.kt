@@ -8,12 +8,9 @@ import android.os.SystemClock
 import android.webkit.WebView
 
 /**
- * Responds to Android memory-pressure callbacks without trying to manage other
- * applications. WebView.clearCache(false) clears the WebView resource memory
- * cache for this app; it does not clear cookies, site storage, or conversations.
- *
- * The WebViews themselves are deliberately retained so live browser sessions
- * and command monitors are not disrupted.
+ * Responds to Android memory pressure by releasing only Shouter-owned,
+ * disposable WebView resource cache. It never manages other applications.
+ * Cookies, local storage, disk cache, logins and conversations are preserved.
  */
 internal object ShouterMemoryPressureManager {
     const val PREF_ENABLED = "memory_pressure_manager_enabled"
@@ -29,7 +26,8 @@ internal object ShouterMemoryPressureManager {
         profileIds: Collection<String>
     ) {
         val appContext = context.applicationContext
-        val activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val activityManager =
+            appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val memory = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(memory)
 
@@ -37,18 +35,18 @@ internal object ShouterMemoryPressureManager {
         val heapUsed = runtime.totalMemory() - runtime.freeMemory()
         val debugMemory = Debug.MemoryInfo()
         Debug.getMemoryInfo(debugMemory)
-        val appPssKb = debugMemory.totalPss
 
-        val moderateLevel = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE
-        val highLevel = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
         val criticalLevel = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
             (level != null && level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
-
+        val highLevel = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+        val moderateLevel = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE
         val threshold = memory.threshold.coerceAtLeast(1L)
+
         val critical = memory.lowMemory || criticalLevel || memory.availMem <= threshold
-        val high = !critical && (highLevel || memory.availMem <= threshold + threshold / 2)
+        val high = !critical &&
+            (highLevel || memory.availMem <= threshold + threshold / 2L)
         val moderate = !critical && !high &&
-            (moderateLevel || memory.availMem <= threshold * 2)
+            (moderateLevel || memory.availMem <= threshold * 2L)
 
         val pressure = when {
             critical -> "CRITICAL"
@@ -58,19 +56,22 @@ internal object ShouterMemoryPressureManager {
         }
 
         val detail = buildString {
-            append("pressure=$pressure ")
-            if (level != null) append("level=$level ")
-            append("availMemMb=${toMb(memory.availMem)} ")
-            append("totalMemMb=${toMb(memory.totalMem)} ")
-            append("lowMemory=${memory.lowMemory} ")
-            append("thresholdMb=${toMb(memory.threshold)} ")
-            append("appPssMb=${appPssKb / 1024} ")
-            append("appHeapUsedMb=${toMb(heapUsed)} ")
-            append("appHeapMaxMb=${toMb(runtime.maxMemory())}")
+            append("pressure=").append(pressure).append(' ')
+            if (level != null) append("level=").append(level).append(' ')
+            append("availMemMb=").append(toMb(memory.availMem)).append(' ')
+            append("totalMemMb=").append(toMb(memory.totalMem)).append(' ')
+            append("lowMemory=").append(memory.lowMemory).append(' ')
+            append("thresholdMb=").append(toMb(memory.threshold)).append(' ')
+            append("appPssMb=").append(debugMemory.totalPss / 1024).append(' ')
+            append("appHeapUsedMb=").append(toMb(heapUsed)).append(' ')
+            append("appHeapMaxMb=").append(toMb(runtime.maxMemory()))
         }
 
-        val enabled = appContext.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
-            .getBoolean(PREF_ENABLED, true)
+        val enabled = appContext.getSharedPreferences(
+            ShouterState.PREFS,
+            Context.MODE_PRIVATE
+        ).getBoolean(PREF_ENABLED, true)
+
         profileIds.distinct().forEach { profileId ->
             InternalBrowserDiagnostics.record(
                 appContext,
@@ -80,22 +81,16 @@ internal object ShouterMemoryPressureManager {
             )
         }
 
-        if (!enabled) return
-
-        // Moderate signals are recorded but do not trigger cache work. At high
-        // or critical pressure, release only Shouter's disposable WebView cache.
-        if (!high && !critical) return
+        if (!enabled || (!high && !critical)) return
 
         val webView = webViews.firstOrNull()
         if (webView == null) {
-            profileIds.distinct().forEach { profileId ->
-                InternalBrowserDiagnostics.record(
-                    appContext,
-                    profileId,
-                    "MEMORY_CACHE_TRIM_SKIPPED",
-                    "pressure=$pressure; no live WebView available; no session was created or destroyed"
-                )
-            }
+            recordForProfiles(
+                appContext,
+                profileIds,
+                "MEMORY_CACHE_TRIM_SKIPPED",
+                "pressure=$pressure; no live WebView; browser sessions left untouched"
+            )
             return
         }
 
@@ -108,46 +103,43 @@ internal object ShouterMemoryPressureManager {
                 false
             }
         }
-
         if (!allowed) {
-            profileIds.distinct().forEach { profileId ->
-                InternalBrowserDiagnostics.record(
-                    appContext,
-                    profileId,
-                    "MEMORY_CACHE_TRIM_SKIPPED",
-                    "pressure=$pressure; cache trim cooldown active"
-                )
-            }
+            recordForProfiles(
+                appContext,
+                profileIds,
+                "MEMORY_CACHE_TRIM_SKIPPED",
+                "pressure=$pressure; 60-second cache-trim cooldown active"
+            )
             return
         }
 
-        val cleared = try {
-            // WebView resource cache is shared by this app's WebViews.
-            // includeDiskFiles=false avoids deleting disk cache contents.
-            webView.clearCache(false)
-            true
-        } catch (error: RuntimeException) {
-            profileIds.distinct().forEach { profileId ->
-                InternalBrowserDiagnostics.record(
-                    appContext,
-                    profileId,
-                    "MEMORY_CACHE_TRIM_FAILED",
-                    error.javaClass.simpleName + ": " + (error.message ?: "unknown")
-                )
-            }
-            false
-        }
-
+        val cleared = runCatching { webView.clearCache(false) }.isSuccess
         if (cleared) {
-            profileIds.distinct().forEach { profileId ->
-                InternalBrowserDiagnostics.record(
-                    appContext,
-                    profileId,
-                    "MEMORY_CACHE_TRIM",
-                    "pressure=$pressure; Shouter WebView in-memory resource cache cleared; " +
-                        "cookies, local storage, login sessions, page documents and conversations untouched"
-                )
+            recordForProfiles(
+                appContext,
+                profileIds,
+                "MEMORY_CACHE_TRIM",
+                "pressure=$pressure; Shouter WebView in-memory resource cache cleared; " +
+                    "cookies, local storage, login sessions, page documents and conversations untouched"
             )
+        } else {
+            recordForProfiles(
+                appContext,
+                profileIds,
+                "MEMORY_CACHE_TRIM_FAILED",
+                "pressure=$pressure; WebView cache clear threw an exception"
+            )
+        }
+    }
+
+    private fun recordForProfiles(
+        context: Context,
+        profileIds: Collection<String>,
+        event: String,
+        detail: String
+    ) {
+        profileIds.distinct().forEach { profileId ->
+            InternalBrowserDiagnostics.record(context, profileId, event, detail)
         }
     }
 
