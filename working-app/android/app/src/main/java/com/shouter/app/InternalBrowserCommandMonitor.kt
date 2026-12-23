@@ -27,6 +27,7 @@ internal class InternalBrowserCommandMonitor(
     private var contextRecoveryStartedAt = 0L
     private var contextRecoveryFailed = false
     private var shouterControlPageLogged = false
+    private var lastNewActionMapSignature = ""
     private var contextNewChatLookupAfter = 0L
     private var pendingContextCommand: ShouterCommand? = null
     private val retryAfterByCommand = mutableMapOf<String, Long>()
@@ -56,6 +57,27 @@ internal class InternalBrowserCommandMonitor(
                         .distinctBy { it.id }
                         .toList()
                     val now = System.currentTimeMillis()
+                    val newActionControls = page.controls.filter { control ->
+                        control.enabled &&
+                            (control.tag == "button" || control.role in setOf("button", "menuitem", "link") || control.tag == "a") &&
+                            normalizeLabel(control.label + " " + control.placeholder).let { label ->
+                                label.contains("new chat") || label.contains("new conversation") ||
+                                    label.contains("start new") || label.contains("start a new")
+                            }
+                    }
+                    val upperNewConversation = newActionControls
+                        .filterNot { it.inContextPanel }
+                        .minWithOrNull(compareBy<BrowserControl> { it.top }.thenBy { it.left })
+                    val actionMap = buildList {
+                        if (upperNewConversation != null) add("New Conversation")
+                        if (newActionControls.any { it.inContextPanel }) add("New Chat")
+                    }.joinToString(" | ")
+                    if (actionMap.isNotBlank() && actionMap != lastNewActionMapSignature) {
+                        record("BROWSER_ACTIONS", "ChatGPT actions: $actionMap")
+                        lastNewActionMapSignature = actionMap
+                    } else if (actionMap.isBlank()) {
+                        lastNewActionMapSignature = ""
+                    }
                     if (isContextLimitNotice(page.visibleText)) {
                         if (pendingContextCommand == null) {
                             pendingContextCommand = parsed.firstOrNull { candidate ->
