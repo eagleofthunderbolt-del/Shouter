@@ -38,7 +38,7 @@ class ShouterDeveloperProtocolTest {
         val firstId = "90e60ee9-a943-445d-ac33-9f9aaa02f0d4"
         val secondId = "90e60ee9-a943-445d-ac33-9f9aaa02f0d5"
         val requests = ShouterDeveloperProtocol.parseRequests(
-            "//Shouter-Dev id=$firstId command=full_status\\n" +
+            "//Shouter-Dev id=$firstId command=full_status\n" +
                 "//Shouter-Dev id=$secondId command=inspect_memory"
         )
         val next = ShouterDeveloperProtocol.firstUnreserved(requests, setOf(firstId))
