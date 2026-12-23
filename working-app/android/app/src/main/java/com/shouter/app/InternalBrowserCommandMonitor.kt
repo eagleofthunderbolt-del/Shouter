@@ -139,7 +139,11 @@ internal class InternalBrowserCommandMonitor(
                         if (continuationBannerConfirmed) {
                             // The explicit continuation banner outranks old context-limit
                             // wording retained in the continued transcript.
-                            record("CONTEXT", "'continued from' banner confirmed; resuming the original command")
+                            record(
+                                "CONTEXT",
+                                "'continued from' banner confirmed; resuming original UUID=\${pendingContextCommand?.id ?: "unknown"} · URL=\${safeUrl(page.url)} · documentReady=\${page.documentReadyState} · pageBusy=\${page.pageBusy}"
+                            )
+                            record("COMPOSER_READINESS", "Post-recovery page snapshot · URL=\${safeUrl(page.url)} · documentReady=\${page.documentReadyState} · pageBusy=\${page.pageBusy}\\n\${page.composerAudit}".take(4200))
                             contextRecoveryStartedAt = 0L
                             val pending = pendingContextCommand
                             pendingContextCommand = null
@@ -238,6 +242,13 @@ internal class InternalBrowserCommandMonitor(
                 description.contains("chat") || description.contains("reply") ||
                 description.contains("ask")
         }
+        val candidateSummary = composerCandidates.take(8).joinToString(" || ") { control ->
+            "tag=\${control.tag} role=\${control.role} label=\${control.label.take(90)} placeholder=\${control.placeholder.take(90)} enabled=\${control.enabled} selector=\${control.selector.take(140)}"
+        }.ifBlank { "none" }
+        record(
+            "COMPOSER_PREFLIGHT",
+            "URL=\${safeUrl(page.url)} · documentReady=\${page.documentReadyState} · pageBusy=\${page.pageBusy} · selectedCandidates=\${composerCandidates.size} · selectorResolution=DOM querySelector at insertion time\\n\${candidateSummary}\\n\${page.composerAudit}".take(5200)
+        )
         if (composerCandidates.size != 1) {
             record("COMPOSER", "Expected one editable composer, found ${composerCandidates.size} · UUID=$commandId URL=${safeUrl(page.url)}")
             publishStatus("Command detected, but the page composer was not uniquely identified. Will retry.")
@@ -254,7 +265,17 @@ internal class InternalBrowserCommandMonitor(
             ).orEmpty()
         ) { result ->
             if (!result.inserted) {
-                record("INSERT", "Text insertion FAILED · reason=${result.reason} · UUID=$commandId URL=${safeUrl(page.url)}")
+                record("INSERT", "Text insertion FAILED · reason=\${result.reason} · UUID=$commandId URL=\${safeUrl(page.url)}")
+                BrowserAutomationEngine.inspect(webView) { latest ->
+                    if (latest == null) {
+                        record("COMPOSER_FAILURE_AUDIT", "Fresh post-failure snapshot unavailable · reason=\${result.reason} · UUID=$commandId · initialURL=\${safeUrl(page.url)}")
+                    } else {
+                        record(
+                            "COMPOSER_FAILURE_AUDIT",
+                            "reason=\${result.reason} · UUID=$commandId · initialURL=\${safeUrl(page.url)} · currentURL=\${safeUrl(latest.url)} · documentReady=\${latest.documentReadyState} · pageBusy=\${latest.pageBusy} · selectorResolution=selector was queried again by enterText; no DOM element reference was cached\\n\${latest.composerAudit}".take(4400)
+                        )
+                    }
+                }
                 if (result.reason == "target_not_visible" || result.reason == "target_missing_or_stale") {
                     scheduleRetry(commandId)
                     record("RETRY", "Composer target was stale or not visible; same UUID paused before retry")
