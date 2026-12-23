@@ -82,7 +82,7 @@ internal class InternalBrowserCommandMonitor(
                             } else {
                                 contextRecoveryStartedAt = now
                                 record("CONTEXT", "Context limit detected; clicking the explicitly labelled New Chat button")
-                                BrowserAutomationEngine.click(webView, newChat.selector) { clicked ->
+                                BrowserAutomationEngine.clickContextNewChat(webView) { clicked ->
                                     if (!clicked) {
                                         contextRecoveryStartedAt = 0L
                                         contextNewChatLookupAfter = System.currentTimeMillis() + NEW_CHAT_LOOKUP_BACKOFF_MS
