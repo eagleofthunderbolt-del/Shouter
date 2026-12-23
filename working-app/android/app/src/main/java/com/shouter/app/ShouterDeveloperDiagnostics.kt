@@ -25,11 +25,7 @@ internal object ShouterDeveloperDiagnostics {
                 ShouterDeveloperProtocol.Command.INSPECT_LOGS -> inspectLogs(context)
                 ShouterDeveloperProtocol.Command.RUN_SELF_TEST -> runSelfTest(context, browserId, page)
             }
-            val status = if (
-                command == ShouterDeveloperProtocol.Command.RUN_SELF_TEST &&
-                data["result"] != "PASS"
-            ) ShouterDeveloperProtocol.Status.FAIL else ShouterDeveloperProtocol.Status.OK
-            status to data
+            ShouterDeveloperProtocol.statusFor(command, data) to data
         } catch (error: Exception) {
             ShouterDeveloperProtocol.Status.UNKNOWN to mapOf(
                 "reason" to (error.javaClass.simpleName + ": " + error.message.orEmpty()).take(240)
