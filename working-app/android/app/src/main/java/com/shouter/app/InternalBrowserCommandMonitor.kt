@@ -662,8 +662,11 @@ internal class InternalBrowserCommandMonitor(
      * target. Never parse commands or run page automation inside that page.
      */
     private fun isDeveloperOrigin(rawUrl: String): Boolean {
-        val host = runCatching { android.net.Uri.parse(rawUrl).host?.lowercase() }.getOrNull()
-            ?: return false
+        val uri = runCatching { android.net.Uri.parse(rawUrl) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        if (uri.port != -1 && uri.port != 443) return false
+        if (!uri.userInfo.isNullOrBlank()) return false
+        val host = uri.host?.lowercase() ?: return false
         val allowedHosts = setOf(
             "chatgpt.com", "claude.ai", "gemini.google.com", "copilot.microsoft.com",
             "chat.deepseek.com", "perplexity.ai", "grok.com", "chat.mistral.ai",
