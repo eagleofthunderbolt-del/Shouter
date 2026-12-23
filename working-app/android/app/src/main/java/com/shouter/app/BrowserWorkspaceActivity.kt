@@ -117,6 +117,14 @@ class BrowserWorkspaceActivity : Activity() {
         refreshPanelLayout()
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Keep the existing Activity and WebView instances through rotation.
+        // Re-measure the workspace grid for the new screen dimensions without
+        // rebuilding browser panels or navigating their current documents.
+        refreshPanelLayout()
+    }
+
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -1169,6 +1177,7 @@ class BrowserWorkspaceActivity : Activity() {
                 if (!panel.expanded) expandPanel(panel)
                 else {
                     panel.webView?.onResume()
+                    panel.monitor?.setBackgrounded(false)
                     panel.monitor?.start()
                 }
             }
@@ -1221,7 +1230,12 @@ class BrowserWorkspaceActivity : Activity() {
         // Do not stop the page or its command monitor when another Shouter
         // Activity is shown. Keeping this Activity in the task back stack keeps
         // the same WebView document, JavaScript state and current conversation.
-        expandedOrder.toList().forEach { id -> panels[id]?.let(::savePanel) }
+        expandedOrder.toList().forEach { id ->
+            panels[id]?.let { panel ->
+                savePanel(panel)
+                panel.monitor?.setBackgrounded(true)
+            }
+        }
         super.onPause()
     }
 

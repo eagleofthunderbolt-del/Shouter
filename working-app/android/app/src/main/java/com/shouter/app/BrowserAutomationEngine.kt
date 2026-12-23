@@ -155,12 +155,17 @@ internal object BrowserAutomationEngine {
             document.querySelectorAll('[aria-busy="true"]').length > 0;
           // Capture evidence around the actual context-limit notice. This is
           // diagnostic-only: it never clicks or changes page elements.
+          const bodyText = (document.body && document.body.innerText || '').slice(0, 16000);
+          // Keep the routine snapshot cheap. The old implementation walked every
+          // visible node in the entire page on every 1.5-second monitor poll.
+          // Context diagnostics only need the semantic alert containers that the
+          // context-panel selector itself accepts.
           const contextDebug = (() => {
             const phrase = /context window|maximum context|maximum length|conversation.{0,35}(too long|limit)|chat.{0,25}(too long|limit)|start a new chat|context.{0,25}(full|exceeded)/i;
-            const all = Array.from(document.querySelectorAll('body *')).filter(visible);
-            const notice = all
+            const notice = Array.from(document.querySelectorAll('aside,[role="alert"],[role="status"]'))
+              .filter(visible)
               .map(el => ({ el, text: (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim() }))
-              .filter(x => x.text.length >= 12 && x.text.length <= 1200 && phrase.test(x.text))
+              .filter(x => x.text.length >= 12 && x.text.length <= 1800 && phrase.test(x.text))
               .sort((a, b) => a.text.length - b.text.length)[0];
             if (!notice) return 'context_notice_element=not_found';
             const lines = ['NOTICE text=' + notice.text.slice(0, 180)];
@@ -198,7 +203,7 @@ internal object BrowserAutomationEngine {
           return JSON.stringify({
             title: document.title || '',
             url: location.href,
-            visibleText: (document.body && document.body.innerText || '').slice(0, 16000),
+            visibleText: bodyText,
             controls: controls,
             contextDebug: contextDebug,
             documentReadyState: documentReadyState,
