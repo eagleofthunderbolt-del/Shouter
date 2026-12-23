@@ -1169,6 +1169,7 @@ class BrowserWorkspaceActivity : Activity() {
                 if (!panel.expanded) expandPanel(panel)
                 else {
                     panel.webView?.onResume()
+                    panel.monitor?.setBackgrounded(false)
                     panel.monitor?.start()
                 }
             }
@@ -1221,7 +1222,12 @@ class BrowserWorkspaceActivity : Activity() {
         // Do not stop the page or its command monitor when another Shouter
         // Activity is shown. Keeping this Activity in the task back stack keeps
         // the same WebView document, JavaScript state and current conversation.
-        expandedOrder.toList().forEach { id -> panels[id]?.let(::savePanel) }
+        expandedOrder.toList().forEach { id ->
+            panels[id]?.let { panel ->
+                savePanel(panel)
+                panel.monitor?.setBackgrounded(true)
+            }
+        }
         super.onPause()
     }
 
