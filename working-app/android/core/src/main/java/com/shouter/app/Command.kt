@@ -30,4 +30,21 @@ object CommandParser {
         if (type != CommandType.IM_DEACTIVATING && message.isEmpty()) return null
         return ShouterCommand(type, rawId.lowercase(), message.ifEmpty { null })
     }
+
+    /** Returns a privacy-safe explanation for diagnostics; never includes message text. */
+    fun diagnostic(text: String): String {
+        val line = text.trim()
+        val match = pattern.matchEntire(line) ?: return "rejected:format"
+        val (name, rawId, message) = match.destructured
+        if (!uuidV4.matches(rawId)) return "rejected:uuid"
+        val type = when (name) {
+            "ImDeactivating" -> CommandType.IM_DEACTIVATING
+            "NotifyButContinue" -> CommandType.NOTIFY_BUT_CONTINUE
+            "NotifyOwner" -> CommandType.NOTIFY_OWNER
+            else -> return "rejected:type"
+        }
+        if (type == CommandType.IM_DEACTIVATING && message.isNotEmpty()) return "rejected:unexpected_message"
+        if (type != CommandType.IM_DEACTIVATING && message.isEmpty()) return "rejected:missing_message"
+        return "accepted:${type.name}:${rawId.lowercase()}"
+    }
 }
