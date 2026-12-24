@@ -364,8 +364,14 @@ internal class InternalBrowserCommandMonitor(
                         } else {
                             val dispatchWaits = parsed.mapNotNull { candidate ->
                                 val reason = when {
-                                    isHandled(candidate.id) -> "already_handled_in_this_profile"
-                                    isInFlight(candidate.id) -> "already_in_flight_in_this_profile"
+                                    isHandled(candidate.id) -> {
+                                        val handledAt = handledAt(candidate.id)
+                                        "already_handled_in_this_profile:handled_at_ms=${handledAt.takeIf { it > 0L } ?: "unknown_legacy_record"}"
+                                    }
+                                    isInFlight(candidate.id) -> {
+                                        val reservedAt = inFlightAt(candidate.id)
+                                        "already_in_flight_in_this_profile:reserved_at_ms=${reservedAt ?: "unknown"}"
+                                    }
                                     retryAfter(candidate.id) > now -> "retry_backoff_until=${retryAfter(candidate.id)}"
                                     else -> null
                                 }
@@ -438,9 +444,18 @@ internal class InternalBrowserCommandMonitor(
 
     private fun handle(command: ShouterCommand, page: BrowserPageModel, afterContextRecovery: Boolean = false) {
         if (!reserve(command.id)) {
-            record("DUPLICATE", "UUID=${command.id} already handled/in flight")
+            val handledTimestamp = handledAt(command.id)
+            val inFlightTimestamp = inFlightAt(command.id)
+            val reason = when {
+                handledTimestamp > 0L -> "already_handled · handled_at_ms=$handledTimestamp"
+                isHandled(command.id) -> "already_handled · handled_timestamp=unknown_legacy_record"
+                inFlightTimestamp != null -> "already_in_flight · reserved_at_ms=$inFlightTimestamp"
+                else -> "reservation_conflict"
+            }
+            record("DUPLICATE", "UUID=${command.id} · $reason")
             return
         }
+        record("COMMAND_STATE", "UUID=${command.id} · state=reserved · profile=$browserId")
         record("ACTION", "Handling ${command.type} UUID=${command.id}")
         activeCommand?.let { previous ->
             prefs.edit().remove(contextReplayTextKey(previous.id)).apply()
@@ -943,6 +958,11 @@ internal class InternalBrowserCommandMonitor(
         prefs.edit().remove(internalBrowserProfileStateKey(RETRY_AFTER_PREFIX, browserId) + id).apply()
     }
 
+    private fun handledAt(id: String): Long =
+        prefs.getLong(internalBrowserProfileStateKey(HANDLED_AT_PREFIX, browserId) + id, 0L)
+
+    private fun inFlightAt(id: String): Long? = readInFlight()[id]
+
     private fun isHandled(id: String): Boolean = synchronized(HANDLED_LOCK) {
         id in readIds(internalBrowserProfileStateKey(HANDLED_IDS_KEY, browserId))
     }
@@ -977,12 +997,20 @@ internal class InternalBrowserCommandMonitor(
     }
 
     private fun finishAttempt(id: String, succeeded: Boolean) = synchronized(HANDLED_LOCK) {
+        val completedAt = System.currentTimeMillis()
         val inFlight = readInFlight().filterKeys { it != id }
         val handled = readIds(internalBrowserProfileStateKey(HANDLED_IDS_KEY, browserId)).toMutableList()
-        if (succeeded && id !in handled) handled.add(id)
+        if (succeeded && id !in handled) {
+            handled.add(id)
+            prefs.edit()
+                .putLong(internalBrowserProfileStateKey(HANDLED_AT_PREFIX, browserId) + id, completedAt)
+                .apply()
+            record("COMMAND_STATE", "UUID=$id · state=in_flight_to_handled · outcome=success · handled_at_ms=$completedAt · profile=$browserId")
+        }
         if (succeeded) {
             clearRetry(id)
         } else {
+            record("COMMAND_STATE", "UUID=$id · state=in_flight_to_retry · outcome=not_confirmed · retry_at_ms=${completedAt + INSERT_RETRY_BACKOFF_MS} · profile=$browserId")
             // Every failed attempt gets the same persistent backoff. This covers
             // ambiguous composer/Send lookups as well as stale DOM selectors, so
             // one visible UUID cannot monopolize every 1.5-second monitor poll.
@@ -1113,6 +1141,7 @@ internal class InternalBrowserCommandMonitor(
         )
         const val MAX_REMEMBERED_IDS = 500
         const val HANDLED_IDS_KEY = "internal_browser_handled_ids"
+        const val HANDLED_AT_PREFIX = "internal_browser_handled_at_"
         const val NOTIFIED_IDS_KEY = "internal_browser_notified_ids"
         const val IN_FLIGHT_IDS_KEY = "internal_browser_in_flight_ids"
         const val PENDING_SEND_IDS_KEY = "internal_browser_pending_send_ids"
