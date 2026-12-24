@@ -539,7 +539,8 @@ internal class InternalBrowserCommandMonitor(
         internalBrowserPollIntervalMs(idlePollStreak, backgrounded)
 
     private fun handle(command: ShouterCommand, page: BrowserPageModel, afterContextRecovery: Boolean = false) {
-        if (InternalBrowserRateLimitCoordinator.shouldPause(context, browserId)) {
+        if (command.type != CommandType.NOTIFY_OWNER &&
+            InternalBrowserRateLimitCoordinator.shouldPause(context, browserId)) {
             record("RATE_LIMIT_QUEUE", "UUID=" + command.id + " held in its original profile queue during shared cooldown · profile=" + browserId)
             publishStatus("Message is queued until the shared rate-limit pause clears.")
             return
