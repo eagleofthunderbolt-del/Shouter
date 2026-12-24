@@ -53,6 +53,8 @@ internal object ShouterDeveloperProtocol {
         error: String? = null,
         capturedAt: String = Instant.now().toString()
     ): String {
+        val safeRequestId = requestId.filterNot(Char::isISOControl).take(64)
+        val safeCommandName = commandName.filterNot(Char::isISOControl).take(64)
         val safeCapturedAt = capturedAt.filterNot(Char::isISOControl).take(64)
         val safeEvidenceSource = evidenceSource.filterNot(Char::isISOControl).take(80)
         val safeData = data.entries.take(10).associate { entry ->
@@ -62,8 +64,8 @@ internal object ShouterDeveloperProtocol {
         val payload = buildString {
             append("{")
             append("\"schema_version\":2,")
-            append("\"request_id\":").append(jsonString(requestId)).append(",")
-            append("\"command\":").append(jsonString(commandName)).append(",")
+            append("\"request_id\":").append(jsonString(safeRequestId)).append(",")
+            append("\"command\":").append(jsonString(safeCommandName)).append(",")
             append("\"captured_at\":").append(jsonString(safeCapturedAt)).append(",")
             append("\"status\":").append(jsonString(status.name)).append(",")
             append("\"evidence_source\":").append(jsonString(safeEvidenceSource)).append(",")
