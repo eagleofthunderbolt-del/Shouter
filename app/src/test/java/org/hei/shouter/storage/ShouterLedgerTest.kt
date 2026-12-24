@@ -102,8 +102,19 @@ class ShouterLedgerTest {
             assertTrue("request $index", ledger.process(response("capacity-$index")).isCreated())
         }
         assertEquals(ShouterLedger.MAX_LEDGER_ENTRIES, ledger.requestCount())
+        val retainedReservations = ledger.writableDatabase.rawQuery(
+            "SELECT (SELECT COUNT(*) FROM response_reservations) + (SELECT COUNT(*) FROM command_reservations)",
+            null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+        assertEquals(ShouterLedger.MAX_LEDGER_ENTRIES, retainedReservations)
+
         assertTrue(ledger.process(response("overflow")) is ProcessingResult.CapacityExceeded)
         assertEquals(ShouterLedger.MAX_LEDGER_ENTRIES, ledger.requestCount())
+        val overflowReservationCount = ledger.writableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM response_reservations WHERE response_id = ?",
+            arrayOf("overflow")
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+        assertEquals(0, overflowReservationCount)
 
         // Replays remain duplicates even at capacity; they do not consume another slot.
         assertTrue(ledger.process(response("capacity-0", "replay-at-capacity")) is ProcessingResult.Duplicate)
