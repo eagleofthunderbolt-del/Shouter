@@ -97,22 +97,28 @@ class ShouterLedgerTest {
         assertEquals(0, ledger.requestCount())
     }
 
-    @Test fun activeQueueCapacityFailsClosedAndDoesNotReserveOverflowIdentity() {
-        repeat(ShouterLedger.MAX_ACTIVE_REQUESTS) { index ->
+    @Test fun retainedLedgerCapacityFailsClosedWithoutEvictionOrCapacityReuse() {
+        repeat(ShouterLedger.MAX_LEDGER_ENTRIES) { index ->
             assertTrue("request $index", ledger.process(response("capacity-$index")).isCreated())
         }
+        assertEquals(ShouterLedger.MAX_LEDGER_ENTRIES, ledger.requestCount())
         assertTrue(ledger.process(response("overflow")) is ProcessingResult.CapacityExceeded)
-        assertEquals(ShouterLedger.MAX_ACTIVE_REQUESTS, ledger.requestCount())
+        assertEquals(ShouterLedger.MAX_LEDGER_ENTRIES, ledger.requestCount())
 
+        // Replays remain duplicates even at capacity; they do not consume another slot.
+        assertTrue(ledger.process(response("capacity-0", "replay-at-capacity")) is ProcessingResult.Duplicate)
+        assertEquals(ShouterLedger.MAX_LEDGER_ENTRIES, ledger.requestCount())
+
+        // Terminal reconciliation retains the historical request and its identity.
         val firstDuplicate = ledger.process(response("capacity-0")) as ProcessingResult.Duplicate
         assertTrue(ledger.markUncertain(firstDuplicate.existingRequestId, "test transition"))
         assertTrue(ledger.reconcileUncertain(firstDuplicate.existingRequestId,
             ReconciliationEvidence("capacity-evidence", "test", 1_800_000_000_200,
-                ReconciliationEvidence.Outcome.CONFIRMED_NOT_CREATED, "test-operator", "Free active capacity in fixture")))
+                ReconciliationEvidence.Outcome.CONFIRMED_NOT_CREATED, "test-operator", "Verify terminal rows remain retained")))
 
-        // Rejected event reservation rolled back with the transaction, so retry can proceed.
-        assertTrue(ledger.process(response("overflow", "retry-event")).isCreated())
-        assertEquals(ShouterLedger.MAX_ACTIVE_REQUESTS + 1, ledger.requestCount())
+        // No automatic eviction: terminal rows still count toward the 10,000-entry limit.
+        assertTrue(ledger.process(response("overflow", "retry-event")) is ProcessingResult.CapacityExceeded)
+        assertEquals(ShouterLedger.MAX_LEDGER_ENTRIES, ledger.requestCount())
     }
 
     @Test fun upgradeFromPartialV2SchemaAddsMissingTablesWithoutDroppingRows() {
