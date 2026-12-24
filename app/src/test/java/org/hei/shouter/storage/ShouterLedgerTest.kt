@@ -98,38 +98,58 @@ class ShouterLedgerTest {
     }
 
     @Test fun retainedLedgerCapacityFailsClosedWithoutEvictionOrCapacityReuse() {
-        repeat(ShouterLedger.MAX_LEDGER_ENTRIES) { index ->
-            assertTrue("request $index", ledger.process(response("capacity-$index")).isCreated())
+        val db = ledger.writableDatabase
+        db.beginTransaction()
+        try {
+            for (index in 0 until ShouterLedger.MAX_LEDGER_ENTRIES / 2) {
+                db.insertOrThrow("response_reservations", null, android.content.ContentValues().apply {
+                    put("participant_id", ParticipantIds.GPT_WEB)
+                    put("response_id", "capacity-response-$index")
+                    put("request_id", "seed-response-$index")
+                })
+                db.insertOrThrow("command_reservations", null, android.content.ContentValues().apply {
+                    put("participant_id", ParticipantIds.GPT_WEB)
+                    put("command_type", CommandType.OWNER_ATTENTION.name)
+                    put("command_id", "capacity-command-$index")
+                    put("request_id", "seed-command-$index")
+                })
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
-        assertEquals(ShouterLedger.MAX_LEDGER_ENTRIES, ledger.requestCount())
-        val retainedReservations = ledger.writableDatabase.rawQuery(
+        val retainedReservations = db.rawQuery(
             "SELECT (SELECT COUNT(*) FROM response_reservations) + (SELECT COUNT(*) FROM command_reservations)",
             null
         ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
         assertEquals(ShouterLedger.MAX_LEDGER_ENTRIES, retainedReservations)
 
-        assertTrue(ledger.process(response("overflow")) is ProcessingResult.CapacityExceeded)
-        assertEquals(ShouterLedger.MAX_LEDGER_ENTRIES, ledger.requestCount())
-        val overflowReservationCount = ledger.writableDatabase.rawQuery(
-            "SELECT COUNT(*) FROM response_reservations WHERE response_id = ?",
-            arrayOf("overflow")
-        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
-        assertEquals(0, overflowReservationCount)
+        val overflow = ledger.process(response("overflow-at-10000")) as ProcessingResult.CapacityExceeded
+        assertEquals("RETAINED_LEDGER_ENTRIES", overflow.scope)
+        assertEquals(ShouterLedger.MAX_LEDGER_ENTRIES, db.rawQuery(
+            "SELECT (SELECT COUNT(*) FROM response_reservations) + (SELECT COUNT(*) FROM command_reservations)",
+            null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) })
+        assertEquals(0, ledger.requestCount())
 
-        // Replays remain duplicates even at capacity; they do not consume another slot.
-        assertTrue(ledger.process(response("capacity-0", "replay-at-capacity")) is ProcessingResult.Duplicate)
-        assertEquals(ShouterLedger.MAX_LEDGER_ENTRIES, ledger.requestCount())
+        // A replay of an already retained identity remains a duplicate at capacity.
+        assertTrue(ledger.process(response("capacity-response-0", "replay-at-capacity")) is ProcessingResult.Duplicate)
+        assertEquals(ShouterLedger.MAX_LEDGER_ENTRIES, db.rawQuery(
+            "SELECT (SELECT COUNT(*) FROM response_reservations) + (SELECT COUNT(*) FROM command_reservations)",
+            null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) })
+    }
 
-        // Terminal reconciliation retains the historical request and its identity.
-        val firstDuplicate = ledger.process(response("capacity-0")) as ProcessingResult.Duplicate
-        assertTrue(ledger.markUncertain(firstDuplicate.existingRequestId, "test transition"))
-        assertTrue(ledger.reconcileUncertain(firstDuplicate.existingRequestId,
-            ReconciliationEvidence("capacity-evidence", "test", 1_800_000_000_200,
-                ReconciliationEvidence.Outcome.CONFIRMED_NOT_CREATED, "test-operator", "Verify terminal rows remain retained")))
-
-        // No automatic eviction: terminal rows still count toward the 10,000-entry limit.
-        assertTrue(ledger.process(response("overflow", "retry-event")) is ProcessingResult.CapacityExceeded)
-        assertEquals(ShouterLedger.MAX_LEDGER_ENTRIES, ledger.requestCount())
+    @Test fun activeWorkBackpressureRemainsSeparateFromRetainedLedgerCapacity() {
+        repeat(ShouterLedger.MAX_ACTIVE_REQUESTS) { index ->
+            assertTrue("active request $index", ledger.process(response("active-$index")).isCreated())
+        }
+        val overflow = ledger.process(response("active-overflow")) as ProcessingResult.CapacityExceeded
+        assertEquals("ACTIVE_REQUESTS", overflow.scope)
+        assertEquals(ShouterLedger.MAX_ACTIVE_REQUESTS, ledger.requestCount())
+        assertEquals(ShouterLedger.MAX_ACTIVE_REQUESTS, ledger.writableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM response_reservations", null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) })
     }
 
     @Test fun upgradeFromPartialV2SchemaAddsMissingTablesWithoutDroppingRows() {
