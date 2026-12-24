@@ -1045,21 +1045,33 @@ internal class InternalBrowserCommandMonitor(
         prefs.getString(internalBrowserProfileStateKey(RATE_LIMIT_REPLAY_TEXT_PREFIX, browserId) + id, null)
     private fun pendingSendClicked(id: String): Boolean = prefs.getBoolean(internalBrowserProfileStateKey(PENDING_SEND_CLICKED_PREFIX, browserId) + id, false)
 
-    private fun preparePendingSendsForRateLimitReplay() {
-        val pendingIds = readIds(internalBrowserProfileStateKey(PENDING_SEND_IDS_KEY, browserId))
+    private fun preparePendingSendsForRateLimitReplay() = synchronized(HANDLED_LOCK) {
+        val pendingKey = internalBrowserProfileStateKey(PENDING_SEND_IDS_KEY, browserId)
+        val pendingIds = readIds(pendingKey)
+        val remaining = mutableListOf<String>()
+        val replayed = mutableListOf<String>()
+        val editor = prefs.edit()
         pendingIds.forEach { id ->
-            if (!pendingSendClicked(id)) {
-                val text = pendingSendText(id)?.takeIf(String::isNotBlank)
-                if (text != null) {
-                    prefs.edit()
-                        .putString(internalBrowserProfileStateKey(RATE_LIMIT_REPLAY_TEXT_PREFIX, browserId) + id, text)
-                        .apply()
-                    clearPendingSend(id)
-                    record("RATE_LIMIT_REQUEUE", "Preserved unsent composer text for original UUID=$id after restricted-panel refresh")
-                }
+            val text = pendingSendText(id)?.takeIf(String::isNotBlank)
+            if (!pendingSendClicked(id) && text != null) {
+                editor.putString(internalBrowserProfileStateKey(RATE_LIMIT_REPLAY_TEXT_PREFIX, browserId) + id, text)
+                    .remove(internalBrowserProfileStateKey(PENDING_SEND_URL_PREFIX, browserId) + id)
+                    .remove(internalBrowserProfileStateKey(PENDING_SEND_TEXT_PREFIX, browserId) + id)
+                    .remove(internalBrowserProfileStateKey(PENDING_SEND_CONTEXT_RECOVERY_PREFIX, browserId) + id)
+                    .remove(internalBrowserProfileStateKey(PENDING_SEND_CLICKED_PREFIX, browserId) + id)
+                replayed.add(id)
+            } else {
+                remaining.add(id)
+            }
+        }
+        if (replayed.isNotEmpty()) {
+            editor.putString(pendingKey, remaining.joinToString("\n")).commit()
+            replayed.forEach { id ->
+                record("RATE_LIMIT_REQUEUE", "Preserved unsent composer text for original UUID=$id after restricted-panel refresh")
             }
         }
     }
+
     private fun pendingSendContextRecovery(id: String): Boolean =
         prefs.getBoolean(internalBrowserProfileStateKey(PENDING_SEND_CONTEXT_RECOVERY_PREFIX, browserId) + id, false)
     private fun markPendingSendClicked(id: String) { prefs.edit().putBoolean(internalBrowserProfileStateKey(PENDING_SEND_CLICKED_PREFIX, browserId) + id, true).apply() }
