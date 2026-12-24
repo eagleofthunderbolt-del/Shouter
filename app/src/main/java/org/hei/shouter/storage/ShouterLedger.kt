@@ -26,19 +26,19 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
                     reserveCommand(db, event, requestId)
             }
             if (!reservation.created) {
-                insertAudit(db, event, "DUPLICATE", reservation.existingRequestId)
+                // Duplicate observations remain harmless at capacity. Their optional audit
+                // row is omitted when the retained-ledger ceiling has already been reached.
+                if (ledgerRowCount(db) < MAX_LEDGER_ROWS) {
+                    insertAudit(db, event, "DUPLICATE", reservation.existingRequestId)
+                }
                 db.setTransactionSuccessful()
                 return ProcessingResult.Duplicate(reservation.existingRequestId!!)
             }
 
-            // Bound durable work in the same transaction as reservation and request creation.
-            // If full, returning without marking the transaction successful rolls back the reservation.
-            val activeCount = db.rawQuery(
-                "SELECT COUNT(*) FROM local_requests WHERE state IN (?, ?)",
-                arrayOf(RequestState.PENDING.name, RequestState.UNCERTAIN.name)
-            ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
-            if (activeCount >= MAX_ACTIVE_REQUESTS) {
-                return ProcessingResult.CapacityExceeded(MAX_ACTIVE_REQUESTS)
+            // The reservation is already inserted inside this transaction. Reserve room for
+            // the request and its audit row as well; otherwise roll back the new identity.
+            if (ledgerRowCount(db) + 2 > MAX_LEDGER_ROWS) {
+                return ProcessingResult.CapacityExceeded(MAX_LEDGER_ROWS)
             }
 
             val requestType = when (event.type) {
@@ -56,14 +56,14 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
                 put("participant_id", event.participantId)
                 put("request_type", requestType.name)
                 put("content", content)
-                put("detail", event.detail)
+                put("detail", event.detail?.trim())
                 put("state", RequestState.PENDING.name)
                 put("created_at_ms", nowEpochMs)
             })
             insertAudit(db, event, "REQUEST_CREATED", requestId)
             db.setTransactionSuccessful()
             return ProcessingResult.Created(
-                LocalRequest(requestId, event.participantId, requestType, content, RequestState.PENDING, nowEpochMs, event.detail)
+                LocalRequest(requestId, event.participantId, requestType, content, RequestState.PENDING, nowEpochMs, event.detail?.trim())
             )
         } finally {
             db.endTransaction()
@@ -71,10 +71,11 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
     }
 
     fun markUncertain(requestId: String, reason: String, nowEpochMs: Long = System.currentTimeMillis()): Boolean {
-        require(reason.isNotBlank()) { "reason is required" }
+        InputValidation.requireValid(requestId, "requestId")
+        InputValidation.requireValid(reason, "reason")
         val values = ContentValues().apply {
             put("state", RequestState.UNCERTAIN.name)
-            put("uncertain_reason", reason)
+            put("uncertain_reason", reason.trim())
             put("updated_at_ms", nowEpochMs)
         }
         return writableDatabase.update("local_requests", values,
@@ -83,6 +84,7 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
 
     /** Records evidence locally; never recreates, requeues, or replays a request. */
     fun reconcileUncertain(requestId: String, evidence: ReconciliationEvidence): Boolean {
+        InputValidation.requireValid(requestId, "requestId")
         evidence.validate()
         val state = when (evidence.outcome) {
             ReconciliationEvidence.Outcome.CONFIRMED_CREATED -> RequestState.RECONCILED_CONFIRMED
@@ -90,8 +92,8 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
         }
         val values = ContentValues().apply {
             put("state", state.name)
-            put("reconciliation_evidence_id", evidence.evidenceId)
-            put("reconciliation_source", evidence.source)
+            put("reconciliation_evidence_id", evidence.evidenceId.trim())
+            put("reconciliation_source", evidence.source.trim())
             put("reconciliation_outcome", evidence.outcome.name)
             put("reconciled_at_ms", evidence.observedAtEpochMs)
         }
@@ -113,6 +115,19 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
             return it.getInt(0)
         }
     }
+
+    /** Counts every retained row covered by the no-eviction capacity contract. */
+    fun ledgerRowCount(): Int = ledgerRowCount(readableDatabase)
+
+    private fun ledgerRowCount(db: SQLiteDatabase): Int =
+        db.rawQuery(
+            """SELECT
+                (SELECT COUNT(*) FROM response_reservations) +
+                (SELECT COUNT(*) FROM command_reservations) +
+                (SELECT COUNT(*) FROM local_requests) +
+                (SELECT COUNT(*) FROM event_audit)""".trimIndent(),
+            null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
 
     private data class ReservationResult(val created: Boolean, val existingRequestId: String?)
 
@@ -150,13 +165,13 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
 
     private fun insertAudit(db: SQLiteDatabase, event: NormalizedEvent, disposition: String, requestId: String?) {
         db.insertOrThrow("event_audit", null, ContentValues().apply {
-            put("event_id", event.eventId)
+            put("event_id", event.eventId.trim())
             put("schema_version", event.schemaVersion)
             put("participant_id", event.participantId)
             put("event_type", event.type.name)
-            put("response_id", event.responseId)
+            put("response_id", event.responseId?.trim())
             put("command_type", event.commandType?.name)
-            put("command_id", event.commandId)
+            put("command_id", event.commandId?.trim())
             put("disposition", disposition)
             put("request_id", requestId)
             put("occurred_at_ms", event.occurredAtEpochMs)
@@ -190,7 +205,8 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Re-run CREATE IF NOT EXISTS statements to complete partial older schemas without data loss.
+        // Shipped v2 and current v3 use the same column layout. Recreate missing tables
+        // and indexes without dropping or rewriting existing reservation/request rows.
         createSchema(db)
     }
 
@@ -210,6 +226,6 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
     companion object {
         const val DATABASE_NAME = "shouter-ledger.db"
         const val DATABASE_VERSION = 3
-        const val MAX_ACTIVE_REQUESTS = 256
+        const val MAX_LEDGER_ROWS = 10_000
     }
 }
