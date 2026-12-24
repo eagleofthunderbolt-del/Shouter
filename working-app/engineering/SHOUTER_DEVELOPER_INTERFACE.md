@@ -50,7 +50,7 @@ adb shell am instrument -w -e shouter_command inspect_accessibility \
 
 ## Result contract
 
-Every command returns a bounded JSON envelope containing `schema_version`, `request_id`, `command`, `captured_at`, `status`, `evidence_source`, and `data`.
+Every command returns the same canonical bounded JSON envelope from `ShouterDeveloperProtocol.responseJson(...)`, containing `schema_version`, `request_id`, `command`, `captured_at`, `status`, `evidence_source`, and `data`. The instrumentation runner and JVM tests call this same serializer; the maximum serialized response is 6,000 characters, and truncation preserves the required envelope fields while forcing status to `UNKNOWN`.
 
 - `OK`: the diagnostic probe ran and returned the evidence required by that command. It does NOT mean the inspected subsystem is healthy or ready. For example, accessibility may be disabled while its setting is successfully inspected.
 - `FAIL`: a required self-test check failed.

@@ -11,7 +11,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.time.Instant
 import java.util.UUID
 
 /**
@@ -38,19 +37,28 @@ class DeveloperInterfaceTest {
         val browserId = args.getString("browser_id")
             ?.takeIf { it.matches(Regex("[A-Za-z0-9._-]{1,64}")) } ?: "instrumentation"
         val command = ShouterDeveloperProtocol.Command.fromWireName(commandName)
-        val result = if (command == null) {
-            envelope(requestId, commandName, "UNKNOWN", JSONObject().put("reason", "Unsupported developer command"))
+        val (status, diagnosticData) = if (command == null) {
+            ShouterDeveloperProtocol.Status.UNKNOWN to mapOf("reason" to "Unsupported developer command")
         } else {
-            val page = fixturePage()
-            val (status, data) = ShouterDeveloperDiagnostics.inspect(context, browserId, page, command)
-            val payload = JSONObject()
-            data.forEach { (key, value) -> payload.put(key, value) }
-            envelope(requestId, commandName, status.name, payload)
+            ShouterDeveloperDiagnostics.inspect(context, browserId, fixturePage(), command)
         }
+        val responseJson = ShouterDeveloperProtocol.responseJson(
+                requestId = requestId,
+                commandName = commandName,
+                status = status,
+                data = diagnosticData,
+                evidenceSource = "android_instrumentation_fixture"
+            )
+        val result = JSONObject(responseJson)
 
-        instrumentation.sendStatus(2, Bundle().apply { putString("shouter_result", result.toString()) })
+        instrumentation.sendStatus(2, Bundle().apply { putString("shouter_result", responseJson) })
         assertEquals(requestId, result.optString("request_id"))
-        assertTrue("Developer response exceeded 32 KB", result.toString().length <= MAX_RESPONSE_CHARS)
+        assertTrue(
+            "Developer response exceeded canonical limit",
+            responseJson.length <= ShouterDeveloperProtocol.MAX_RESPONSE_CHARS
+        )
+        assertEquals(2, result.optInt("schema_version"))
+        assertEquals("android_instrumentation_fixture", result.optString("evidence_source"))
         val data = result.optJSONObject("data")
         val expectedStatus = when (command) {
             ShouterDeveloperProtocol.Command.RUN_SELF_TEST -> "OK"
@@ -105,7 +113,7 @@ class DeveloperInterfaceTest {
         ShouterDeveloperProtocol.Command.values().forEach { command ->
             val (status, data) = ShouterDeveloperDiagnostics.inspect(context, "instrumentation", page, command)
             assertTrue("Missing diagnostic data for ${command.wireName}", data.isNotEmpty())
-            assertTrue("Diagnostic payload too large for ${command.wireName}", data.entries.sumOf { it.key.length + it.value.length } <= MAX_RESPONSE_CHARS)
+            assertTrue("Diagnostic payload too large for ${command.wireName}", data.entries.sumOf { it.key.length + it.value.length } <= ShouterDeveloperProtocol.MAX_RESPONSE_CHARS)
         }
     }
 
@@ -137,18 +145,4 @@ class DeveloperInterfaceTest {
 
     private fun validRequestId(raw: String?): String =
         raw?.takeIf(ShouterDeveloperProtocol::isValidRequestId) ?: UUID.randomUUID().toString()
-
-    private fun envelope(id: String, command: String, status: String, data: JSONObject) =
-        JSONObject()
-            .put("schema_version", 2)
-            .put("request_id", id)
-            .put("command", command)
-            .put("captured_at", Instant.now().toString())
-            .put("status", status)
-            .put("evidence_source", "android_instrumentation_fixture")
-            .put("data", data)
-
-    companion object {
-        private const val MAX_RESPONSE_CHARS = 32_000
-    }
 }
