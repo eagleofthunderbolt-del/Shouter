@@ -378,7 +378,7 @@ class BrowserWorkspaceActivity : Activity() {
         rateLimitStatus?.text = when {
             selected.isEmpty() -> "No panels selected. Rate-limit pausing is off."
             activeBlockers > 0 -> "$activeBlockers restricted panel(s). Delivery is paused for selected panels."
-            else -> "\${selected.size} internal panel(s) selected for shared rate-limit pausing."
+            else -> "${selected.size} internal panel(s) selected for shared rate-limit pausing."
         }
     }
 
