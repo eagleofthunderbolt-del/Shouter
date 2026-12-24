@@ -10,6 +10,7 @@ import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -113,10 +114,25 @@ class OwnerNotificationDeliveryTest {
             manager.notify(OwnerNotificationDelivery.NOTIFICATION_ID, legacy)
             assertTrue(manager.activeNotifications.any { it.id == OwnerNotificationDelivery.NOTIFICATION_ID })
 
-            ShouterPackageUpdatedReceiver().onReceive(
-                context,
-                Intent(Intent.ACTION_MY_PACKAGE_REPLACED)
+            val receiver = ShouterPackageUpdatedReceiver()
+            receiver.onReceive(context, Intent("com.shouter.UNRELATED_ACTION"))
+            assertTrue(manager.activeNotifications.any { it.id == OwnerNotificationDelivery.NOTIFICATION_ID })
+            assertFalse(
+                migrationPrefs.getBoolean(
+                    OwnerNotificationDelivery.KEY_LEGACY_PAYLOAD_NOTIFICATION_CLEARED,
+                    false
+                )
             )
+
+            receiver.onReceive(context, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+            assertTrue(manager.activeNotifications.none { it.id == OwnerNotificationDelivery.NOTIFICATION_ID })
+            assertTrue(
+                migrationPrefs.getBoolean(
+                    OwnerNotificationDelivery.KEY_LEGACY_PAYLOAD_NOTIFICATION_CLEARED,
+                    false
+                )
+            )
+
             val firstAdapter = OwnerNotificationDelivery(context)
             assertTrue(firstAdapter.clearLegacyPayloadNotificationOnce())
             assertTrue(manager.activeNotifications.none { it.id == OwnerNotificationDelivery.NOTIFICATION_ID })
@@ -130,6 +146,47 @@ class OwnerNotificationDeliveryTest {
             val restartedAdapter = OwnerNotificationDelivery(context)
             assertTrue(restartedAdapter.clearLegacyPayloadNotificationOnce())
             assertTrue(manager.activeNotifications.any { it.id == OwnerNotificationDelivery.NOTIFICATION_ID })
+        } finally {
+            manager.cancel(OwnerNotificationDelivery.NOTIFICATION_ID)
+            migrationPrefs.edit()
+                .putBoolean(OwnerNotificationDelivery.KEY_LEGACY_PAYLOAD_NOTIFICATION_CLEARED, previousMarker)
+                .commit()
+        }
+    }
+ 
+    @Test
+    fun migrationWithNoLegacyCardMarksCompleteWithoutPostingNotification() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val migrationPrefs = context.getSharedPreferences(
+            OwnerNotificationDelivery.MIGRATION_PREFS,
+            Context.MODE_PRIVATE
+        )
+        val previousMarker = runCatching {
+            migrationPrefs.getBoolean(
+                OwnerNotificationDelivery.KEY_LEGACY_PAYLOAD_NOTIFICATION_CLEARED,
+                false
+            )
+        }.getOrDefault(false)
+
+        try {
+            manager.cancel(OwnerNotificationDelivery.NOTIFICATION_ID)
+            migrationPrefs.edit()
+                .putBoolean(OwnerNotificationDelivery.KEY_LEGACY_PAYLOAD_NOTIFICATION_CLEARED, false)
+                .commit()
+
+            ShouterPackageUpdatedReceiver().onReceive(
+                context,
+                Intent(Intent.ACTION_MY_PACKAGE_REPLACED)
+            )
+
+            assertTrue(
+                migrationPrefs.getBoolean(
+                    OwnerNotificationDelivery.KEY_LEGACY_PAYLOAD_NOTIFICATION_CLEARED,
+                    false
+                )
+            )
+            assertTrue(manager.activeNotifications.none { it.id == OwnerNotificationDelivery.NOTIFICATION_ID })
         } finally {
             manager.cancel(OwnerNotificationDelivery.NOTIFICATION_ID)
             migrationPrefs.edit()
