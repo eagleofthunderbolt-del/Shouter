@@ -203,7 +203,7 @@ internal fun runAfterNotificationMigration(
     migrate: () -> Boolean,
     action: () -> Unit
 ): Boolean {
-    if (!currentlyReady && !migrate()) return false
+    if (!currentlyReady && !runCatching { migrate() }.getOrDefault(false)) return false
     action()
     return true
 }
