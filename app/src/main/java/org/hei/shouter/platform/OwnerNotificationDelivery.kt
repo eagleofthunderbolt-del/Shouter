@@ -22,6 +22,11 @@ class OwnerNotificationDelivery(context: Context) {
 
     fun deliver(): OwnerNotificationDeliveryResult {
         return try {
+            if (!clearLegacyPayloadNotificationOnce()) {
+                return OwnerNotificationDeliveryResult.Failed(
+                    "Could not clear the legacy payload-bearing notification."
+                )
+            }
             ensureChannel()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -49,6 +54,28 @@ class OwnerNotificationDelivery(context: Context) {
         }
     }
 
+    /**
+     * Removes the pre-generic, payload-bearing notification once after upgrade.
+     * The old and current adapters share the untagged notification ID; the
+     * durable marker prevents later service restarts from cancelling new alerts.
+     */
+    fun clearLegacyPayloadNotificationOnce(): Boolean = synchronized(MIGRATION_LOCK) {
+        val prefs = appContext.getSharedPreferences(MIGRATION_PREFS, Context.MODE_PRIVATE)
+        val alreadyCleared = runCatching {
+            prefs.getBoolean(KEY_LEGACY_PAYLOAD_NOTIFICATION_CLEARED, false)
+        }.getOrDefault(false)
+        if (alreadyCleared) return@synchronized true
+
+        try {
+            manager.cancel(NOTIFICATION_ID)
+            prefs.edit()
+                .putBoolean(KEY_LEGACY_PAYLOAD_NOTIFICATION_CLEARED, true)
+                .commit()
+        } catch (_: RuntimeException) {
+            false
+        }
+    }
+
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.getNotificationChannel(CHANNEL_ID) == null) {
             manager.createNotificationChannel(
@@ -63,5 +90,8 @@ class OwnerNotificationDelivery(context: Context) {
     companion object {
         const val CHANNEL_ID = "shouter_owner_alerts"
         const val NOTIFICATION_ID = 4101
+        internal const val MIGRATION_PREFS = "shouter_notification_migrations"
+        internal const val KEY_LEGACY_PAYLOAD_NOTIFICATION_CLEARED = "legacy_payload_notification_cleared_v1"
+        private val MIGRATION_LOCK = Any()
     }
 }
