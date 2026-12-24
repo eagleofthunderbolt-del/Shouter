@@ -66,6 +66,9 @@ class BrowserWorkspaceActivity : Activity() {
     private var globalQueueAllCheck: CheckBox? = null
     private var globalQueueStatus: TextView? = null
     private val globalQueueTargets = linkedMapOf<String, CheckBox>()
+    private lateinit var compactStatusList: LinearLayout
+    private lateinit var advancedBrowserToggle: Button
+    private var advancedBrowserUi = false
 
     private inner class Panel(var profile: BrowserProfile) {
         lateinit var card: LinearLayout
@@ -86,6 +89,10 @@ class BrowserWorkspaceActivity : Activity() {
         var rendererRecoveryToken = 0
         var rendererStableToken = 0
         var lastWebTouchAtMs = 0L
+        var compactRow: LinearLayout? = null
+        var compactIndicator: TextView? = null
+        var compactDetail: TextView? = null
+        var compactStatusMessage = "Not open"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -106,6 +113,13 @@ class BrowserWorkspaceActivity : Activity() {
                 .setPositiveButton("Close") { _, _ -> finish() }
                 .show()
             return
+        }
+        advancedBrowserUi = getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE)
+            .getBoolean(PREF_ADVANCED_BROWSER_UI, false) ||
+            intent.getStringExtra(EXTRA_PROFILE_ID) != null
+        if (advancedBrowserUi) {
+            getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE).edit()
+                .putBoolean(PREF_ADVANCED_BROWSER_UI, true).apply()
         }
         buildShell()
         BrowserProfileRepository.profiles(this).forEach { profile ->
@@ -149,6 +163,7 @@ class BrowserWorkspaceActivity : Activity() {
         setIntent(intent)
         returnToManager = intent.getBooleanExtra(EXTRA_RETURN_TO_MANAGER, false)
         intent.getStringExtra(EXTRA_PROFILE_ID)?.let { id ->
+            setAdvancedBrowserUi(true)
             panels[id]?.let(::expandPanel)
         }
     }
@@ -230,6 +245,15 @@ class BrowserWorkspaceActivity : Activity() {
             background = rounded(surfaceColor, dp(14), borderColor)
         }
         content.addView(emptyState, matchWrap())
+        compactStatusList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        content.addView(compactStatusList, matchWrap().apply { topMargin = dp(6) })
+        advancedBrowserToggle = actionButton(
+            if (advancedBrowserUi) "Close advanced browser view" else "Advanced: full browser view",
+            false
+        ) { setAdvancedBrowserUi(!advancedBrowserUi) }
+        content.addView(advancedBrowserToggle, matchWrap().apply { topMargin = dp(8); bottomMargin = dp(4) })
         panelList = GridLayout(this).apply {
             columnCount = 1
             useDefaultMargins = false
@@ -237,6 +261,7 @@ class BrowserWorkspaceActivity : Activity() {
         }
         content.addView(panelList, matchWrap())
         setContentView(scroll)
+        refreshPresentationMode()
     }
 
     private fun addPanel(profile: BrowserProfile) {
@@ -276,6 +301,7 @@ class BrowserWorkspaceActivity : Activity() {
         panel.body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         panel.card.addView(panel.body, LinearLayout.LayoutParams(-1, 0, 1f))
         panels[profile.id] = panel
+        addCompactStatusRow(panel)
         refreshGlobalQueueTargets()
         refreshPanelLayout()
     }
@@ -402,6 +428,63 @@ class BrowserWorkspaceActivity : Activity() {
         clipboard.setPrimaryClip(ClipData.newPlainText("${panel.profile.label} browser diagnostics", report))
         Toast.makeText(this, "${panel.profile.label} log copied.", Toast.LENGTH_LONG).show()
     }
+    private fun addCompactStatusRow(panel: Panel) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = rounded(surfaceColor, dp(12), borderColor)
+        }
+        val indicator = text("○", 22f, accentColor, true)
+        row.addView(indicator, LinearLayout.LayoutParams(dp(38), dp(38)))
+        val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        details.addView(text(panel.profile.label, 14f, textColor, true), matchWrap())
+        val detail = text(panel.compactStatusMessage, 11f, mutedColor)
+        details.addView(detail, matchWrap())
+        row.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+        panel.compactRow = row
+        panel.compactIndicator = indicator
+        panel.compactDetail = detail
+        compactStatusList.addView(row, matchWrap().apply { bottomMargin = dp(6) })
+        updateCompactStatus(panel)
+    }
+
+    private fun updateCompactStatus(panel: Panel, message: String? = null) {
+        if (!message.isNullOrBlank()) panel.compactStatusMessage = message
+        val normalized = panel.compactStatusMessage.lowercase()
+        val indicator = when {
+            normalized.contains("error") || normalized.contains("failed") || normalized.contains("crash") -> "⚠️"
+            listOf("loading", "thinking", "generating", "working", "sending", "processing", "retry", "restart")
+                .any { normalized.contains(it) } -> "🧠"
+            else -> "○"
+        }
+        panel.compactIndicator?.text = indicator
+        panel.compactDetail?.text = if (panel.webView == null && !panel.rendererRecoveryScheduled) {
+            "Not open"
+        } else {
+            panel.compactStatusMessage.ifBlank { "Browser session active" }
+        }
+    }
+
+    private fun setAdvancedBrowserUi(enabled: Boolean) {
+        advancedBrowserUi = enabled
+        getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE).edit()
+            .putBoolean(PREF_ADVANCED_BROWSER_UI, enabled).apply()
+        refreshPresentationMode()
+    }
+
+    private fun refreshPresentationMode() {
+        if (!::panelList.isInitialized || !::compactStatusList.isInitialized ||
+            !::advancedBrowserToggle.isInitialized) return
+        panelList.visibility = if (advancedBrowserUi) android.view.View.VISIBLE else android.view.View.GONE
+        compactStatusList.visibility = if (advancedBrowserUi) android.view.View.GONE else android.view.View.VISIBLE
+        advancedBrowserToggle.text = if (advancedBrowserUi) {
+            "Close advanced browser view"
+        } else {
+            "Advanced: full browser view"
+        }
+    }
+
     private fun toggleTopBar() {
         topBarCollapsed = !topBarCollapsed
         workspaceTopBar.visibility = if (topBarCollapsed) android.view.View.GONE else android.view.View.VISIBLE
@@ -421,6 +504,8 @@ class BrowserWorkspaceActivity : Activity() {
      */
     private fun refreshPanelLayout() {
         if (!::panelList.isInitialized) return
+        refreshPresentationMode()
+        panels.values.forEach { updateCompactStatus(it) }
         val ids = panels.keys.toList()
         if (focusedPanelId !in panels.keys) focusedPanelId = null
         val focused = focusedPanelId
@@ -746,6 +831,7 @@ class BrowserWorkspaceActivity : Activity() {
                     )
                 }
                 status.text = "Loading page…"
+                updateCompactStatus(panel, "Loading page…")
             }
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
@@ -764,8 +850,12 @@ class BrowserWorkspaceActivity : Activity() {
                             control.tag == "button" || control.role == "button"
                         }
                         status.text = "Understood · $buttonCount buttons"
+                        updateCompactStatus(panel, status.text.toString())
                     }
-                    else if (panel.webView === webView) status.text = "Page loaded · interpretation unavailable"
+                    else if (panel.webView === webView) {
+                        status.text = "Page loaded · interpretation unavailable"
+                        updateCompactStatus(panel, status.text.toString())
+                    }
                 }
             }
 
@@ -781,6 +871,7 @@ class BrowserWorkspaceActivity : Activity() {
                         "code=${error?.errorCode ?: "unknown"} host=${browserHost(request.url.toString())}"
                     )
                     status.text = "Page load error · ${error?.errorCode ?: "unknown"}"
+                    updateCompactStatus(panel, status.text.toString())
                 }
             }
 
@@ -855,6 +946,8 @@ class BrowserWorkspaceActivity : Activity() {
         panel.address = address
         panel.status = status
         panel.expanded = true
+        panel.compactStatusMessage = "Loading page…"
+        updateCompactStatus(panel)
         InternalBrowserDiagnostics.record(
             this, panel.profile.id, "WEBVIEW_INSTANCE_CREATED",
             "pid=${android.os.Process.myPid()} urlHost=${browserHost(panel.profile.lastUrl)} " +
@@ -870,7 +963,10 @@ class BrowserWorkspaceActivity : Activity() {
             // Passive shadow: mirror first-layer state without triggering actions
             // or interruptive UI while the workspace is in the background.
             runOnUiThread {
-                if (panel.webView === webView) status.text = message
+                if (panel.webView === webView) {
+                    status.text = message
+                    updateCompactStatus(panel, message)
+                }
             }
         }
         panel.profile.lastUrl.takeIf(String::isNotBlank)?.let(webView::loadUrl)
@@ -923,6 +1019,8 @@ class BrowserWorkspaceActivity : Activity() {
         panel.navRow = null
         panel.status = null
         panel.expanded = false
+        panel.compactStatusMessage = "Not open"
+        updateCompactStatus(panel)
         panel.toggle.text = "Open"
         panel.focusButton.isEnabled = false
         if (focusedPanelId == panel.profile.id) focusedPanelId = null
@@ -953,6 +1051,8 @@ class BrowserWorkspaceActivity : Activity() {
         panel.navRow = null
         panel.status = null
         panel.expanded = false
+        panel.compactStatusMessage = if (keepOpen) "Browser restarting" else "Not open"
+        updateCompactStatus(panel)
         panel.toggle.text = if (keepOpen) "Close" else "Open"
         panel.focusButton.isEnabled = false
         if (focusedPanelId == panel.profile.id) focusedPanelId = null
@@ -1304,6 +1404,10 @@ class BrowserWorkspaceActivity : Activity() {
                 }
                 panel.webView = null
                 panel.monitor = null
+                panel.compactRow?.let(compactStatusList::removeView)
+                panel.compactRow = null
+                panel.compactIndicator = null
+                panel.compactDetail = null
                 panel.address = null
                 panel.status = null
                 panel.expanded = false
@@ -1533,6 +1637,7 @@ class BrowserWorkspaceActivity : Activity() {
             return workspace.releaseProfileForRemoval(id)
         }
 
+        private const val PREF_ADVANCED_BROWSER_UI = "advanced_browser_ui_enabled"
         const val EXTRA_PROFILE_ID = "com.shouter.app.extra.WORKSPACE_PROFILE_ID"
         const val EXTRA_RETURN_TO_MANAGER = "com.shouter.app.extra.RETURN_TO_MANAGER"
         private const val WORKSPACE_PREFS = "shouter_browser_workspace"
