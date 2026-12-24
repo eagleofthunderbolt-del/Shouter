@@ -50,7 +50,7 @@ This matrix is deliberately evidence-based. A test name is mapped only where a c
 
 ## Explicit remaining gaps
 
-1. T14 implementation now checks all retained local request rows against the 10,000-entry limit and never reuses capacity after terminal reconciliation. The deterministic boundary test is added; exact-head execution is still pending.
+1. T14 implementation now checks the combined retained response- and command-reservation rows against the 10,000-entry limit; terminal reconciliation does not free capacity. The deterministic boundary test is added; exact-head execution is still pending.
 2. T26–T31 require the amendment's exact crash and reconciliation decision semantics; generic CONFIRMED_CREATED / CONFIRMED_NOT_CREATED outcomes are not equivalent to CONFIRM_REQUEST_EXISTS / CONFIRM_NO_REQUEST_NO_ACTION.
 3. Migration tests still need reservation identity and audit-history preservation fixtures, plus malformed/incompatible table fixtures.
 4. Concurrency capacity-boundary races and deterministic injected failures at reservation/request/audit boundaries remain to be tested.
