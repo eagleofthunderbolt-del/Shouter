@@ -20,7 +20,7 @@ This matrix is deliberately evidence-based. A test name is mapped only where a c
 | T11 | Reservation survives repository recreation | reservationSurvivesLedgerReopen | COVERED (same-process helper recreation) |
 | T12 | Unresolved reservation/action state recovers uncertain without replay | uncertainRequestIsNeverAutomaticallyRecreated | PARTIAL |
 | T13 | Storage failure creates no request/reservation | auditInsertFailureRollsBackReservationAndRequest | PARTIAL (audit insertion fault only) |
-| T14 | 10,000 retained ledger entries, no eviction | retainedLedgerCapacityFailsClosedWithoutEvictionOrCapacityReuse | IMPLEMENTED / NOT VERIFIED (exact-head execution pending) |
+| T14 | 10,000 retained identity reservations, no eviction; separate 256 active-request backpressure | retainedLedgerCapacityFailsClosedWithoutEvictionOrCapacityReuse; activeWorkBackpressureRemainsSeparateFromRetainedLedgerCapacity | IMPLEMENTED / NOT VERIFIED (exact-head execution pending) |
 | T15 | Explicit OwnerAttention creates typed request | commandIdentityIsTypedAndScoped | COVERED |
 | T16 | Explicit BrokenLoop creates typed request without diagnosis | commandIdentityIsTypedAndScoped | PARTIAL |
 | T17 | No command means no Owner notification | No dedicated test | NOT COVERED |
@@ -43,14 +43,14 @@ This matrix is deliberately evidence-based. A test name is mapped only where a c
 
 - NormalizedEvent canonicalization, participant allowlisting, identifier bounds, control-character rejection and bounded detail.
 - Reconciliation evidence now requires actor and decision reason.
-- T14 capacity now counts all retained local requests (not only PENDING/UNCERTAIN rows), with a 10,000-entry ceiling and no automatic eviction.
+- T14 now counts retained identity reservations across both response_reservations and command_reservations, with a 10,000-entry ceiling and no automatic eviction. The separate 256 active-request backpressure check remains distinct; the Owner's policy decision on retaining that second ceiling remains pending.
 - Reconciliation state update and append-only reconciliation_audit insert share one SQLite transaction.
 - SQLite schema version 4 creates reconciliation_audit and adds event_audit.detail; upgrade adds the detail column and fails closed for missing required columns in supported core tables.
 - Regression tests were added for validation, canonical identity, reconciliation audit/replay, concurrent duplicate delivery and rollback on audit insertion failure.
 
 ## Explicit remaining gaps
 
-1. T14 implementation now checks the combined retained response- and command-reservation rows against the 10,000-entry limit; terminal reconciliation does not free capacity. The deterministic boundary test is added; exact-head execution is still pending.
+1. T14 implementation now checks the combined retained response- and command-reservation rows against the 10,000-entry limit; terminal reconciliation does not free capacity. A separate 256 PENDING/UNCERTAIN active-request ceiling remains in place and reports its own ACTIVE_REQUESTS capacity scope. The deterministic boundary test is added; exact-head execution is still pending.
 2. T26–T31 require the amendment's exact crash and reconciliation decision semantics; generic CONFIRMED_CREATED / CONFIRMED_NOT_CREATED outcomes are not equivalent to CONFIRM_REQUEST_EXISTS / CONFIRM_NO_REQUEST_NO_ACTION.
 3. Migration tests still need reservation identity and audit-history preservation fixtures, plus malformed/incompatible table fixtures.
 4. Concurrency capacity-boundary races and deterministic injected failures at reservation/request/audit boundaries remain to be tested.
