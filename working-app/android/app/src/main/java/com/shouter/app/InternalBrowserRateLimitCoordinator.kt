@@ -9,6 +9,7 @@ import android.content.Context
 internal object InternalBrowserRateLimitCoordinator {
     private const val PREFS = ShouterState.PREFS
     private const val SELECTED_IDS = "internal_browser_rate_limit_selected_ids"
+    private const val ALL_SELECTED = "internal_browser_rate_limit_all_selected"
     private const val BLOCKER_IDS = "internal_browser_rate_limit_blocker_ids"
     private const val EXPIRY_PREFIX = "internal_browser_rate_limit_expiry_"
     private const val REFRESH_PREFIX = "internal_browser_rate_limit_refresh_"
@@ -33,7 +34,7 @@ internal object InternalBrowserRateLimitCoordinator {
     fun selectedIds(context: Context): Set<String> {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val current = BrowserProfileRepository.profiles(context).mapTo(linkedSetOf()) { it.id }
-        if (!prefs.contains(SELECTED_IDS)) return current
+        if (!prefs.contains(SELECTED_IDS) || prefs.getBoolean(ALL_SELECTED, true)) return current
         return prefs.getString(SELECTED_IDS, "").orEmpty()
             .split(',')
             .filter(String::isNotBlank)
@@ -42,8 +43,10 @@ internal object InternalBrowserRateLimitCoordinator {
 
     fun setSelectedIds(context: Context, ids: Set<String>) {
         val current = BrowserProfileRepository.profiles(context).mapTo(hashSetOf()) { it.id }
+        val selected = ids.filter { it in current }.distinct().toSet()
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(SELECTED_IDS, ids.filter { it in current }.distinct().joinToString(","))
+            .putString(SELECTED_IDS, selected.joinToString(","))
+            .putBoolean(ALL_SELECTED, current.isNotEmpty() && selected.containsAll(current))
             .commit()
     }
 
