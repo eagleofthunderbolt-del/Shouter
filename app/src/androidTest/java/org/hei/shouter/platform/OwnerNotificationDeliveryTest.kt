@@ -1,6 +1,7 @@
 package org.hei.shouter.platform
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
