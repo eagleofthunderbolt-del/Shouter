@@ -20,12 +20,14 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.GridLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.webkit.WebViewCompat
@@ -59,6 +61,11 @@ class BrowserWorkspaceActivity : Activity() {
     private val hiddenChromePanelIds = mutableSetOf<String>()
     private val pendingAudioPermissionRequests = mutableMapOf<Int, Pair<PermissionRequest, String>>()
     private var nextAudioPermissionRequestCode = 4100
+    private var globalQueueInput: EditText? = null
+    private var globalQueueTargetsContainer: LinearLayout? = null
+    private var globalQueueAllCheck: CheckBox? = null
+    private var globalQueueStatus: TextView? = null
+    private val globalQueueTargets = linkedMapOf<String, CheckBox>()
 
     private inner class Panel(var profile: BrowserProfile) {
         lateinit var card: LinearLayout
@@ -78,11 +85,16 @@ class BrowserWorkspaceActivity : Activity() {
         var rendererRecoveryScheduled = false
         var rendererRecoveryToken = 0
         var rendererStableToken = 0
+        var lastWebTouchAtMs = 0L
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(resolveTheme())
         super.onCreate(savedInstanceState)
+        window.setSoftInputMode(
+            android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        )
         ShouterKeepAliveService.sync(this)
         activeWorkspace = java.lang.ref.WeakReference(this)
         recordProcessStart()
@@ -96,6 +108,13 @@ class BrowserWorkspaceActivity : Activity() {
             return
         }
         buildShell()
+        BrowserProfileRepository.profiles(this).forEach { profile ->
+            InternalBrowserDiagnostics.record(
+                this, profile.id, "WORKSPACE_ACTIVITY_CREATED",
+                "pid=${android.os.Process.myPid()} restoredState=${savedInstanceState != null} " +
+                    "taskRoot=${isTaskRoot} finishing=$isFinishing"
+            )
+        }
         hiddenChromePanelIds.clear()
         hiddenChromePanelIds.addAll(savedInstanceState?.getStringArrayList(STATE_HIDDEN).orEmpty())
         BrowserProfileRepository.profiles(this).forEach { addPanel(it) }
@@ -174,6 +193,32 @@ class BrowserWorkspaceActivity : Activity() {
             startActivity(android.content.Intent(this@BrowserWorkspaceActivity, BrowserManagerActivity::class.java))
         }, LinearLayout.LayoutParams(dp(104), dp(46)).apply { leftMargin = dp(8) })
         workspaceTopBar.addView(actions, matchWrap().apply { bottomMargin = dp(8) })
+        buildGlobalQueueCard()
+
+        val memoryCard = card()
+        memoryCard.addView(text("Memory management", 15f, textColor, true), matchWrap())
+        memoryCard.addView(text(
+            "Release Shouter cache under Android memory pressure. Other apps and browser sessions are not cleared.",
+            12f, mutedColor
+        ), matchWrap().apply { topMargin = dp(3); bottomMargin = dp(6) })
+        val memorySwitch = Switch(this).apply {
+            text = "Automatic memory-pressure management"
+            isChecked = getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE)
+                .getBoolean(ShouterMemoryPressureManager.PREF_ENABLED, true)
+            setTextColor(textColor)
+            setOnCheckedChangeListener { _, checked ->
+                getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(ShouterMemoryPressureManager.PREF_ENABLED, checked)
+                    .apply()
+                Toast.makeText(
+                    this@BrowserWorkspaceActivity,
+                    if (checked) "Memory-pressure management is on." else "Memory-pressure management is off.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        memoryCard.addView(memorySwitch, matchWrap())
+        workspaceTopBar.addView(memoryCard, matchWrap().apply { topMargin = dp(8); bottomMargin = dp(8) })
         content.addView(workspaceTopBar, matchWrap())
 
         emptyState = text(
@@ -227,11 +272,106 @@ class BrowserWorkspaceActivity : Activity() {
             leftMargin = dp(4)
         })
         panel.card.addView(header, matchWrap())
+
         panel.body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         panel.card.addView(panel.body, LinearLayout.LayoutParams(-1, 0, 1f))
         panels[profile.id] = panel
+        refreshGlobalQueueTargets()
         refreshPanelLayout()
     }
+
+    private fun buildGlobalQueueCard() {
+        val queueCard = card()
+        queueCard.addView(text("Send a message to selected browsers", 15f, textColor, true), matchWrap())
+        queueCard.addView(text("One message is added to each selected browser's next-activation queue.", 12f, mutedColor), matchWrap().apply { topMargin = dp(3); bottomMargin = dp(6) })
+        globalQueueInput = EditText(this).apply {
+            hint = "Enter message to queue"
+            textSize = 13f
+            setSingleLine(false)
+            minLines = 2
+            maxLines = 4
+            setTextColor(textColor)
+            setHintTextColor(mutedColor)
+            setPadding(dp(9), dp(7), dp(9), dp(7))
+            background = rounded(surfaceColor, dp(9), borderColor)
+        }
+        queueCard.addView(globalQueueInput, matchWrap())
+        globalQueueAllCheck = CheckBox(this).apply {
+            text = "All browsers"
+            setTextColor(textColor)
+            setOnCheckedChangeListener { _, checked -> setAllGlobalQueueTargets(checked) }
+        }
+        queueCard.addView(globalQueueAllCheck, matchWrap().apply { topMargin = dp(4) })
+        globalQueueTargetsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        queueCard.addView(globalQueueTargetsContainer, matchWrap())
+        queueCard.addView(actionButton("Send to queue", true) { enqueueGlobalMessage() }, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(6) })
+        globalQueueStatus = text("Select one or more browsers.", 11f, mutedColor)
+        queueCard.addView(globalQueueStatus, matchWrap().apply { topMargin = dp(4) })
+        workspaceTopBar.addView(queueCard, matchWrap().apply { bottomMargin = dp(8) })
+    }
+
+    private fun setAllGlobalQueueTargets(checked: Boolean) {
+        globalQueueTargets.values.forEach { target ->
+            target.setOnCheckedChangeListener(null)
+            target.isChecked = checked
+            target.setOnCheckedChangeListener { _, _ -> updateGlobalQueueSelection() }
+        }
+        updateGlobalQueueSelection()
+    }
+
+    private fun refreshGlobalQueueTargets() {
+        val container = globalQueueTargetsContainer ?: return
+        val selected = globalQueueTargets.filterValues { it.isChecked }.keys
+        container.removeAllViews()
+        globalQueueTargets.clear()
+        panels.values.forEach { panel ->
+            val check = CheckBox(this).apply {
+                text = panel.profile.label
+                setTextColor(textColor)
+                isChecked = panel.profile.id in selected
+                setOnCheckedChangeListener { _, _ -> updateGlobalQueueSelection() }
+            }
+            globalQueueTargets[panel.profile.id] = check
+            container.addView(check, matchWrap())
+        }
+        updateGlobalQueueSelection()
+    }
+
+    private fun updateGlobalQueueSelection() {
+        val all = globalQueueTargets.isNotEmpty() && globalQueueTargets.values.all { it.isChecked }
+        globalQueueAllCheck?.setOnCheckedChangeListener(null)
+        globalQueueAllCheck?.isChecked = all
+        globalQueueAllCheck?.setOnCheckedChangeListener { _, checked -> setAllGlobalQueueTargets(checked) }
+        val count = globalQueueTargets.values.count { it.isChecked }
+        globalQueueStatus?.text = if (count == 0) "Select one or more browsers."
+            else "$count browser(s) selected. Sending replaces any existing queued message for those browsers."
+    }
+
+    private fun enqueueGlobalMessage() {
+        val message = globalQueueInput?.text?.toString()?.trim().orEmpty()
+        if (message.isBlank()) {
+            Toast.makeText(this, "Enter a message first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val selectedIds = globalQueueTargets.filterValues { it.isChecked }.keys.toList()
+        if (selectedIds.isEmpty()) {
+            Toast.makeText(this, "Select at least one browser.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val editor = getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE).edit()
+        selectedIds.forEach { id -> editor.putString(queuedMessageKey(id), message) }
+        editor.apply()
+        globalQueueInput?.text?.clear()
+        globalQueueStatus?.text = "Queued for " + selectedIds.mapNotNull { panels[it]?.profile?.label }.joinToString(", ") + "."
+        Toast.makeText(this, "Message added to ${selectedIds.size} browser queue(s).", Toast.LENGTH_LONG).show()
+    }
+    private fun queuedMessageKey(profileId: String): String = "workspace_queued_message_$profileId"
+
+    private fun queuedMessageForProfile(profileId: String): String? =
+        getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE)
+            .getString(queuedMessageKey(profileId), null)
+            ?.takeIf { it.isNotBlank() }
+
 
     private fun showBrowserDiagnostics(panel: Panel) {
         val report = InternalBrowserDiagnostics.read(this, panel.profile.id)
@@ -464,7 +604,17 @@ class BrowserWorkspaceActivity : Activity() {
     private fun expandPanel(panel: Panel) {
         if (panel.expanded) return
         panel.profile = BrowserProfileRepository.find(this, panel.profile.id) ?: panel.profile
-        val webView = WebView(this)
+        val webView = WebView(this).apply {
+            setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus && android.os.SystemClock.uptimeMillis() - panel.lastWebTouchAtMs > 900L) {
+                    postDelayed({
+                        if (android.os.SystemClock.uptimeMillis() - panel.lastWebTouchAtMs > 900L) {
+                            hideWorkspaceIme(this)
+                        }
+                    }, 80L)
+                }
+            }
+        }
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             // Keep the hidden renderer at important priority while Shouter is
             // backgrounded. This improves the chance that the live page remains
@@ -599,6 +749,7 @@ class BrowserWorkspaceActivity : Activity() {
             }
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                scheduleWorkspaceImeSuppression(panel, webView)
                 scheduleRendererStabilityReset(panel, webView)
                 if (!url.isNullOrBlank()) {
                     address.setText(url)
@@ -688,10 +839,15 @@ class BrowserWorkspaceActivity : Activity() {
         panel.body.addView(status, matchWrap().apply { topMargin = dp(3) })
         webView.setOnTouchListener { view, event ->
             when (event.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN,
-                android.view.MotionEvent.ACTION_MOVE -> view.parent?.requestDisallowInterceptTouchEvent(true)
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    panel.lastWebTouchAtMs = android.os.SystemClock.uptimeMillis()
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                android.view.MotionEvent.ACTION_MOVE ->
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
                 android.view.MotionEvent.ACTION_UP,
-                android.view.MotionEvent.ACTION_CANCEL -> view.parent?.requestDisallowInterceptTouchEvent(false)
+                android.view.MotionEvent.ACTION_CANCEL ->
+                    view.parent?.requestDisallowInterceptTouchEvent(false)
             }
             false
         }
@@ -699,6 +855,11 @@ class BrowserWorkspaceActivity : Activity() {
         panel.address = address
         panel.status = status
         panel.expanded = true
+        InternalBrowserDiagnostics.record(
+            this, panel.profile.id, "WEBVIEW_INSTANCE_CREATED",
+            "pid=${android.os.Process.myPid()} urlHost=${browserHost(panel.profile.lastUrl)} " +
+                "rendererRecoveryAttempt=${panel.rendererRecoveryAttempts}"
+        )
         panel.toggle.text = "Close"
         panel.focusButton.isEnabled = true
         expandedOrder.remove(panel.profile.id)
@@ -1060,6 +1221,30 @@ class BrowserWorkspaceActivity : Activity() {
         }, 30_000L)
     }
 
+    private fun scheduleWorkspaceImeSuppression(panel: Panel, webView: WebView) {
+        // Chat pages sometimes autofocus their composer well after onPageFinished.
+        // Retry briefly, but never override a recent deliberate touch inside the page.
+        listOf(180L, 600L, 1_400L, 2_800L).forEach { delay ->
+            webView.postDelayed({
+                if (panel.webView === webView &&
+                    android.os.SystemClock.uptimeMillis() - panel.lastWebTouchAtMs > 900L) {
+                    hideWorkspaceIme(webView)
+                }
+            }, delay)
+        }
+    }
+
+    private fun hideWorkspaceIme(webView: WebView) {
+        // Web pages can autofocus their composer after navigation, especially
+        // when ChatGPT creates a fresh conversation. Keep the workspace keyboard
+        // closed unless the user deliberately focused one of Shouter's native
+        // EditText controls (address bar or queued-message field).
+        if (currentFocus is EditText) return
+        val inputMethod = getSystemService(Context.INPUT_METHOD_SERVICE)
+            as? android.view.inputmethod.InputMethodManager ?: return
+        inputMethod.hideSoftInputFromWindow(webView.windowToken, 0)
+    }
+
     private fun recordProcessStart() {
         val prefs = getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE)
         val currentPid = android.os.Process.myPid()
@@ -1095,6 +1280,9 @@ class BrowserWorkspaceActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        panels.values.mapNotNull { it.webView }.forEach { webView ->
+            webView.postDelayed({ hideWorkspaceIme(webView) }, 180L)
+        }
         ShouterKeepAliveService.sync(this)
         // The manager can add, rename, or remove profiles while this Activity
         // remains on the back stack. Reconcile its cards with persisted profiles
@@ -1123,6 +1311,7 @@ class BrowserWorkspaceActivity : Activity() {
                 expandedOrder.remove(id)
             }
         }
+        refreshGlobalQueueTargets()
         currentProfiles.forEach { profile ->
             val existing = panels[profile.id]
             if (existing == null) {
@@ -1149,6 +1338,12 @@ class BrowserWorkspaceActivity : Activity() {
                     panel.monitor?.setBackgrounded(false)
                     panel.monitor?.start()
                 }
+                InternalBrowserDiagnostics.record(
+                    this, id, "WORKSPACE_PANEL_RESUMED",
+                    "pid=${android.os.Process.myPid()} expanded=${panel.expanded} " +
+                        "hasWebView=${panel.webView != null} " +
+                        "rendererRecoveryScheduled=${panel.rendererRecoveryScheduled}"
+                )
             }
         }
     }
@@ -1216,6 +1411,15 @@ class BrowserWorkspaceActivity : Activity() {
     }
 
     override fun onDestroy() {
+        val detail = "pid=${android.os.Process.myPid()} finishing=$isFinishing " +
+            "changingConfigurations=$isChangingConfigurations " +
+            "destroyedPanels=${panels.values.count { it.webView == null }} " +
+            "liveWebViews=${panels.values.count { it.webView != null }}"
+        BrowserProfileRepository.profiles(this).forEach { profile ->
+            InternalBrowserDiagnostics.record(
+                this, profile.id, "WORKSPACE_ACTIVITY_DESTROYED", detail
+            )
+        }
         if (activeWorkspace?.get() === this) activeWorkspace = null
         panels.values.toList().forEach { panel ->
             panel.monitor?.stop()

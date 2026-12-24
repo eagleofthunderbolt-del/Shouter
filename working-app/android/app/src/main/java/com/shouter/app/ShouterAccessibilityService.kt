@@ -27,6 +27,7 @@ class ShouterAccessibilityService : AccessibilityService() {
     private val duplicateLoggedIds = mutableSetOf<String>()
     private val pendingRecoveryCommands = mutableMapOf<String, MutableList<ShouterCommand>>()
     private val autoFollow = AutoFollowController(this)
+    private var externalMonitoringActive = false
     private val status by lazy { getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE) }
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -37,15 +38,24 @@ class ShouterAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val now = System.currentTimeMillis()
+        // Internal browser profiles use their own DOM monitor. If global monitoring
+        // is off or every external-app plugin is disabled, do no accessibility work:
+        // no window traversal, AutoFollow processing, counters, or preference writes.
         val packageName = event?.packageName?.toString()
-        if (isShouterEnabled()) autoFollow.onAccessibilityEvent(event) else autoFollow.cancel()
+        if (!isShouterEnabled() ||
+            !AppPluginRegistry.isExternalPackageEnabled(this, packageName)) {
+            if (externalMonitoringActive) autoFollow.cancel()
+            externalMonitoringActive = false
+            return
+        }
+        externalMonitoringActive = true
+        val now = System.currentTimeMillis()
+        autoFollow.onAccessibilityEvent(event)
         status.edit()
             .putLong(ShouterState.LAST_SCAN, now)
             .putLong(ShouterState.SCAN_COUNT, status.getLong(ShouterState.SCAN_COUNT, 0L) + 1L)
             .putString(ShouterState.LAST_EVENT_APP, packageName ?: "Unknown")
             .apply()
-        if (!isShouterEnabled()) return
         windows.orEmpty().forEach { window ->
             try {
                 inspectWindow(window)

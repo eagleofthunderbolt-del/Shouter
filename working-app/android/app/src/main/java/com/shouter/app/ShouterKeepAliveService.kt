@@ -75,9 +75,12 @@ class ShouterKeepAliveService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun isMonitoringEnabled(): Boolean =
-        getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE)
-            .getBoolean(ShouterState.SHOUTER_ENABLED, true)
+    private fun isMonitoringEnabled(): Boolean {
+        val prefs = getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE)
+        if (!prefs.getBoolean(ShouterState.SHOUTER_ENABLED, true)) return false
+        return AppPluginRegistry.isInternalMonitoringEnabled(this) ||
+            AppPluginRegistry.hasEnabledExternalPlugins(this)
+    }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -140,7 +143,9 @@ class ShouterKeepAliveService : Service() {
             val enabled = appContext.getSharedPreferences(
                 ShouterState.PREFS,
                 Context.MODE_PRIVATE
-            ).getBoolean(ShouterState.SHOUTER_ENABLED, true)
+            ).getBoolean(ShouterState.SHOUTER_ENABLED, true) &&
+                (AppPluginRegistry.isInternalMonitoringEnabled(appContext) ||
+                    AppPluginRegistry.hasEnabledExternalPlugins(appContext))
 
             val serviceIntent = Intent(appContext, ShouterKeepAliveService::class.java)
             if (enabled) {

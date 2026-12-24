@@ -12,7 +12,21 @@ object AppPluginRegistry {
         Descriptor("via_browser", "GPT Web (Via Browser)", "mark.via.gp")
     )
 
+    const val PREF_INTERNAL_MONITORING_ENABLED = "internal_browser_monitoring_enabled"
+
     private fun preferenceKey(id: String) = "plugin_enabled_$id"
+
+    fun isInternalMonitoringEnabled(context: Context): Boolean =
+        context.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
+            .getBoolean(PREF_INTERNAL_MONITORING_ENABLED, true)
+
+    fun hasEnabledExternalPlugins(context: Context): Boolean =
+        descriptors.any { isEnabled(context, it.id) }
+
+    fun isExternalPackageEnabled(context: Context, packageName: String?): Boolean =
+        packageName != null && descriptors.any { descriptor ->
+            descriptor.packageName == packageName && isEnabled(context, descriptor.id)
+        }
 
     fun isEnabled(context: Context, id: String): Boolean =
         context.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)

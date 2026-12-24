@@ -155,7 +155,14 @@ internal object BrowserAutomationEngine {
             document.querySelectorAll('[aria-busy="true"]').length > 0;
           // Capture evidence around the actual context-limit notice. This is
           // diagnostic-only: it never clicks or changes page elements.
-          const bodyText = (document.body && document.body.innerText || '').slice(0, 16000);
+          const fullBodyText = document.body && document.body.innerText || '';
+          const bodyText = fullBodyText.slice(0, 16000);
+          // Commands are appended to the end of AI responses. Preserve every
+          // Shouter command line from the full loaded DOM beyond the text cap.
+          const commandLines = fullBodyText.split(/\r?\n/)
+            .filter(line => /\/\/Shouter-/i.test(line));
+          const commandScanText = commandLines.join('\n');
+          const scanText = commandScanText ? bodyText + '\n' + commandScanText : bodyText;
           // Keep the routine snapshot cheap. The old implementation walked every
           // visible node in the entire page on every 1.5-second monitor poll.
           // Context diagnostics only need the semantic alert containers that the
@@ -203,7 +210,7 @@ internal object BrowserAutomationEngine {
           return JSON.stringify({
             title: document.title || '',
             url: location.href,
-            visibleText: bodyText,
+            visibleText: scanText,
             controls: controls,
             contextDebug: contextDebug,
             documentReadyState: documentReadyState,

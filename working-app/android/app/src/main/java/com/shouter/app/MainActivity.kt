@@ -233,6 +233,7 @@ class MainActivity : Activity() {
             if (index > 0) addDivider(appsCard)
             appsCard.addView(makeSwitch(item.first, item.third) { checked ->
                 AppPluginRegistry.setEnabled(this@MainActivity, item.second, checked)
+                ShouterKeepAliveService.sync(this@MainActivity)
                 Toast.makeText(
                     this@MainActivity,
                     item.first + if (checked) " enabled." else " disabled.",
@@ -241,6 +242,28 @@ class MainActivity : Activity() {
             })
         }
         addCard(page, appsCard)
+
+        val internalMonitoringCard = makeCard()
+        addSectionHeader(
+            internalMonitoringCard,
+            "Internal browser monitoring",
+            "Controls command monitoring inside Shouter's own browser workspace. External app plugins above are independent."
+        )
+        internalMonitoringCard.addView(makeSwitch(
+            "Monitor internal browser profiles",
+            AppPluginRegistry.isInternalMonitoringEnabled(this)
+        ) { checked ->
+            getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE).edit()
+                .putBoolean(AppPluginRegistry.PREF_INTERNAL_MONITORING_ENABLED, checked)
+                .apply()
+            ShouterKeepAliveService.sync(this@MainActivity)
+            Toast.makeText(
+                this@MainActivity,
+                if (checked) "Internal browser monitoring is on." else "Internal browser monitoring is off.",
+                Toast.LENGTH_SHORT
+            ).show()
+        })
+        addCard(page, internalMonitoringCard)
 
         val toolsCard = makeCard()
         addSectionHeader(
