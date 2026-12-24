@@ -103,6 +103,15 @@ internal object BrowserProfileRepository {
     }
 
     /**
+     * Flush the latest navigation state before the workspace goes into the
+     * background or its Activity is destroyed. This is intentionally separate
+     * from the non-blocking page callbacks above.
+     */
+    fun saveLastUrlDurably(context: Context, id: String, url: String): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(URL_PREFIX + id, url.take(4096)).commit()
+
+    /**
      * Removes the profile from Shouter immediately. WebKit data deletion is best-effort:
      * a live renderer must never prevent the user's explicit Remove action.
      */

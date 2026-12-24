@@ -97,7 +97,7 @@ class BrowserWorkspaceActivity : Activity() {
         )
         ShouterKeepAliveService.sync(this)
         activeWorkspace = java.lang.ref.WeakReference(this)
-        recordProcessStart()
+        val processRestarted = recordProcessStart()
         resolveColors()
         if (!BrowserProfileRepository.supportsIsolatedProfiles()) {
             AlertDialog.Builder(this)
@@ -128,6 +128,17 @@ class BrowserWorkspaceActivity : Activity() {
         returnToManager = intent.getBooleanExtra(EXTRA_RETURN_TO_MANAGER, false)
         val initialId = intent.getStringExtra(EXTRA_PROFILE_ID)
         val requested = (restoreIds + listOfNotNull(initialId)).distinct()
+        if (processRestarted) {
+            restoreIds.forEach { id ->
+                panels[id]?.let { panel ->
+                    InternalBrowserDiagnostics.record(
+                        this, id, "PROCESS_RECOVERY_SCHEDULED",
+                        "pid=${android.os.Process.myPid()} savedUrlHost=${browserHost(panel.profile.lastUrl)}; " +
+                            "recreating the expanded WebView and resuming full page inspection"
+                    )
+                }
+            }
+        }
         requested.forEach { id ->
             panels[id]?.let(::expandPanel)
         }
@@ -978,14 +989,20 @@ class BrowserWorkspaceActivity : Activity() {
         getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE)
             .edit()
             .putString(STATE_EXPANDED_PREF, ids.distinct().joinToString(","))
-            .apply()
+            .commit()
     }
 
     private fun savePanel(panel: Panel) {
         val current = panel.webView?.url
         val entered = panel.address?.text?.toString()?.trim()
         val url = current?.takeIf(String::isNotBlank) ?: entered
-        if (!url.isNullOrBlank()) BrowserProfileRepository.saveLastUrl(this, panel.profile.id, url)
+        if (!url.isNullOrBlank() &&
+            !BrowserProfileRepository.saveLastUrlDurably(this, panel.profile.id, url)) {
+            InternalBrowserDiagnostics.record(
+                this, panel.profile.id, "PAGE_STATE_PERSIST_FAILED",
+                "Could not synchronously persist the last browser URL"
+            )
+        }
         // Do not call WebViewCompat.getProfile() here. ProfileStore.deleteProfile()
         // rejects profiles explicitly loaded through getProfile/getOrCreateProfile.
         // WebView's profile storage remains provider-managed as the WebView is destroyed.
@@ -1245,17 +1262,21 @@ class BrowserWorkspaceActivity : Activity() {
         inputMethod.hideSoftInputFromWindow(webView.windowToken, 0)
     }
 
-    private fun recordProcessStart() {
+    private fun recordProcessStart(): Boolean {
         val prefs = getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE)
         val currentPid = android.os.Process.myPid()
         val previousPid = prefs.getInt(STATE_PROCESS_PID, -1)
-        if (previousPid > 0 && previousPid != currentPid) {
+        val restarted = previousPid > 0 && previousPid != currentPid
+        if (restarted) {
             val detail = "previousPid=$previousPid currentPid=$currentPid; process restarted, cause not determined"
             BrowserProfileRepository.profiles(this).forEach { profile ->
                 InternalBrowserDiagnostics.record(this, profile.id, "PROCESS_RESTART", detail)
             }
         }
-        prefs.edit().putInt(STATE_PROCESS_PID, currentPid).apply()
+        // Commit the PID marker before rebuilding pages so another process death
+        // cannot leave an older PID looking like the current process.
+        prefs.edit().putInt(STATE_PROCESS_PID, currentPid).commit()
+        return restarted
     }
 
     private fun recordMemoryPressure(stage: String, level: Int?) {
@@ -1394,6 +1415,9 @@ class BrowserWorkspaceActivity : Activity() {
         // Do not stop the page or its command monitor when another Shouter
         // Activity is shown. Keeping this Activity in the task back stack keeps
         // the same WebView document, JavaScript state and current conversation.
+        // Flush the open-panel list and current URLs before Android can reclaim
+        // this process while it is in the background.
+        persistExpandedPanels()
         expandedOrder.toList().forEach { id ->
             panels[id]?.let { panel ->
                 savePanel(panel)
