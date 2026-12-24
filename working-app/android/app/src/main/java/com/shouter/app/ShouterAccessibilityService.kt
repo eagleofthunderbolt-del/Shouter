@@ -27,6 +27,7 @@ class ShouterAccessibilityService : AccessibilityService() {
     private val duplicateLoggedIds = mutableSetOf<String>()
     private val pendingRecoveryCommands = mutableMapOf<String, MutableList<ShouterCommand>>()
     private val autoFollow = AutoFollowController(this)
+    private var externalMonitoringActive = false
     private val status by lazy { getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE) }
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -43,9 +44,11 @@ class ShouterAccessibilityService : AccessibilityService() {
         val packageName = event?.packageName?.toString()
         if (!isShouterEnabled() ||
             !AppPluginRegistry.isExternalPackageEnabled(this, packageName)) {
-            autoFollow.cancel()
+            if (externalMonitoringActive) autoFollow.cancel()
+            externalMonitoringActive = false
             return
         }
+        externalMonitoringActive = true
         val now = System.currentTimeMillis()
         autoFollow.onAccessibilityEvent(event)
         status.edit()
