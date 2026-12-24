@@ -87,10 +87,8 @@ class OwnerNotificationMigrationTest {
         val proceeded = runNotificationMigrationGate(
             currentlyReady = false,
             migrate = { false },
-            onReady = { rootInspections++ }
-        ) {
-            readyCallbacks++
-        }
+            onReady = { rootInspections++; readyCallbacks++ }
+        )
 
         assertFalse(proceeded)
         assertEquals(0, rootInspections)
