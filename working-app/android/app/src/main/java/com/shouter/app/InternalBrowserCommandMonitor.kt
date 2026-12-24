@@ -26,6 +26,19 @@ internal fun internalBrowserPollIntervalMs(idlePollStreak: Int, backgrounded: Bo
 }
 
 /**
+ * A saved composer submission remains retryable even if its command comment is no
+ * longer present in the page snapshot. Do not retry while another attempt is
+ * active, after confirmation, or before its backoff expires.
+ */
+internal fun internalBrowserPendingSendRetryDue(
+    hasPendingSend: Boolean,
+    handled: Boolean,
+    inFlight: Boolean,
+    retryAtMs: Long,
+    nowMs: Long
+): Boolean = hasPendingSend && !handled && !inFlight && retryAtMs <= nowMs
+
+/**
  * Watches the page DOM, not Android accessibility events, for Shouter commands.
  * UUIDs are reserved while an action is running and committed only after success,
  * so a failed composer/send attempt can be retried by a later poll.
@@ -163,7 +176,7 @@ internal class InternalBrowserCommandMonitor(
                     }
                     val stableNewConversation = continuationUrlDetected &&
                         contextRecoveryStableUrlChecks >= 2 &&
-                        page.documentReadyState == "complete" && !page.pageBusy
+                        page.documentReadyState == "complete"
                     if (contextRecoveryStartedAt != 0L && stableNewConversation) {
                         if (!contextRecoveryBannerConfirmed) {
                             record(
@@ -388,7 +401,16 @@ internal class InternalBrowserCommandMonitor(
                             publishStatus("New Chat recovery could not be confirmed. No command was sent.")
                         }
                     } else {
-                        val command = queuedContextCommands.firstOrNull { candidate ->
+                        val retryablePendingSend = activeCommand?.takeIf { candidate ->
+                            internalBrowserPendingSendRetryDue(
+                                hasPendingSend = pendingSendUrl(candidate.id) != null,
+                                handled = isHandled(candidate.id),
+                                inFlight = isInFlight(candidate.id),
+                                retryAtMs = retryAfter(candidate.id),
+                                nowMs = now
+                            )
+                        }
+                        val command = retryablePendingSend ?: queuedContextCommands.firstOrNull { candidate ->
                             !isHandledOrInFlight(candidate.id) && retryAfter(candidate.id) <= now
                         } ?: parsed.firstOrNull { candidate ->
                             !isHandledOrInFlight(candidate.id) &&

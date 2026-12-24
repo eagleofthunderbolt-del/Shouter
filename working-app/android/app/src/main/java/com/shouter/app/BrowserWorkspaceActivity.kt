@@ -1259,12 +1259,14 @@ class BrowserWorkspaceActivity : Activity() {
     }
 
     private fun recordMemoryPressure(stage: String, level: Int?) {
+        val livePanels = panels.values.filter { it.webView != null }
         ShouterMemoryPressureManager.handle(
             context = this,
             stage = stage,
             level = level,
-            webViews = panels.values.mapNotNull { it.webView },
-            profileIds = BrowserProfileRepository.profiles(this).map { it.id }
+            webViews = livePanels.mapNotNull { it.webView },
+            profileIds = BrowserProfileRepository.profiles(this).map { it.id },
+            webViewProfileIds = livePanels.map { it.profile.id }
         )
     }
 
