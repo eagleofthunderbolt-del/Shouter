@@ -37,7 +37,7 @@ class DeveloperInterfaceTest {
         val browserId = args.getString("browser_id")
             ?.takeIf { it.matches(Regex("[A-Za-z0-9._-]{1,64}")) } ?: "instrumentation"
         val command = ShouterDeveloperProtocol.Command.fromWireName(commandName)
-        val (status, data) = if (command == null) {
+        val (status, diagnosticData) = if (command == null) {
             ShouterDeveloperProtocol.Status.UNKNOWN to mapOf("reason" to "Unsupported developer command")
         } else {
             ShouterDeveloperDiagnostics.inspect(context, browserId, fixturePage(), command)
@@ -46,7 +46,7 @@ class DeveloperInterfaceTest {
                 requestId = requestId,
                 commandName = commandName,
                 status = status,
-                data = data,
+                data = diagnosticData,
                 evidenceSource = "android_instrumentation_fixture"
             )
         val result = JSONObject(responseJson)
