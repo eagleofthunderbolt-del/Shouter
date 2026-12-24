@@ -23,7 +23,7 @@ internal object InternalBrowserRateLimitCoordinator {
             (normalized.contains("try again in") && normalized.contains("minute")) ||
             (normalized.contains("rate limit") && normalized.contains("try again"))
         if (!isNotice) return null
-        val match = Regex("""(\\d+)\\s*(?:minutes?|mins?)""", RegexOption.IGNORE_CASE).find(text)
+        val match = Regex("""(\d+)\s*(?:minutes?|mins?)""", RegexOption.IGNORE_CASE).find(text)
         return match?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 24 * 60) ?: 1
     }
 
