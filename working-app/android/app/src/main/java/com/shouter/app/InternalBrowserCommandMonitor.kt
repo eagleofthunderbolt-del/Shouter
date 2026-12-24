@@ -887,18 +887,8 @@ internal class InternalBrowserCommandMonitor(
                 normalizeLabel(control.label + " " + control.placeholder).contains("new chat")
         }
 
-    private fun isRateLimitNotice(text: String): Boolean {
-        val normalized = normalizeLabel(text)
-        return normalized.contains("quick check to keep chatgpt reliable") ||
-            (normalized.contains("try again in") && normalized.contains("minute")) ||
-            (normalized.contains("rate limit") && normalized.contains("try again"))
-    }
-
-    private fun parseRateLimitMinutes(text: String): Int? {
-        if (!isRateLimitNotice(text)) return null
-        val match = Regex("""(\d+)\s*(?:minutes?|mins?)""", RegexOption.IGNORE_CASE).find(text)
-        return match?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 24 * 60) ?: 1
-    }
+    private fun parseRateLimitMinutes(text: String): Int? =
+        InternalBrowserRateLimitCoordinator.parseRetryMinutes(text)
 
     private fun isContextLimitNotice(text: String): Boolean {
         val normalized = normalizeLabel(text)
