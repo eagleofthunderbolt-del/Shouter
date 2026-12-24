@@ -38,7 +38,7 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
                 "SELECT (SELECT COUNT(*) FROM response_reservations) + (SELECT COUNT(*) FROM command_reservations)",
                 null
             ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
-            if (retainedCount >= MAX_LEDGER_ENTRIES) {
+            if (retainedCount > MAX_LEDGER_ENTRIES) {
                 return ProcessingResult.CapacityExceeded(MAX_LEDGER_ENTRIES)
             }
 
