@@ -10,6 +10,20 @@ import android.os.Looper
 import android.webkit.WebView
 
 /**
+ * Backs off routine idle DOM inspections without slowing command or recovery work.
+ * Foreground idle intervals grow from 1.5s to 5s; background remains 5s.
+ */
+internal fun internalBrowserPollIntervalMs(idlePollStreak: Int, backgrounded: Boolean): Long {
+    if (backgrounded) return 5_000L
+    return when (idlePollStreak.coerceAtLeast(0)) {
+        in 0..2 -> 1_500L
+        in 3..5 -> 2_500L
+        in 6..9 -> 4_000L
+        else -> 5_000L
+    }
+}
+
+/**
  * Watches the page DOM, not Android accessibility events, for Shouter commands.
  * UUIDs are reserved while an action is running and committed only after success,
  * so a failed composer/send attempt can be retried by a later poll.
@@ -24,6 +38,7 @@ internal class InternalBrowserCommandMonitor(
     private val prefs = context.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
     private var active = false
     private var pollCount = 0
+    private var idlePollStreak = 0
     private var lastCommandAuditSignature = ""
     private var lastObservedConversationId = ""
     private var contextRecoveryStartedAt = 0L
@@ -60,7 +75,8 @@ internal class InternalBrowserCommandMonitor(
                 if (inspectionToken != inspectionSequence) return@inspect
                 inspectionInFlight = false
                 if (!active) return@inspect
-                if (page != null && isShouterControlConversation(page.url) &&
+                var pageRequiresFastPolling = page == null
+            if (page != null && isShouterControlConversation(page.url) &&
                     contextRecoveryStartedAt == 0L &&
                     activeCommand?.let { pendingSendUrl(it.id) != null } != true &&
                     !isContextLimitNotice(page.visibleText) && !hasContextPanelNewChat(page)) {
@@ -113,6 +129,16 @@ internal class InternalBrowserCommandMonitor(
                         .distinctBy { it.id }
                         .toList()
                     val now = System.currentTimeMillis()
+                    val actionableCommandPresent = parsed.any { candidate ->
+                        !isHandledOrInFlight(candidate.id)
+                    }
+                    val activeCommandNeedsFastPolling = activeCommand?.let { command ->
+                        isInFlight(command.id) || pendingSendUrl(command.id) != null
+                    } == true
+                    pageRequiresFastPolling = actionableCommandPresent ||
+                        contextRecoveryStartedAt != 0L || pendingContextCommand != null ||
+                        isContextLimitNotice(page.visibleText) || hasContextPanelNewChat(page) ||
+                        activeCommandNeedsFastPolling
                     val continuationBannerDetected = isContinuationBanner(page.visibleText)
                     val continuationUrlDetected = contextRecoveryStartedAt != 0L &&
                         isChatGPTNewConversationTransition(contextRecoveryOriginUrl, page.url)
@@ -340,6 +366,11 @@ internal class InternalBrowserCommandMonitor(
                         }
                     }
                 }
+                if (pageRequiresFastPolling) {
+                    idlePollStreak = 0
+                } else {
+                    idlePollStreak = (idlePollStreak + 1).coerceAtMost(10)
+                }
                 if (active) handler.postDelayed(pollRunnable, currentPollIntervalMs())
             }
         }
@@ -351,6 +382,7 @@ internal class InternalBrowserCommandMonitor(
         inspectionSequence += 1
         inspectionInFlight = false
         pollCount = 0
+        idlePollStreak = 0
         record("MONITOR", "Started · URL=${safeUrl(webView.url.orEmpty())}")
         handler.removeCallbacks(pollRunnable)
         handler.post(pollRunnable)
@@ -362,7 +394,7 @@ internal class InternalBrowserCommandMonitor(
         record(
             "MONITOR_POLL_MODE",
             if (value) "Background polling interval=${BACKGROUND_POLL_INTERVAL_MS}ms"
-            else "Foreground polling interval=${POLL_INTERVAL_MS}ms"
+            else "Adaptive foreground polling interval=${POLL_INTERVAL_MS}-${MAX_POLL_INTERVAL_MS}ms"
         )
         handler.removeCallbacks(pollRunnable)
         if (active && !inspectionInFlight) {
@@ -379,7 +411,7 @@ internal class InternalBrowserCommandMonitor(
     }
 
     private fun currentPollIntervalMs(): Long =
-        if (backgrounded) BACKGROUND_POLL_INTERVAL_MS else POLL_INTERVAL_MS
+        internalBrowserPollIntervalMs(idlePollStreak, backgrounded)
 
     private fun handle(command: ShouterCommand, page: BrowserPageModel, afterContextRecovery: Boolean = false) {
         if (!reserve(command.id)) {
@@ -1029,6 +1061,7 @@ internal class InternalBrowserCommandMonitor(
         const val CONTEXT_REPLAY_TEXT_PREFIX = "internal_browser_context_replay_text_"
         const val CONTEXT_REPLAY_RETRY_ATTEMPTS = 2
         const val POLL_INTERVAL_MS = 1_500L
+        const val MAX_POLL_INTERVAL_MS = 5_000L
         const val BACKGROUND_POLL_INTERVAL_MS = 5_000L
         const val SCAN_LOG_EVERY = 10
         const val SEND_REFRESH_DELAY_MS = 700L
