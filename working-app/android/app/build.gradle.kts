@@ -66,4 +66,5 @@ dependencies {
     implementation(project(":plugin-gpt-android"))
     implementation(project(":plugin-gpt-web"))
     implementation(project(":plugin-via-browser"))
+    testImplementation("junit:junit:4.13.2")
 }
