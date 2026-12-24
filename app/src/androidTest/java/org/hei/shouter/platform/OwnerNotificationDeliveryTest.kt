@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -67,7 +68,7 @@ class OwnerNotificationDeliveryTest {
         assertTrue(visibleText.all { it in allowedVisibleText })
     }
     @Test
-    fun clearsLegacyPayloadNotificationOnceAndPreservesLaterGenericAlert() {
+    fun packageUpdateReceiverClearsLegacyPayloadOnceAndPreservesLaterGenericAlert() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -112,6 +113,10 @@ class OwnerNotificationDeliveryTest {
             manager.notify(OwnerNotificationDelivery.NOTIFICATION_ID, legacy)
             assertTrue(manager.activeNotifications.any { it.id == OwnerNotificationDelivery.NOTIFICATION_ID })
 
+            ShouterPackageUpdatedReceiver().onReceive(
+                context,
+                Intent(Intent.ACTION_MY_PACKAGE_REPLACED)
+            )
             val firstAdapter = OwnerNotificationDelivery(context)
             assertTrue(firstAdapter.clearLegacyPayloadNotificationOnce())
             assertTrue(manager.activeNotifications.none { it.id == OwnerNotificationDelivery.NOTIFICATION_ID })
