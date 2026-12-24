@@ -34,12 +34,12 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
 
             // Bound durable work in the same transaction as reservation and request creation.
             // If full, returning without marking the transaction successful rolls back the reservation.
-            val activeCount = db.rawQuery(
-                "SELECT COUNT(*) FROM local_requests WHERE state IN (?, ?)",
-                arrayOf(RequestState.PENDING.name, RequestState.UNCERTAIN.name)
+            val retainedCount = db.rawQuery(
+                "SELECT COUNT(*) FROM local_requests",
+                null
             ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
-            if (activeCount >= MAX_ACTIVE_REQUESTS) {
-                return ProcessingResult.CapacityExceeded(MAX_ACTIVE_REQUESTS)
+            if (retainedCount >= MAX_LEDGER_ENTRIES) {
+                return ProcessingResult.CapacityExceeded(MAX_LEDGER_ENTRIES)
             }
 
             val requestType = when (event.type) {
@@ -241,6 +241,6 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
     companion object {
         const val DATABASE_NAME = "shouter-ledger.db"
         const val DATABASE_VERSION = 4
-        const val MAX_ACTIVE_REQUESTS = 256
+        const val MAX_LEDGER_ENTRIES = 10_000
     }
 }
