@@ -53,6 +53,10 @@ internal class InternalBrowserCommandMonitor(
     private var contextRecoveryOriginUrl = ""
     private var lastRecoveryReadinessLogged = ""
     private var pendingContextCommand: ShouterCommand? = null
+    private val queuedContextCommands = mutableListOf<ShouterCommand>()
+    private var contextRecoveryCandidateUrl = ""
+    private var contextRecoveryStableUrlChecks = 0
+    private var contextRecoveryNeedsCompaction = false
     private var activeCommand: ShouterCommand? = null
     private var backgrounded = false
     private var inspectionInFlight = false
@@ -146,12 +150,25 @@ internal class InternalBrowserCommandMonitor(
                     val continuationBannerDetected = isContinuationBanner(page.visibleText)
                     val continuationUrlDetected = contextRecoveryStartedAt != 0L &&
                         isChatGPTNewConversationTransition(contextRecoveryOriginUrl, page.url)
-                    if (contextRecoveryStartedAt != 0L &&
-                        (continuationBannerDetected || continuationUrlDetected)) {
-                        if (!contextRecoveryBannerConfirmed && continuationUrlDetected && !continuationBannerDetected) {
+                    if (contextRecoveryStartedAt != 0L && continuationUrlDetected) {
+                        if (contextRecoveryCandidateUrl == page.url) {
+                            contextRecoveryStableUrlChecks += 1
+                        } else {
+                            contextRecoveryCandidateUrl = page.url
+                            contextRecoveryStableUrlChecks = 1
+                        }
+                    } else {
+                        contextRecoveryCandidateUrl = ""
+                        contextRecoveryStableUrlChecks = 0
+                    }
+                    val stableNewConversation = continuationUrlDetected &&
+                        contextRecoveryStableUrlChecks >= 2 &&
+                        page.documentReadyState == "complete" && !page.pageBusy
+                    if (contextRecoveryStartedAt != 0L && stableNewConversation) {
+                        if (!contextRecoveryBannerConfirmed) {
                             record(
                                 "CONTEXT",
-                                "New Chat confirmed by ChatGPT conversation URL transition even though the continuation banner was not exposed · from=${safeUrl(contextRecoveryOriginUrl)} · to=${safeUrl(page.url)}"
+                                "New Chat confirmed by stable ChatGPT conversation URL transition · bannerSeen=$continuationBannerDetected · checks=$contextRecoveryStableUrlChecks · from=${safeUrl(contextRecoveryOriginUrl)} · to=${safeUrl(page.url)}"
                             )
                         }
                         contextRecoveryBannerConfirmed = true
@@ -180,10 +197,21 @@ internal class InternalBrowserCommandMonitor(
                                     ) && !contextReplayStarted(candidate.id)
                                 unfinished || completedButReplayable
                             }
-                            pendingContextCommand = resumableActiveCommand
-                                ?: parsed.firstOrNull { candidate ->
-                                    !isHandledOrInFlight(candidate.id)
+                            val contextCandidates = buildList {
+                                resumableActiveCommand?.let { add(it) }
+                                parsed.filter { candidate ->
+                                    !isHandledOrInFlight(candidate.id) &&
+                                        none { queued -> queued.id == candidate.id }
+                                }.forEach { add(it) }
+                            }
+                            contextCandidates.forEach { candidate ->
+                                if (queuedContextCommands.none { it.id == candidate.id }) {
+                                    queuedContextCommands.add(candidate)
                                 }
+                            }
+                            pendingContextCommand = queuedContextCommands.firstOrNull { candidate ->
+                                !isHandled(candidate.id) || candidate.id == resumableActiveCommand?.id
+                            } ?: resumableActiveCommand
                             if (pendingContextCommand == null) {
                                 activeCommand?.takeIf { isHandled(it.id) }?.let { completed ->
                                     record(
@@ -224,6 +252,9 @@ internal class InternalBrowserCommandMonitor(
                             } else {
                                 contextRecoveryStartedAt = now
                                 contextRecoveryBannerConfirmed = false
+                                contextRecoveryCandidateUrl = ""
+                                contextRecoveryStableUrlChecks = 0
+                                contextRecoveryNeedsCompaction = true
                                 contextRecoveryOriginUrl = page.url
                                 lastRecoveryReadinessLogged = ""
                                 record("CONTEXT", "Context limit detected; clicking the explicitly labelled New Chat button")
@@ -268,7 +299,10 @@ internal class InternalBrowserCommandMonitor(
                         if (continuationBannerConfirmed) {
                             val pending = pendingContextCommand
                             if (pending == null) {
-                                compactProfileUuidStorageAfterNewChat(activeCommand?.id.orEmpty())
+                                if (queuedContextCommands.isEmpty() && activeCommand?.let { isHandled(it.id) } == true) {
+                                    compactProfileUuidStorageAfterNewChat(activeCommand?.id.orEmpty())
+                                    contextRecoveryNeedsCompaction = false
+                                }
                                 record(
                                     "CONTEXT",
                                     "New Chat transition confirmed; active UUID=${activeCommand?.id ?: "none"} was already submitted or no command needs replay. No duplicate insertion."
@@ -315,7 +349,6 @@ internal class InternalBrowserCommandMonitor(
                                             "CONTEXT",
                                             "New Chat transition confirmed; resuming original UUID=${pending.id} · URL=${safeUrl(page.url)} · documentReady=${page.documentReadyState} · pageBusy=${page.pageBusy}"
                                         )
-                                        compactProfileUuidStorageAfterNewChat(pending.id)
                                         record("COMPOSER_READINESS", "Post-recovery composer ready · URL=${safeUrl(page.url)} · $readiness\n${page.composerAudit}".take(4200))
                                         contextRecoveryStartedAt = 0L
                                         contextRecoveryBannerConfirmed = false
@@ -355,14 +388,27 @@ internal class InternalBrowserCommandMonitor(
                             publishStatus("New Chat recovery could not be confirmed. No command was sent.")
                         }
                     } else {
-                        val command = parsed.firstOrNull { candidate ->
+                        val command = queuedContextCommands.firstOrNull { candidate ->
+                            !isHandledOrInFlight(candidate.id) && retryAfter(candidate.id) <= now
+                        } ?: parsed.firstOrNull { candidate ->
                             !isHandledOrInFlight(candidate.id) &&
                                 retryAfter(candidate.id) <= now
                         }
                         if (command != null) {
                             lastDispatchWaitSignature = ""
-                            record("DETECTED", "${command.type} UUID=${command.id} URL=${safeUrl(page.url)}")
-                            handle(command, page)
+                            if (activeCommand?.let { previous ->
+                                    previous.id != command.id &&
+                                        (isInFlight(previous.id) || pendingSendUrl(previous.id) != null ||
+                                            pendingContextCommand?.id == previous.id || contextRecoveryStartedAt != 0L)
+                                } == true) {
+                                record(
+                                    "COMMAND_SERIALIZE_WAIT",
+                                    "UUID=${command.id} held behind active recovery UUID=${activeCommand?.id}; profile=$browserId"
+                                )
+                            } else {
+                                record("DETECTED", "${command.type} UUID=${command.id} URL=${safeUrl(page.url)}")
+                                handle(command, page)
+                            }
                         } else {
                             val dispatchWaits = parsed.mapNotNull { candidate ->
                                 val reason = when {
@@ -445,6 +491,16 @@ internal class InternalBrowserCommandMonitor(
         internalBrowserPollIntervalMs(idlePollStreak, backgrounded)
 
     private fun handle(command: ShouterCommand, page: BrowserPageModel, afterContextRecovery: Boolean = false) {
+        val previousCommand = activeCommand
+        if (previousCommand != null && previousCommand.id != command.id &&
+            (isInFlight(previousCommand.id) || pendingSendUrl(previousCommand.id) != null ||
+                pendingContextCommand?.id == previousCommand.id || contextRecoveryStartedAt != 0L)) {
+            record(
+                "COMMAND_SERIALIZE_WAIT",
+                "UUID=${command.id} held behind active recovery UUID=${previousCommand.id}; profile=$browserId"
+            )
+            return
+        }
         if (!reserve(command.id)) {
             val handledTimestamp = handledAt(command.id)
             val inFlightTimestamp = inFlightAt(command.id)
@@ -606,10 +662,18 @@ internal class InternalBrowserCommandMonitor(
             val contextNoticeDetected = isContextLimitNotice(refreshed.visibleText)
             val contextPanelDetected = hasContextPanelNewChat(refreshed)
             if (contextNoticeDetected || contextPanelDetected) {
+                activeCommand?.takeIf { it.id == commandId }?.let { active ->
+                    if (queuedContextCommands.none { it.id == active.id }) queuedContextCommands.add(0, active)
+                }
+                refreshed.visibleText.lineSequence()
+                    .mapNotNull(CommandParser::parse)
+                    .distinctBy { it.id }
+                    .filterNot { isHandled(it.id) }
+                    .forEach { candidate ->
+                        if (queuedContextCommands.none { it.id == candidate.id }) queuedContextCommands.add(candidate)
+                    }
                 pendingContextCommand = activeCommand?.takeIf { it.id == commandId }
-                    ?: refreshed.visibleText.lineSequence()
-                        .mapNotNull(CommandParser::parse)
-                        .firstOrNull { it.id == commandId }
+                    ?: queuedContextCommands.firstOrNull { it.id == commandId }
                 rememberContextReplayText(commandId, pendingSendText(commandId).orEmpty())
                 clearPendingSend(commandId)
                 record(
@@ -1026,6 +1090,13 @@ internal class InternalBrowserCommandMonitor(
             )
             .putString(internalBrowserProfileStateKey(HANDLED_IDS_KEY, browserId), handled.takeLast(MAX_REMEMBERED_IDS).joinToString("\n"))
             .apply()
+        if (succeeded) {
+            queuedContextCommands.removeAll { it.id == id }
+            if (contextRecoveryNeedsCompaction && queuedContextCommands.isEmpty()) {
+                compactProfileUuidStorageAfterNewChat(id)
+                contextRecoveryNeedsCompaction = false
+            }
+        }
     }
 
     private fun notifyOwnerOnce(id: String, message: String) {
