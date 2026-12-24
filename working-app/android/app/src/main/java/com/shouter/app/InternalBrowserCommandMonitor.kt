@@ -15,6 +15,19 @@ import android.webkit.WebView
  */
 internal fun internalBrowserProfileStateKey(key: String, browserId: String): String = "${key}_${browserId}"
 
+internal data class InternalBrowserNotificationIdentity(val tag: String, val id: Int)
+
+internal fun internalBrowserNotificationIdentity(
+    browserId: String,
+    commandId: String
+): InternalBrowserNotificationIdentity = InternalBrowserNotificationIdentity(
+    // Preserve the full UUID pair. String.hashCode() is not collision-free.
+    tag = "shouter_internal_browser:${browserId.lowercase()}:${commandId.lowercase()}",
+    id = 0
+)
+
+internal fun internalBrowserNotificationBody(): String = "A Shouter event is ready for review."
+
 /**
  * Legacy command state was global before browser-profile isolation. Preserve
  * those old identities as a read-only global quarantine after upgrade; new
@@ -492,11 +505,11 @@ internal class InternalBrowserCommandMonitor(
                 activateComposer(commandId = command.id, page = page, preferVisibleComposer = afterContextRecovery) { succeeded -> finishAttempt(command.id, succeeded) }
             }
             CommandType.NOTIFY_BUT_CONTINUE -> {
-                notifyOwnerOnce(command.id, command.message.orEmpty())
+                notifyOwnerOnce(command.id)
                 activateComposer(commandId = command.id, page = page) { succeeded -> finishAttempt(command.id, succeeded) }
             }
             CommandType.NOTIFY_OWNER -> {
-                notifyOwnerOnce(command.id, command.message.orEmpty())
+                notifyOwnerOnce(command.id)
                 prefs.edit().putBoolean(ShouterState.SHOUTER_ENABLED, false).apply()
                 finishAttempt(command.id, true)
                 publishStatus("Owner notified. Shouter automation is OFF.")
@@ -1058,7 +1071,7 @@ internal class InternalBrowserCommandMonitor(
             .apply()
     }
 
-    private fun notifyOwnerOnce(id: String, message: String) {
+    private fun notifyOwnerOnce(id: String) {
         val alreadyNotified = synchronized(HANDLED_LOCK) {
             internalBrowserNotificationWasSent(
                 profileNotifiedIds = readIds(internalBrowserProfileStateKey(NOTIFIED_IDS_KEY, browserId)).toSet(),
@@ -1069,7 +1082,7 @@ internal class InternalBrowserCommandMonitor(
         if (alreadyNotified) return
         // Notification IDs are stable, so a process restart between notify and
         // persistence replaces the same notification rather than duplicating it.
-        notifyOwner(id, message)
+        notifyOwner(id)
         markNotified(id)
     }
 
@@ -1109,7 +1122,7 @@ internal class InternalBrowserCommandMonitor(
     }
 
 
-    private fun notifyOwner(commandId: String, message: String) {
+    private fun notifyOwner(commandId: String) {
         val channelId = "shouter_commands"
         val manager = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1121,12 +1134,13 @@ internal class InternalBrowserCommandMonitor(
         val notification = Notification.Builder(context, channelId)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("Shouter")
-            .setContentText(message)
+            .setContentText(internalBrowserNotificationBody())
             .setWhen(receivedAt)
             .setShowWhen(true)
             .setAutoCancel(true)
             .build()
-        manager.notify(commandId.hashCode(), notification)
+        val identity = internalBrowserNotificationIdentity(browserId, commandId)
+        manager.notify(identity.tag, identity.id, notification)
     }
 
     private fun publishStatus(message: String) {
