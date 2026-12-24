@@ -61,19 +61,15 @@ class OwnerNotificationDelivery(context: Context) {
      */
     fun clearLegacyPayloadNotificationOnce(): Boolean = synchronized(MIGRATION_LOCK) {
         val prefs = appContext.getSharedPreferences(MIGRATION_PREFS, Context.MODE_PRIVATE)
-        val alreadyCleared = runCatching {
-            prefs.getBoolean(KEY_LEGACY_PAYLOAD_NOTIFICATION_CLEARED, false)
-        }.getOrDefault(false)
-        if (alreadyCleared) return@synchronized true
-
-        try {
-            manager.cancel(NOTIFICATION_ID)
-            prefs.edit()
-                .putBoolean(KEY_LEGACY_PAYLOAD_NOTIFICATION_CLEARED, true)
-                .commit()
-        } catch (_: RuntimeException) {
-            false
-        }
+        clearLegacyPayloadNotificationOnce(
+            isMarked = { prefs.getBoolean(KEY_LEGACY_PAYLOAD_NOTIFICATION_CLEARED, false) },
+            cancelLegacy = { manager.cancel(NOTIFICATION_ID) },
+            persistMarker = {
+                prefs.edit()
+                    .putBoolean(KEY_LEGACY_PAYLOAD_NOTIFICATION_CLEARED, true)
+                    .commit()
+            }
+        )
     }
 
     private fun ensureChannel() {
@@ -93,5 +89,23 @@ class OwnerNotificationDelivery(context: Context) {
         internal const val MIGRATION_PREFS = "shouter_notification_migrations"
         internal const val KEY_LEGACY_PAYLOAD_NOTIFICATION_CLEARED = "legacy_payload_notification_cleared_v1"
         private val MIGRATION_LOCK = Any()
+    }
+}
+
+
+/** Testable production ordering for the one-time legacy notification migration. */
+internal fun clearLegacyPayloadNotificationOnce(
+    isMarked: () -> Boolean,
+    cancelLegacy: () -> Unit,
+    persistMarker: () -> Boolean
+): Boolean {
+    val alreadyCleared = runCatching { isMarked() }.getOrDefault(false)
+    if (alreadyCleared) return true
+
+    return try {
+        cancelLegacy()
+        persistMarker()
+    } catch (_: RuntimeException) {
+        false
     }
 }
