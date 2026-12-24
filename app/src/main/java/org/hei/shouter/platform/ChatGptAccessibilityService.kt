@@ -15,6 +15,7 @@ import org.hei.shouter.core.ConversationViewportSelector
 class ChatGptAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
     private lateinit var notifications: OwnerNotificationDelivery
+    private var notificationMigrationReady = false
     private val autoFollowController = AutoFollowController()
     private var pendingComposerInsertionFollow = false
     private var previousMessages: List<String>? = null
@@ -22,13 +23,20 @@ class ChatGptAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         preferences = ShouterRuntimePreferences(this).also { it.migrateLegacyStateIfNeeded() }
-        notifications = OwnerNotificationDelivery(this).also { it.clearLegacyPayloadNotificationOnce() }
+        notifications = OwnerNotificationDelivery(this)
+        notificationMigrationReady = notifications.clearLegacyPayloadNotificationOnce()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
         if (event.packageName?.toString() != CHATGPT_PACKAGE) return
-        if (!::preferences.isInitialized) return
+        if (!::preferences.isInitialized || !::notifications.isInitialized) return
+        // Do not inspect or act on conversation content while a legacy payload-bearing
+        // notification may still be active. Retry the idempotent migration on later events.
+        if (!notificationMigrationReady) {
+            notificationMigrationReady = notifications.clearLegacyPayloadNotificationOnce()
+            if (!notificationMigrationReady) return
+        }
         // Master OFF is a hard privacy boundary: do not acquire or inspect the window tree.
         if (!preferences.accessibilityDisclosureAccepted() || !preferences.masterEnabled()) {
             previousMessages = null
