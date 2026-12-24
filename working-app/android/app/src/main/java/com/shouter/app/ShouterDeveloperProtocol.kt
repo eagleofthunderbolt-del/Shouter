@@ -42,7 +42,8 @@ internal object ShouterDeveloperProtocol {
         Command.INSPECT_MEMORY -> if ((data["system_total_bytes"]?.toLongOrNull() ?: 0L) > 0L) Status.OK else Status.UNKNOWN
         Command.INSPECT_LOGS -> if (data["entry_count"] != null && data["chat_content_included"] == "false") Status.OK else Status.UNKNOWN
     }
-    /** Bounded canonical JSON envelope used by both unit and instrumentation paths. */
+
+    /** One bounded JSON envelope for unit and instrumentation paths. */
     fun responseJson(
         requestId: String,
         commandName: String,
@@ -60,29 +61,30 @@ internal object ShouterDeveloperProtocol {
         }
         val payload = buildString {
             append("{")
-            append("\\"schema_version\\":2,")
-            append("\\"request_id\\":").append(jsonString(requestId)).append(",")
-            append("\\"command\\":").append(jsonString(commandName)).append(",")
-            append("\\"captured_at\\":").append(jsonString(safeCapturedAt)).append(",")
-            append("\\"status\\":").append(jsonString(status.name)).append(",")
-            append("\\"evidence_source\\":").append(jsonString(safeEvidenceSource)).append(",")
-            append("\\"data\\":{")
+            append("\"schema_version\":2,")
+            append("\"request_id\":").append(jsonString(requestId)).append(",")
+            append("\"command\":").append(jsonString(commandName)).append(",")
+            append("\"captured_at\":").append(jsonString(safeCapturedAt)).append(",")
+            append("\"status\":").append(jsonString(status.name)).append(",")
+            append("\"evidence_source\":").append(jsonString(safeEvidenceSource)).append(",")
+            append("\"data\":{")
             safeData.entries.forEachIndexed { index, entry ->
                 if (index > 0) append(",")
                 append(jsonString(entry.key)).append(":").append(jsonString(entry.value))
             }
             append("}")
-            if (error != null) append(",\\"error\\":").append(jsonString(error.filterNot(Char::isISOControl).take(350)))
+            if (error != null) append(",\"error\":").append(jsonString(error.filterNot(Char::isISOControl).take(350)))
             append("}")
         }
-        return if (payload.length <= MAX_RESPONSE_CHARS) payload else {
-            "{\\"schema_version\\":2," +
-                "\\"request_id\\":${jsonString(requestId)}," +
-                "\\"command\\":${jsonString(commandName)}," +
-                "\\"captured_at\\":${jsonString(safeCapturedAt)}," +
-                "\\"status\\":\\"UNKNOWN\\"," +
-                "\\"evidence_source\\":${jsonString(safeEvidenceSource)}," +
-                "\\"data\\":{},\\"truncated\\":true}"
+        return if (payload.length <= MAX_RESPONSE_CHARS) payload else buildString {
+            append("{")
+            append("\"schema_version\":2,")
+            append("\"request_id\":").append(jsonString(requestId)).append(",")
+            append("\"command\":").append(jsonString(commandName)).append(",")
+            append("\"captured_at\":").append(jsonString(safeCapturedAt)).append(",")
+            append("\"status\":\"UNKNOWN\",")
+            append("\"evidence_source\":").append(jsonString(safeEvidenceSource)).append(",")
+            append("\"data\":{},\"truncated\":true}")
         }
     }
 
