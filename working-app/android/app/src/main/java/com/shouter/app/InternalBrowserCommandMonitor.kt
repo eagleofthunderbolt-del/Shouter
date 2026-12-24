@@ -268,6 +268,7 @@ internal class InternalBrowserCommandMonitor(
                         if (continuationBannerConfirmed) {
                             val pending = pendingContextCommand
                             if (pending == null) {
+                                compactProfileUuidStorageAfterNewChat(activeCommand?.id.orEmpty())
                                 record(
                                     "CONTEXT",
                                     "New Chat transition confirmed; active UUID=${activeCommand?.id ?: "none"} was already submitted or no command needs replay. No duplicate insertion."
