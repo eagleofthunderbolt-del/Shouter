@@ -51,8 +51,8 @@ internal fun internalBrowserContextReplayWasStarted(
 
 internal fun internalBrowserContextReplayText(
     profileText: String?,
-    legacyText: String?
-): String? = sequenceOf(profileText, legacyText).firstOrNull { !it.isNullOrBlank() }
+    @Suppress("UNUSED_PARAMETER") legacyText: String?
+): String? = profileText?.takeIf { it.isNotBlank() }
 
 internal fun internalBrowserPollIntervalMs(idlePollStreak: Int, backgrounded: Boolean): Long {
     if (backgrounded) return 5_000L
