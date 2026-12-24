@@ -39,7 +39,16 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
                 null
             ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
             if (retainedCount > MAX_LEDGER_ENTRIES) {
-                return ProcessingResult.CapacityExceeded(MAX_LEDGER_ENTRIES)
+                return ProcessingResult.CapacityExceeded(MAX_LEDGER_ENTRIES, "RETAINED_LEDGER_ENTRIES")
+            }
+
+            // Keep active-work backpressure separate from retained identity history.
+            val activeCount = db.rawQuery(
+                "SELECT COUNT(*) FROM local_requests WHERE state IN (?, ?)",
+                arrayOf(RequestState.PENDING.name, RequestState.UNCERTAIN.name)
+            ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+            if (activeCount >= MAX_ACTIVE_REQUESTS) {
+                return ProcessingResult.CapacityExceeded(MAX_ACTIVE_REQUESTS, "ACTIVE_REQUESTS")
             }
 
             val requestType = when (event.type) {
@@ -242,5 +251,6 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
         const val DATABASE_NAME = "shouter-ledger.db"
         const val DATABASE_VERSION = 4
         const val MAX_LEDGER_ENTRIES = 10_000
+        const val MAX_ACTIVE_REQUESTS = 256
     }
 }
