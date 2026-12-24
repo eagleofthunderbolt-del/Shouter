@@ -51,6 +51,8 @@ class ShouterDeveloperProtocolTest {
         )
         assertTrue(response.startsWith("{"))
         assertTrue(response.endsWith("}"))
+        assertTrue(response.contains("\\"schema_version\\":2"))
+        assertTrue(response.contains("\\"evidence_source\\":\\"android_instrumentation_fixture\\""))
         assertTrue(response.contains("\"request_id\":\"90e60ee9-a943-445d-ac33-9f9aaa02f0d4\""))
         assertTrue(response.contains("\"status\":\"OK\""))
         assertTrue(response.contains("a \\\"quoted\\\" value"))
@@ -71,4 +73,19 @@ class ShouterDeveloperProtocolTest {
         assertTrue(response.contains("\"status\":\"UNKNOWN\""))
         assertTrue(response.contains("\"truncated\":true"))
     }
+    @Test fun canonicalEnvelopeSupportsUnknownCommandNamesWithoutASecondSerializer() {
+        val response = ShouterDeveloperProtocol.responseJson(
+            requestId = "90e60ee9-a943-445d-ac33-9f9aaa02f0d4",
+            commandName = "unsupported_command",
+            status = ShouterDeveloperProtocol.Status.UNKNOWN,
+            data = mapOf("reason" to "Unsupported developer command"),
+            evidenceSource = "android_instrumentation_fixture",
+            capturedAt = "2026-12-24T12:00:00Z"
+        )
+        assertTrue(response.contains("\\"schema_version\\":2"))
+        assertTrue(response.contains("\\"command\\":\\"unsupported_command\\""))
+        assertTrue(response.contains("\\"status\\":\\"UNKNOWN\\""))
+        assertTrue(response.contains("\\"evidence_source\\":\\"android_instrumentation_fixture\\""))
+    }
+
 }
