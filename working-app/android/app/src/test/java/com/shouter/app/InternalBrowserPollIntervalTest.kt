@@ -36,4 +36,48 @@ class InternalBrowserPollIntervalTest {
     fun negativeIdleCountUsesFastInitialInterval() {
         assertEquals(1_500L, internalBrowserPollIntervalMs(-1, false))
     }
+    @Test
+    fun legacyGlobalHandledAndPendingSendIdsRemainQuarantinedAfterProfileSplit() {
+        val legacyHandled = setOf("already-notified")
+        val legacyPendingSend = setOf("send-outcome-uncertain")
+        val profileA = setOf("profile-a-only")
+        val profileB = setOf("profile-b-only")
+
+        assertEquals(true, internalBrowserCommandIsHandled(profileA, legacyHandled, legacyPendingSend, "already-notified"))
+        assertEquals(true, internalBrowserCommandIsHandled(profileB, legacyHandled, legacyPendingSend, "send-outcome-uncertain"))
+        assertEquals(false, internalBrowserCommandIsHandled(profileA, legacyHandled, legacyPendingSend, "profile-b-only"))
+        assertEquals(false, internalBrowserCommandIsHandled(profileB, legacyHandled, legacyPendingSend, "profile-a-only"))
+    }
+
+    @Test
+    fun legacyNotificationAndInFlightStateRemainVisibleWithoutSharingNewProfileWrites() {
+        assertEquals(
+            true,
+            internalBrowserNotificationWasSent(setOf("profile-a"), setOf("legacy-notified"), "legacy-notified")
+        )
+        assertEquals(
+            20_000L,
+            internalBrowserInFlightTimestamp(
+                profileInFlight = mapOf("command" to 10_000L),
+                legacyInFlight = mapOf("command" to 20_000L),
+                commandId = "command"
+            )
+        )
+        assertEquals(30_000L, internalBrowserRetryDeadline(profileDeadline = 10_000L, legacyDeadline = 30_000L))
+    }
+
+    @Test
+    fun legacyContextReplayMarkerPreventsASecondReplayAfterProfileUpgrade() {
+        assertEquals(true, internalBrowserContextReplayWasStarted(profileStarted = false, legacyStarted = true))
+        assertEquals(true, internalBrowserContextReplayWasStarted(profileStarted = true, legacyStarted = false))
+        assertEquals(false, internalBrowserContextReplayWasStarted(profileStarted = false, legacyStarted = false))
+    }
+
+    @Test
+    fun unattributedLegacyContextReplayTextIsQuarantinedFromEveryProfile() {
+        assertEquals(null, internalBrowserContextReplayText(profileText = null, legacyText = "legacy activation"))
+        assertEquals("profile activation", internalBrowserContextReplayText(profileText = "profile activation", legacyText = "legacy activation"))
+        assertEquals(null, internalBrowserContextReplayText(profileText = null, legacyText = null))
+    }
+
 }
