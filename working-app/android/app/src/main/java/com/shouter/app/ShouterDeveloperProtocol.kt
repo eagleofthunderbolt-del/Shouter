@@ -42,39 +42,65 @@ internal object ShouterDeveloperProtocol {
         Command.INSPECT_MEMORY -> if ((data["system_total_bytes"]?.toLongOrNull() ?: 0L) > 0L) Status.OK else Status.UNKNOWN
         Command.INSPECT_LOGS -> if (data["entry_count"] != null && data["chat_content_included"] == "false") Status.OK else Status.UNKNOWN
     }
-    /** Bounded JSON envelope. Diagnostic values are control-character filtered and length capped. */
+    /** Bounded canonical JSON envelope used by both unit and instrumentation paths. */
     fun responseJson(
-        request: Request,
+        requestId: String,
+        commandName: String,
         status: Status,
         data: Map<String, String> = emptyMap(),
+        evidenceSource: String = "android_instrumentation_fixture",
         error: String? = null,
         capturedAt: String = Instant.now().toString()
     ): String {
         val safeCapturedAt = capturedAt.filterNot(Char::isISOControl).take(64)
+        val safeEvidenceSource = evidenceSource.filterNot(Char::isISOControl).take(80)
         val safeData = data.entries.take(10).associate { entry ->
             entry.key.filterNot(Char::isISOControl).take(64) to
                 entry.value.filterNot(Char::isISOControl).take(350)
         }
         val payload = buildString {
             append("{")
-            append("\"request_id\":").append(jsonString(request.id)).append(",")
-            append("\"command\":").append(jsonString(request.command.wireName)).append(",")
-            append("\"status\":").append(jsonString(status.name)).append(",")
-            append("\"captured_at\":").append(jsonString(safeCapturedAt)).append(",")
-            append("\"data\":{")
+            append("\\"schema_version\\":2,")
+            append("\\"request_id\\":").append(jsonString(requestId)).append(",")
+            append("\\"command\\":").append(jsonString(commandName)).append(",")
+            append("\\"captured_at\\":").append(jsonString(safeCapturedAt)).append(",")
+            append("\\"status\\":").append(jsonString(status.name)).append(",")
+            append("\\"evidence_source\\":").append(jsonString(safeEvidenceSource)).append(",")
+            append("\\"data\\":{")
             safeData.entries.forEachIndexed { index, entry ->
                 if (index > 0) append(",")
                 append(jsonString(entry.key)).append(":").append(jsonString(entry.value))
             }
             append("}")
-            if (error != null) append(",\"error\":").append(jsonString(error.filterNot(Char::isISOControl).take(350)))
+            if (error != null) append(",\\"error\\":").append(jsonString(error.filterNot(Char::isISOControl).take(350)))
             append("}")
         }
         return if (payload.length <= MAX_RESPONSE_CHARS) payload else {
-            "{\"request_id\":${jsonString(request.id)},\"command\":${jsonString(request.command.wireName)}," +
-                "\"status\":\"UNKNOWN\",\"captured_at\":${jsonString(safeCapturedAt)},\"data\":{},\"truncated\":true}"
+            "{\\"schema_version\\":2," +
+                "\\"request_id\\":${jsonString(requestId)}," +
+                "\\"command\\":${jsonString(commandName)}," +
+                "\\"captured_at\\":${jsonString(safeCapturedAt)}," +
+                "\\"status\\":\\"UNKNOWN\\"," +
+                "\\"evidence_source\\":${jsonString(safeEvidenceSource)}," +
+                "\\"data\\":{},\\"truncated\\":true}"
         }
     }
+
+    fun responseJson(
+        request: Request,
+        status: Status,
+        data: Map<String, String> = emptyMap(),
+        error: String? = null,
+        capturedAt: String = Instant.now().toString()
+    ): String = responseJson(
+        requestId = request.id,
+        commandName = request.command.wireName,
+        status = status,
+        data = data,
+        evidenceSource = "android_instrumentation_fixture",
+        error = error,
+        capturedAt = capturedAt
+    )
 
     private fun jsonString(value: String): String = buildString {
         append('"')
