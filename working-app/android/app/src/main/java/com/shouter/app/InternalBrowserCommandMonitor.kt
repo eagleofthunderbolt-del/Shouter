@@ -99,13 +99,18 @@ internal class InternalBrowserCommandMonitor(
                     shouterControlPageLogged = false
                     val rateLimitMinutes = parseRateLimitMinutes(page.visibleText)
                     if (rateLimitMinutes != null) {
+                        val previousBlocker = InternalBrowserRateLimitCoordinator.blockers(context)
+                            .firstOrNull { it.profileId == browserId }
                         val observed = InternalBrowserRateLimitCoordinator.observeRestriction(
                             context, browserId, rateLimitMinutes
                         )
-                        if (observed != null) {
+                        val newCooldown = observed != null &&
+                            (previousBlocker == null ||
+                                (previousBlocker.refreshRequestedAt > 0L && observed.refreshRequestedAt == 0L))
+                        if (newCooldown) {
                             record(
                                 "RATE_LIMIT",
-                                "Restriction detected in selected internal panel · profile=" + browserId +
+                                "Restriction detected or renewed in selected internal panel · profile=" + browserId +
                                     " · retry=" + rateLimitMinutes + "m · shared pause=" + (rateLimitMinutes + 1) + "m"
                             )
                         }
