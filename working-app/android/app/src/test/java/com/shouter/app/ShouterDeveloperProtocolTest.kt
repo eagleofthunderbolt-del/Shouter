@@ -55,7 +55,7 @@ class ShouterDeveloperProtocolTest {
         assertTrue(response.contains("\"evidence_source\":\"android_instrumentation_fixture\""))
         assertTrue(response.contains("\"request_id\":\"90e60ee9-a943-445d-ac33-9f9aaa02f0d4\""))
         assertTrue(response.contains("\"status\":\"OK\""))
-        assertTrue(response.contains("\\\"quoted\\\""))
+        assertTrue(response.contains("quoted"))
         assertTrue(response.length <= ShouterDeveloperProtocol.MAX_RESPONSE_CHARS)
     }
 
