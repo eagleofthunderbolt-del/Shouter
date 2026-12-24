@@ -89,7 +89,7 @@ sealed class ProcessingResult {
     data class Created(val request: LocalRequest) : ProcessingResult()
     data class Duplicate(val existingRequestId: String) : ProcessingResult()
     data class Invalid(val reason: String) : ProcessingResult()
-    data class CapacityExceeded(val maximumLedgerEntries: Int) : ProcessingResult()
+    data class CapacityExceeded(val maximumEntries: Int, val scope: String) : ProcessingResult()
 }
 
 data class ReconciliationEvidence(
