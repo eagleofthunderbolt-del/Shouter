@@ -1024,7 +1024,7 @@ internal class InternalBrowserCommandMonitor(
         prefs.getString(key, "").orEmpty().split('\n').filter(String::isNotBlank)
 
     private fun readInFlight(): Map<String, Long> =
-        prefs.getString(internalBrowserProfileStateKey(internalBrowserProfileStateKey(IN_FLIGHT_IDS_KEY, browserId), browserId), "").orEmpty()
+        prefs.getString(internalBrowserProfileStateKey(IN_FLIGHT_IDS_KEY, browserId), "").orEmpty()
             .lineSequence()
             .mapNotNull { line ->
                 val separator = line.lastIndexOf('|')
