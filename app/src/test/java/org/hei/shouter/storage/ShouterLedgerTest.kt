@@ -152,6 +152,34 @@ class ShouterLedgerTest {
         ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) })
     }
 
+    @Test fun capacityBoundaryRaceCreatesOnlyTheRemainingLedgerSlot() {
+        val name = "capacity-race.db"
+        context.deleteDatabase(name)
+        val isolated = ShouterLedger(context, name, maxLedgerEntries = 3, maxActiveRequests = 100)
+        assertTrue(isolated.process(response("seed-a", "seed-event-a")) is ProcessingResult.Created)
+        assertTrue(isolated.process(response("seed-b", "seed-event-b")) is ProcessingResult.Created)
+
+        val results = java.util.Collections.synchronizedList(mutableListOf<ProcessingResult>())
+        val threads = (1..8).map { index ->
+            Thread { results += isolated.process(response("race-$index", "race-event-$index")) }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+
+        assertEquals(1, results.count { it is ProcessingResult.Created })
+        assertEquals(7, results.count {
+            it is ProcessingResult.CapacityExceeded && it.scope == "RETAINED_LEDGER_ENTRIES"
+        })
+        assertEquals(3, isolated.requestCount())
+        val retained = isolated.writableDatabase.rawQuery(
+            "SELECT (SELECT COUNT(*) FROM response_reservations) + (SELECT COUNT(*) FROM command_reservations)",
+            null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+        assertEquals(3, retained)
+        isolated.close()
+        context.deleteDatabase(name)
+    }
+
     @Test fun upgradeFromPartialV2SchemaAddsMissingTablesWithoutDroppingRows() {
         ledger.close()
         context.deleteDatabase(ShouterLedger.DATABASE_NAME)
