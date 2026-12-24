@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         preferences = ShouterRuntimePreferences(this).also { it.migrateLegacyStateIfNeeded() }
+        OwnerNotificationDelivery(this).clearLegacyPayloadNotificationOnce()
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(28, 32, 28, 28)
