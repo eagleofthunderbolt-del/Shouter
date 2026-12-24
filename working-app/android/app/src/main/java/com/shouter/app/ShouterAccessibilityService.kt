@@ -40,12 +40,13 @@ class ShouterAccessibilityService : AccessibilityService() {
         // Internal browser profiles use their own DOM monitor. If global monitoring
         // is off or every external-app plugin is disabled, do no accessibility work:
         // no window traversal, AutoFollow processing, counters, or preference writes.
-        if (!isShouterEnabled() || !AppPluginRegistry.hasEnabledExternalPlugins(this)) {
+        val packageName = event?.packageName?.toString()
+        if (!isShouterEnabled() ||
+            !AppPluginRegistry.isExternalPackageEnabled(this, packageName)) {
             autoFollow.cancel()
             return
         }
         val now = System.currentTimeMillis()
-        val packageName = event?.packageName?.toString()
         autoFollow.onAccessibilityEvent(event)
         status.edit()
             .putLong(ShouterState.LAST_SCAN, now)
