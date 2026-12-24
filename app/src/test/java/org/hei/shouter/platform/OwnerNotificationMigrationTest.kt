@@ -84,10 +84,10 @@ class OwnerNotificationMigrationTest {
         var rootInspections = 0
         var readyCallbacks = 0
 
-        val proceeded = runNotificationMigrationGate(
+        val proceeded = runAfterNotificationMigration(
             currentlyReady = false,
             migrate = { false },
-            onReady = { rootInspections++; readyCallbacks++ }
+            action = { rootInspections++; readyCallbacks++ }
         )
 
         assertFalse(proceeded)
@@ -100,28 +100,28 @@ class OwnerNotificationMigrationTest {
         var attempts = 0
         var readyCallbacks = 0
 
-        val first = runNotificationMigrationGate(
+        val first = runAfterNotificationMigration(
             currentlyReady = false,
             migrate = { attempts++; false },
-            onReady = { readyCallbacks++ }
+            action = { readyCallbacks++ }
         )
         assertFalse(first)
         assertEquals(1, attempts)
         assertEquals(0, readyCallbacks)
 
-        val second = runNotificationMigrationGate(
+        val second = runAfterNotificationMigration(
             currentlyReady = false,
             migrate = { attempts++; true },
-            onReady = { readyCallbacks++ }
+            action = { readyCallbacks++ }
         )
         assertTrue(second)
         assertEquals(2, attempts)
         assertEquals(1, readyCallbacks)
 
-        val laterEvent = runNotificationMigrationGate(
+        val laterEvent = runAfterNotificationMigration(
             currentlyReady = true,
             migrate = { attempts++; false },
-            onReady = { readyCallbacks++ }
+            action = { readyCallbacks++ }
         )
         assertTrue(laterEvent)
         assertEquals(2, attempts)
