@@ -39,7 +39,7 @@ class ShouterDeveloperProtocolTest {
         ))
     }
 
-    @Test fun responseIsBoundedJsonAndPreservesCorrelation() {
+    @Test fun responseIsBoundedJsonAndPreservesCanonicalSchema() {
         val request = ShouterDeveloperProtocol.Request(
             "90e60ee9-a943-445d-ac33-9f9aaa02f0d4",
             ShouterDeveloperProtocol.Command.INSPECT_LOGS
@@ -51,15 +51,15 @@ class ShouterDeveloperProtocolTest {
         )
         assertTrue(response.startsWith("{"))
         assertTrue(response.endsWith("}"))
-        assertTrue(response.contains("\\"schema_version\\":2"))
-        assertTrue(response.contains("\\"evidence_source\\":\\"android_instrumentation_fixture\\""))
+        assertTrue(response.contains("\"schema_version\":2"))
+        assertTrue(response.contains("\"evidence_source\":\"android_instrumentation_fixture\""))
         assertTrue(response.contains("\"request_id\":\"90e60ee9-a943-445d-ac33-9f9aaa02f0d4\""))
         assertTrue(response.contains("\"status\":\"OK\""))
         assertTrue(response.contains("a \\\"quoted\\\" value"))
         assertTrue(response.length <= ShouterDeveloperProtocol.MAX_RESPONSE_CHARS)
     }
 
-    @Test fun oversizedResponseFailsClosedAsUnknown() {
+    @Test fun oversizedResponseFailsClosedAndPreservesRequiredEnvelopeFields() {
         val request = ShouterDeveloperProtocol.Request(
             "90e60ee9-a943-445d-ac33-9f9aaa02f0d4",
             ShouterDeveloperProtocol.Command.INSPECT_LOGS
@@ -70,9 +70,12 @@ class ShouterDeveloperProtocolTest {
             capturedAt = "t".repeat(10_000)
         )
         assertTrue(response.length <= ShouterDeveloperProtocol.MAX_RESPONSE_CHARS)
+        assertTrue(response.contains("\"schema_version\":2"))
         assertTrue(response.contains("\"status\":\"UNKNOWN\""))
+        assertTrue(response.contains("\"evidence_source\":\"android_instrumentation_fixture\""))
         assertTrue(response.contains("\"truncated\":true"))
     }
+
     @Test fun canonicalEnvelopeSupportsUnknownCommandNamesWithoutASecondSerializer() {
         val response = ShouterDeveloperProtocol.responseJson(
             requestId = "90e60ee9-a943-445d-ac33-9f9aaa02f0d4",
@@ -82,10 +85,9 @@ class ShouterDeveloperProtocolTest {
             evidenceSource = "android_instrumentation_fixture",
             capturedAt = "2026-12-24T12:00:00Z"
         )
-        assertTrue(response.contains("\\"schema_version\\":2"))
-        assertTrue(response.contains("\\"command\\":\\"unsupported_command\\""))
-        assertTrue(response.contains("\\"status\\":\\"UNKNOWN\\""))
-        assertTrue(response.contains("\\"evidence_source\\":\\"android_instrumentation_fixture\\""))
+        assertTrue(response.contains("\"schema_version\":2"))
+        assertTrue(response.contains("\"command\":\"unsupported_command\""))
+        assertTrue(response.contains("\"status\":\"UNKNOWN\""))
+        assertTrue(response.contains("\"evidence_source\":\"android_instrumentation_fixture\""))
     }
-
 }
