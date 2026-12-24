@@ -52,9 +52,9 @@ class OwnerNotificationDeliveryTest {
             .firstOrNull { it.id == OwnerNotificationDelivery.NOTIFICATION_ID }?.notification
         assertNotNull(notification)
         val extras = notification!!.extras
-        val renderedText = extras.keySet().mapNotNull { key ->
+        val visibleText = extras.keySet().mapNotNull { key ->
             extras.get(key) as? CharSequence
-        }.joinToString(" ") + " " + notification.tickerText.orEmpty()
+        }.map { it.toString() } + listOfNotNull(notification.tickerText?.toString())
         assertEquals("Shouter event ready", extras.getCharSequence(android.app.Notification.EXTRA_TITLE))
         assertEquals("A Shouter event is ready for review.", extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
         assertEquals("A Shouter event is ready for review.", extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT))
@@ -62,9 +62,7 @@ class OwnerNotificationDeliveryTest {
             "Shouter event ready",
             "A Shouter event is ready for review."
         )
-        assertTrue(
-            renderedText.split(Regex("\\s{2,}")).filter { it.isNotBlank() }
-                .all { visible -> allowedVisibleText.any { visible.contains(it) } }
-        )
+        assertTrue(visibleText.isNotEmpty())
+        assertTrue(visibleText.all { it in allowedVisibleText })
     }
 }
