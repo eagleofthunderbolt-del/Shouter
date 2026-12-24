@@ -74,8 +74,8 @@ class InternalBrowserPollIntervalTest {
     }
 
     @Test
-    fun legacyContextReplayTextRemainsAvailableUntilProfileScopedReplayStarts() {
-        assertEquals("legacy activation", internalBrowserContextReplayText(profileText = null, legacyText = "legacy activation"))
+    fun unattributedLegacyContextReplayTextIsQuarantinedFromEveryProfile() {
+        assertEquals(null, internalBrowserContextReplayText(profileText = null, legacyText = "legacy activation"))
         assertEquals("profile activation", internalBrowserContextReplayText(profileText = "profile activation", legacyText = "legacy activation"))
         assertEquals(null, internalBrowserContextReplayText(profileText = null, legacyText = null))
     }
