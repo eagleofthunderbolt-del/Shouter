@@ -46,7 +46,7 @@ internal object InternalBrowserRateLimitCoordinator {
         val selected = ids.filter { it in current }.distinct().toSet()
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(SELECTED_IDS, selected.joinToString(","))
-            .putBoolean(ALL_SELECTED, current.isNotEmpty() && selected.containsAll(current))
+            .putBoolean(ALL_SELECTED, current.isEmpty() || selected.containsAll(current))
             .commit()
     }
 
