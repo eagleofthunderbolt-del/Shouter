@@ -33,10 +33,17 @@ class ChatGptAccessibilityService : AccessibilityService() {
         if (!::preferences.isInitialized || !::notifications.isInitialized) return
         // Do not inspect or act on conversation content while a legacy payload-bearing
         // notification may still be active. Retry the idempotent migration on later events.
-        val migrationGatePassed = runNotificationMigrationGate(
+        var activeRoot: AccessibilityNodeInfo? = null
+        val migrationGatePassed = runAfterNotificationMigration(
             currentlyReady = notificationMigrationReady,
             migrate = { notifications.clearLegacyPayloadNotificationOnce() },
-            onReady = { notificationMigrationReady = true }
+            action = {
+                notificationMigrationReady = true
+                // Keep the existing master/consent boundary: do not acquire the tree while OFF.
+                if (preferences.accessibilityDisclosureAccepted() && preferences.masterEnabled()) {
+                    activeRoot = rootInActiveWindow
+                }
+            }
         )
         if (!migrationGatePassed) return
         // Master OFF is a hard privacy boundary: do not acquire or inspect the window tree.
@@ -44,7 +51,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
             previousMessages = null
             return
         }
-        val root = rootInActiveWindow ?: return
+        val root = activeRoot ?: return
         if (root.packageName?.toString() != CHATGPT_PACKAGE) return
 
         val viewport = findConversationViewport(root)
@@ -191,12 +198,12 @@ class ChatGptAccessibilityService : AccessibilityService() {
  * Prevents all event work until legacy payload-notification cleanup is durable.
  * The onReady callback is deliberately not invoked when migration fails.
  */
-internal fun runNotificationMigrationGate(
+internal fun runAfterNotificationMigration(
     currentlyReady: Boolean,
     migrate: () -> Boolean,
-    onReady: () -> Unit
+    action: () -> Unit
 ): Boolean {
     if (!currentlyReady && !migrate()) return false
-    onReady()
+    action()
     return true
 }
