@@ -11,7 +11,7 @@ class OwnerNotificationMigrationTest {
         var marker = false
         var cancelCount = 0
 
-        val firstAttempt = clearLegacyPayloadNotificationOnce(
+        val firstAttempt = runLegacyPayloadNotificationMigration(
             isMarked = { marker },
             cancelLegacy = { cancelCount++ },
             persistMarker = { false }
@@ -21,7 +21,7 @@ class OwnerNotificationMigrationTest {
         assertFalse(marker)
         assertEquals(1, cancelCount)
 
-        val retry = clearLegacyPayloadNotificationOnce(
+        val retry = runLegacyPayloadNotificationMigration(
             isMarked = { marker },
             cancelLegacy = { cancelCount++ },
             persistMarker = {
@@ -34,7 +34,7 @@ class OwnerNotificationMigrationTest {
         assertTrue(marker)
         assertEquals(2, cancelCount)
 
-        val laterRestart = clearLegacyPayloadNotificationOnce(
+        val laterRestart = runLegacyPayloadNotificationMigration(
             isMarked = { marker },
             cancelLegacy = { cancelCount++ },
             persistMarker = { false }
@@ -48,7 +48,7 @@ class OwnerNotificationMigrationTest {
     fun cancelFailureDoesNotPersistMigrationMarker() {
         var persisted = false
 
-        val result = clearLegacyPayloadNotificationOnce(
+        val result = runLegacyPayloadNotificationMigration(
             isMarked = { false },
             cancelLegacy = { throw IllegalStateException("cancel failed") },
             persistMarker = {
@@ -66,7 +66,7 @@ class OwnerNotificationMigrationTest {
         var cancelled = false
         var persisted = false
 
-        val result = clearLegacyPayloadNotificationOnce(
+        val result = runLegacyPayloadNotificationMigration(
             isMarked = { true },
             cancelLegacy = { cancelled = true },
             persistMarker = {
