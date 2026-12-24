@@ -90,4 +90,16 @@ class ShouterDeveloperProtocolTest {
         assertTrue(response.contains("\"status\":\"UNKNOWN\""))
         assertTrue(response.contains("\"evidence_source\":\"android_instrumentation_fixture\""))
     }
+    @Test fun oversizedCommandNameCannotBreakResponseBound() {
+        val response = ShouterDeveloperProtocol.responseJson(
+            requestId = "90e60ee9-a943-445d-ac33-9f9aaa02f0d4",
+            commandName = "x".repeat(20_000),
+            status = ShouterDeveloperProtocol.Status.UNKNOWN,
+            evidenceSource = "android_instrumentation_fixture"
+        )
+        assertTrue(response.length <= ShouterDeveloperProtocol.MAX_RESPONSE_CHARS)
+        assertTrue(response.contains("\\"status\\":\\"UNKNOWN\\""))
+        assertTrue(response.contains("\\"truncated\\":true"))
+    }
+
 }
