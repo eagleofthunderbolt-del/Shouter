@@ -454,8 +454,8 @@ class BrowserWorkspaceActivity : Activity() {
         val normalized = panel.compactStatusMessage.lowercase()
         val indicator = when {
             normalized.contains("error") || normalized.contains("failed") || normalized.contains("crash") -> "⚠️"
-            listOf("loading", "thinking", "generating", "working", "sending", "processing", "retry")
-                .any(normalized::contains) -> "🧠"
+            listOf("loading", "thinking", "generating", "working", "sending", "processing", "retry", "restart")
+                .any { normalized.contains(it) } -> "🧠"
             else -> "○"
         }
         panel.compactIndicator?.text = indicator
@@ -471,7 +471,6 @@ class BrowserWorkspaceActivity : Activity() {
         getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE).edit()
             .putBoolean(PREF_ADVANCED_BROWSER_UI, enabled).apply()
         refreshPresentationMode()
-        refreshPanelLayout()
     }
 
     private fun refreshPresentationMode() {
