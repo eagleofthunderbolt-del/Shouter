@@ -86,7 +86,8 @@ internal class InternalBrowserCommandMonitor(
             if (page != null && isShouterControlConversation(page.url) &&
                     contextRecoveryStartedAt == 0L &&
                     activeCommand?.let { pendingSendUrl(it.id) != null } != true &&
-                    !isContextLimitNotice(page.visibleText) && !hasContextPanelNewChat(page)) {
+                    !isContextLimitNotice(page.visibleText) && !hasContextPanelNewChat(page) &&
+                    parseRateLimitMinutes(page.visibleText) == null) {
                     if (!shouterControlPageLogged) {
                         record("MONITOR", "Skipped Shouter control conversation; this page belongs to the user-facing layer")
                         shouterControlPageLogged = true
