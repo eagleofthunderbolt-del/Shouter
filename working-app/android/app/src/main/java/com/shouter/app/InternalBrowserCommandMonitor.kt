@@ -133,7 +133,6 @@ internal class InternalBrowserCommandMonitor(
                     val sharedRateLimitPause =
                         InternalBrowserRateLimitCoordinator.shouldPause(context, browserId)
                     if (sharedRateLimitPause) {
-                        pageRequiresFastPolling = true
                         val remaining = InternalBrowserRateLimitCoordinator.remainingMs(context)
                         publishStatus(
                             "Shared rate-limit pause active · " +
@@ -190,8 +189,7 @@ internal class InternalBrowserCommandMonitor(
                     pageRequiresFastPolling = actionableCommandPresent ||
                         contextRecoveryStartedAt != 0L || pendingContextCommand != null ||
                         isContextLimitNotice(page.visibleText) || hasContextPanelNewChat(page) ||
-                        activeCommandNeedsFastPolling ||
-                        InternalBrowserRateLimitCoordinator.shouldPause(context, browserId)
+                        activeCommandNeedsFastPolling
                     val continuationBannerDetected = isContinuationBanner(page.visibleText)
                     val continuationUrlDetected = contextRecoveryStartedAt != 0L &&
                         isChatGPTNewConversationTransition(contextRecoveryOriginUrl, page.url)
