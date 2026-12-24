@@ -45,7 +45,6 @@ class OwnerNotificationDeliveryTest {
                 .grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         }
         assertTrue(manager.areNotificationsEnabled())
-        val sentinel = "PRIVATE-CONVERSATION-SENTINEL-7f31"
         val result = OwnerNotificationDelivery(context).deliver()
         assertEquals(OwnerNotificationDeliveryResult.SubmittedToSystem, result)
 
@@ -59,6 +58,7 @@ class OwnerNotificationDeliveryTest {
         assertEquals("Shouter event ready", extras.getCharSequence(android.app.Notification.EXTRA_TITLE))
         assertEquals("A Shouter event is ready for review.", extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
         assertEquals("A Shouter event is ready for review.", extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT))
-        assertTrue(!renderedText.contains(sentinel))
+        assertTrue(!renderedText.contains("Shouter-"))
+        assertTrue(!renderedText.contains("PRIVATE-CONVERSATION"))
     }
 }
