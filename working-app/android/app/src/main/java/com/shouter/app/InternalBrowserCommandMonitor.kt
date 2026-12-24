@@ -96,6 +96,44 @@ internal class InternalBrowserCommandMonitor(
                     record("INSPECT", "Page snapshot unavailable")
                 } else {
                     shouterControlPageLogged = false
+                    val rateLimitMinutes = parseRateLimitMinutes(page.visibleText)
+                    if (rateLimitMinutes != null) {
+                        val observed = InternalBrowserRateLimitCoordinator.observeRestriction(
+                            context, browserId, rateLimitMinutes
+                        )
+                        if (observed != null) {
+                            record(
+                                "RATE_LIMIT",
+                                "Restriction detected in selected internal panel · profile=" + browserId +
+                                    " · retry=" + rateLimitMinutes + "m · shared pause=" + (rateLimitMinutes + 1) + "m"
+                            )
+                        }
+                    }
+                    val currentBlocker = InternalBrowserRateLimitCoordinator.blockers(context)
+                        .firstOrNull { it.profileId == browserId }
+                    if (currentBlocker != null &&
+                        InternalBrowserRateLimitCoordinator.requestRefreshIfDue(context, browserId)) {
+                        record("RATE_LIMIT_REFRESH", "Cooldown expired; refreshing only restricted panel · profile=" + browserId)
+                        publishStatus("Rate limit wait finished. Refreshing this browser and checking recovery.")
+                        webView.reload()
+                    } else if (currentBlocker != null &&
+                        rateLimitMinutes == null &&
+                        page.documentReadyState == "complete" &&
+                        InternalBrowserRateLimitCoordinator.refreshVerificationElapsed(context, browserId)) {
+                        InternalBrowserRateLimitCoordinator.clearRecoveredBlocker(context, browserId)
+                        record("RATE_LIMIT_CLEAR", "Restriction disappeared after refresh; shared pause can resume · profile=" + browserId)
+                        publishStatus("Rate limit cleared. Queued messages can resume.")
+                    }
+                    val sharedRateLimitPause =
+                        InternalBrowserRateLimitCoordinator.shouldPause(context, browserId)
+                    if (sharedRateLimitPause) {
+                        pageRequiresFastPolling = true
+                        val remaining = InternalBrowserRateLimitCoordinator.remainingMs(context)
+                        publishStatus(
+                            "Shared rate-limit pause active · " +
+                                (((remaining + 59_999L) / 60_000L).coerceAtLeast(1L)) + " min remaining."
+                        )
+                    }
                     val currentConversationId = conversationId(page.url)
                     if (currentConversationId.isNotBlank() &&
                         lastObservedConversationId.isNotBlank() &&
@@ -146,7 +184,8 @@ internal class InternalBrowserCommandMonitor(
                     pageRequiresFastPolling = actionableCommandPresent ||
                         contextRecoveryStartedAt != 0L || pendingContextCommand != null ||
                         isContextLimitNotice(page.visibleText) || hasContextPanelNewChat(page) ||
-                        activeCommandNeedsFastPolling
+                        activeCommandNeedsFastPolling ||
+                        InternalBrowserRateLimitCoordinator.shouldPause(context, browserId)
                     val continuationBannerDetected = isContinuationBanner(page.visibleText)
                     val continuationUrlDetected = contextRecoveryStartedAt != 0L &&
                         isChatGPTNewConversationTransition(contextRecoveryOriginUrl, page.url)
@@ -491,6 +530,11 @@ internal class InternalBrowserCommandMonitor(
         internalBrowserPollIntervalMs(idlePollStreak, backgrounded)
 
     private fun handle(command: ShouterCommand, page: BrowserPageModel, afterContextRecovery: Boolean = false) {
+        if (InternalBrowserRateLimitCoordinator.shouldPause(context, browserId)) {
+            record("RATE_LIMIT_QUEUE", "UUID=" + command.id + " held in its original profile queue during shared cooldown · profile=" + browserId)
+            publishStatus("Message is queued until the shared rate-limit pause clears.")
+            return
+        }
         val previousCommand = activeCommand
         if (previousCommand != null && previousCommand.id != command.id &&
             (isInFlight(previousCommand.id) || pendingSendUrl(previousCommand.id) != null ||
@@ -654,6 +698,16 @@ internal class InternalBrowserCommandMonitor(
             if (refreshed == null) {
                 record("SEND", "Fresh page snapshot unavailable · UUID=$commandId")
                 publishStatus("Page inspection is temporarily unavailable. Will retry Send detection.")
+                completion(false)
+                return@inspect
+            }
+            val rateLimitMinutes = parseRateLimitMinutes(refreshed.visibleText)
+            if (rateLimitMinutes != null) {
+                InternalBrowserRateLimitCoordinator.observeRestriction(context, browserId, rateLimitMinutes)
+            }
+            if (InternalBrowserRateLimitCoordinator.shouldPause(context, browserId)) {
+                record("RATE_LIMIT_SEND_BLOCK", "Send blocked by shared internal-browser cooldown · UUID=" + commandId + " · profile=" + browserId)
+                publishStatus("Send is paused until the restricted browser has recovered.")
                 completion(false)
                 return@inspect
             }
@@ -832,6 +886,19 @@ internal class InternalBrowserCommandMonitor(
             control.enabled && control.inContextPanel &&
                 normalizeLabel(control.label + " " + control.placeholder).contains("new chat")
         }
+
+    private fun isRateLimitNotice(text: String): Boolean {
+        val normalized = normalizeLabel(text)
+        return normalized.contains("quick check to keep chatgpt reliable") ||
+            (normalized.contains("try again in") && normalized.contains("minute")) ||
+            (normalized.contains("rate limit") && normalized.contains("try again"))
+    }
+
+    private fun parseRateLimitMinutes(text: String): Int? {
+        if (!isRateLimitNotice(text)) return null
+        val match = Regex("""(\d+)\s*(?:minutes?|mins?)""", RegexOption.IGNORE_CASE).find(text)
+        return match?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 24 * 60) ?: 1
+    }
 
     private fun isContextLimitNotice(text: String): Boolean {
         val normalized = normalizeLabel(text)
