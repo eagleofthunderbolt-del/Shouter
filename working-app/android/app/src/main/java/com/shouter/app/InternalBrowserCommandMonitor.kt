@@ -126,6 +126,7 @@ internal class InternalBrowserCommandMonitor(
                         rateLimitMinutes == null &&
                         page.documentReadyState == "complete" &&
                         InternalBrowserRateLimitCoordinator.refreshVerificationElapsed(context, browserId)) {
+                        preparePendingSendsForRateLimitReplay()
                         InternalBrowserRateLimitCoordinator.clearRecoveredBlocker(context, browserId)
                         record("RATE_LIMIT_CLEAR", "Restriction disappeared after refresh; shared pause can resume · profile=" + browserId)
                         publishStatus("Rate limit cleared. Queued messages can resume.")
@@ -431,9 +432,13 @@ internal class InternalBrowserCommandMonitor(
                             publishStatus("New Chat recovery could not be confirmed. No command was sent.")
                         }
                     } else {
+                        val rateLimitReplayCommand = activeCommand?.takeIf { candidate ->
+                            rateLimitReplayText(candidate.id) != null &&
+                                !isHandledOrInFlight(candidate.id) && retryAfter(candidate.id) <= now
+                        }
                         val command = queuedContextCommands.firstOrNull { candidate ->
                             !isHandledOrInFlight(candidate.id) && retryAfter(candidate.id) <= now
-                        } ?: parsed.firstOrNull { candidate ->
+                        } ?: rateLimitReplayCommand ?: parsed.firstOrNull { candidate ->
                             !isHandledOrInFlight(candidate.id) &&
                                 retryAfter(candidate.id) <= now
                         }
@@ -616,10 +621,13 @@ internal class InternalBrowserCommandMonitor(
             completion(false)
             return
         }
-        val activationText = activationTextOverride?.takeIf { it.isNotBlank() } ?: queuedMessage ?: prefs.getString(
-            ShouterState.ACTIVATION_TEXT,
-            ShouterState.DEFAULT_ACTIVATION_TEXT
-        ).orEmpty()
+        val activationText = activationTextOverride?.takeIf { it.isNotBlank() }
+            ?: rateLimitReplayText(commandId)
+            ?: queuedMessage
+            ?: prefs.getString(
+                ShouterState.ACTIVATION_TEXT,
+                ShouterState.DEFAULT_ACTIVATION_TEXT
+            ).orEmpty()
         val composerCandidates = page.controls.filter { control ->
             if (!control.enabled || !control.editable) return@filter false
             val description = (control.label + " " + control.placeholder).lowercase()
@@ -1033,7 +1041,25 @@ internal class InternalBrowserCommandMonitor(
 
     private fun pendingSendUrl(id: String): String? = prefs.getString(internalBrowserProfileStateKey(PENDING_SEND_URL_PREFIX, browserId) + id, null)
     private fun pendingSendText(id: String): String? = prefs.getString(internalBrowserProfileStateKey(PENDING_SEND_TEXT_PREFIX, browserId) + id, null)
+    private fun rateLimitReplayText(id: String): String? =
+        prefs.getString(internalBrowserProfileStateKey(RATE_LIMIT_REPLAY_TEXT_PREFIX, browserId) + id, null)
     private fun pendingSendClicked(id: String): Boolean = prefs.getBoolean(internalBrowserProfileStateKey(PENDING_SEND_CLICKED_PREFIX, browserId) + id, false)
+
+    private fun preparePendingSendsForRateLimitReplay() {
+        val pendingIds = readIds(internalBrowserProfileStateKey(PENDING_SEND_IDS_KEY, browserId))
+        pendingIds.forEach { id ->
+            if (!pendingSendClicked(id)) {
+                val text = pendingSendText(id)?.takeIf(String::isNotBlank)
+                if (text != null) {
+                    prefs.edit()
+                        .putString(internalBrowserProfileStateKey(RATE_LIMIT_REPLAY_TEXT_PREFIX, browserId) + id, text)
+                        .apply()
+                    clearPendingSend(id)
+                    record("RATE_LIMIT_REQUEUE", "Preserved unsent composer text for original UUID=$id after restricted-panel refresh")
+                }
+            }
+        }
+    }
     private fun pendingSendContextRecovery(id: String): Boolean =
         prefs.getBoolean(internalBrowserProfileStateKey(PENDING_SEND_CONTEXT_RECOVERY_PREFIX, browserId) + id, false)
     private fun markPendingSendClicked(id: String) { prefs.edit().putBoolean(internalBrowserProfileStateKey(PENDING_SEND_CLICKED_PREFIX, browserId) + id, true).apply() }
@@ -1055,6 +1081,7 @@ internal class InternalBrowserCommandMonitor(
             .putString(internalBrowserProfileStateKey(PENDING_SEND_TEXT_PREFIX, browserId) + id, text)
             .putBoolean(internalBrowserProfileStateKey(PENDING_SEND_CONTEXT_RECOVERY_PREFIX, browserId) + id, allowChatGPTContinuationTransition)
             .remove(internalBrowserProfileStateKey(PENDING_SEND_CLICKED_PREFIX, browserId) + id)
+            .remove(internalBrowserProfileStateKey(RATE_LIMIT_REPLAY_TEXT_PREFIX, browserId) + id)
             .apply()
     }
 
@@ -1136,6 +1163,7 @@ internal class InternalBrowserCommandMonitor(
         }
         if (succeeded) {
             clearRetry(id)
+            prefs.edit().remove(internalBrowserProfileStateKey(RATE_LIMIT_REPLAY_TEXT_PREFIX, browserId) + id).apply()
         } else {
             record("COMMAND_STATE", "UUID=$id · state=in_flight_to_retry · outcome=not_confirmed · retry_at_ms=${completedAt + INSERT_RETRY_BACKOFF_MS} · profile=$browserId")
             // Every failed attempt gets the same persistent backoff. This covers
@@ -1323,6 +1351,7 @@ internal class InternalBrowserCommandMonitor(
         const val PENDING_SEND_TEXT_PREFIX = "internal_browser_pending_send_text_"
         const val PENDING_SEND_CONTEXT_RECOVERY_PREFIX = "internal_browser_pending_send_context_recovery_"
         const val PENDING_SEND_CLICKED_PREFIX = "internal_browser_pending_send_clicked_"
+        const val RATE_LIMIT_REPLAY_TEXT_PREFIX = "internal_browser_rate_limit_replay_text_"
         const val SEND_VERIFY_DELAY_MS = 600L
         const val SEND_VERIFY_ATTEMPTS = 10
         const val RETRY_AFTER_PREFIX = "internal_browser_retry_after_"
