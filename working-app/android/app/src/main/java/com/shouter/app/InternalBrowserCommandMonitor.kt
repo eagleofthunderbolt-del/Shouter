@@ -21,8 +21,11 @@ internal fun internalBrowserNotificationIdentity(
     browserId: String,
     commandId: String
 ): InternalBrowserNotificationIdentity = InternalBrowserNotificationIdentity(
-    tag = "shouter_internal_browser:$browserId",
-    id = commandId.hashCode()
+    // Both inputs are UUIDs at their production call sites. Lowercase here so
+    // equivalent UUID spellings retain the same Android notification identity.
+    // Keep the full values in the tag: String.hashCode() can collide.
+    tag = "shouter_internal_browser:${browserId.lowercase()}:${commandId.lowercase()}",
+    id = 0
 )
 
 internal fun internalBrowserPollIntervalMs(idlePollStreak: Int, backgrounded: Boolean): Long {
