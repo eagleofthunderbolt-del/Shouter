@@ -314,6 +314,7 @@ internal class InternalBrowserCommandMonitor(
                                             "CONTEXT",
                                             "New Chat transition confirmed; resuming original UUID=${pending.id} · URL=${safeUrl(page.url)} · documentReady=${page.documentReadyState} · pageBusy=${page.pageBusy}"
                                         )
+                                        compactProfileUuidStorageAfterNewChat(pending.id)
                                         record("COMPOSER_READINESS", "Post-recovery composer ready · URL=${safeUrl(page.url)} · $readiness\n${page.composerAudit}".take(4200))
                                         contextRecoveryStartedAt = 0L
                                         contextRecoveryBannerConfirmed = false
@@ -1046,6 +1047,46 @@ internal class InternalBrowserCommandMonitor(
             ).apply()
             true
         }
+    }
+
+    private fun compactProfileUuidStorageAfterNewChat(keepId: String) = synchronized(HANDLED_LOCK) {
+        val handledKey = internalBrowserProfileStateKey(HANDLED_IDS_KEY, browserId)
+        val notifiedKey = internalBrowserProfileStateKey(NOTIFIED_IDS_KEY, browserId)
+        val inFlightKey = internalBrowserProfileStateKey(IN_FLIGHT_IDS_KEY, browserId)
+        val pendingSendIdsKey = internalBrowserProfileStateKey(PENDING_SEND_IDS_KEY, browserId)
+
+        val handled = readIds(handledKey).filter { it == keepId }
+        val notified = readIds(notifiedKey).filter { it == keepId }
+        val inFlight = readInFlight().filterKeys { it == keepId }
+        val pendingSendIds = readIds(pendingSendIdsKey).filter { it == keepId }
+
+        val profilePrefixes = listOf(
+            HANDLED_AT_PREFIX,
+            RETRY_AFTER_PREFIX,
+            PENDING_SEND_URL_PREFIX,
+            PENDING_SEND_TEXT_PREFIX,
+            PENDING_SEND_CONTEXT_RECOVERY_PREFIX,
+            PENDING_SEND_CLICKED_PREFIX,
+            CONTEXT_REPLAY_STARTED_PREFIX,
+            CONTEXT_REPLAY_TEXT_PREFIX
+        ).map { internalBrowserProfileStateKey(it, browserId) }
+
+        val editor = prefs.edit()
+            .putString(handledKey, handled.joinToString("\n"))
+            .putString(notifiedKey, notified.joinToString("\n"))
+            .putString(inFlightKey, inFlight.entries.joinToString("\n") { "${it.key}|${it.value}" })
+            .putString(pendingSendIdsKey, pendingSendIds.joinToString("\n"))
+
+        prefs.all.keys
+            .filter { key -> profilePrefixes.any { prefix -> key.startsWith(prefix) && key.removePrefix(prefix) != keepId } }
+            .forEach(editor::remove)
+        editor.apply()
+
+        retryAfterByCommand.keys.retainAll(setOf(keepId))
+        record(
+            "UUID_STORAGE",
+            "Confirmed new chat for profile=$browserId; removed historical UUID state and retained only the active UUID=$keepId"
+        )
     }
 
     private fun readIds(key: String): List<String> =
