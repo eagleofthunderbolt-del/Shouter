@@ -15,15 +15,18 @@ import android.webkit.WebView
 internal object ShouterMemoryPressureManager {
     const val PREF_ENABLED = "memory_pressure_manager_enabled"
     private const val CACHE_TRIM_COOLDOWN_MS = 60_000L
+    private const val PROCESS_MEMORY_DIAGNOSTIC_INTERVAL_MS = 30_000L
     private val lock = Any()
     private var lastCacheTrimAtMs = 0L
+    private var lastProcessMemoryDiagnosticAtMs = 0L
 
     fun handle(
         context: Context,
         stage: String,
         level: Int?,
         webViews: Collection<WebView>,
-        profileIds: Collection<String>
+        profileIds: Collection<String>,
+        webViewProfileIds: Collection<String> = emptyList()
     ) {
         val appContext = context.applicationContext
         val activityManager =
@@ -64,8 +67,14 @@ internal object ShouterMemoryPressureManager {
             append("thresholdMb=").append(toMb(memory.threshold)).append(' ')
             append("appPssMb=").append(debugMemory.totalPss / 1024).append(' ')
             append("appHeapUsedMb=").append(toMb(heapUsed)).append(' ')
-            append("appHeapMaxMb=").append(toMb(runtime.maxMemory()))
+            append("appHeapMaxMb=").append(toMb(runtime.maxMemory())).append(' ')
+            append("liveWebViews=").append(webViews.size).append(' ')
+            append("workspaceProfiles=").append(profileIds.distinct().size).append(' ')
+            append("liveWebViewProfiles=").append(webViewProfileIds.distinct().joinToString(",").ifBlank { "unmapped" })
         }
+
+        val processMemory = if (high || critical) collectProcessMemoryIfDue(appContext, activityManager) else ""
+        val diagnosticDetail = if (processMemory.isBlank()) detail else "$detail $processMemory"
 
         val enabled = appContext.getSharedPreferences(
             ShouterState.PREFS,
@@ -77,7 +86,7 @@ internal object ShouterMemoryPressureManager {
                 appContext,
                 profileId,
                 stage,
-                detail + if (enabled) " managerEnabled=true" else " managerEnabled=false"
+                diagnosticDetail + if (enabled) " managerEnabled=true" else " managerEnabled=false"
             )
         }
 
@@ -129,6 +138,53 @@ internal object ShouterMemoryPressureManager {
                 "MEMORY_CACHE_TRIM_FAILED",
                 "pressure=$pressure; WebView cache clear threw an exception"
             )
+        }
+    }
+
+    /**
+     * Samples Shouter-owned processes at most once per 30 seconds during high
+     * pressure. This is diagnostic only: it never changes WebView lifecycle or
+     * page state. Renderer processes are included when Android exposes them.
+     */
+    private fun collectProcessMemoryIfDue(
+        context: Context,
+        activityManager: ActivityManager
+    ): String {
+        val now = SystemClock.elapsedRealtime()
+        val allowed = synchronized(lock) {
+            if (now - lastProcessMemoryDiagnosticAtMs >= PROCESS_MEMORY_DIAGNOSTIC_INTERVAL_MS) {
+                lastProcessMemoryDiagnosticAtMs = now
+                true
+            } else false
+        }
+        if (!allowed) return ""
+
+        return runCatching {
+            val packageName = context.packageName
+            val processes = activityManager.runningAppProcesses.orEmpty().filter { process ->
+                process.processName == packageName || process.processName.startsWith("$packageName:")
+            }
+            if (processes.isEmpty()) {
+                "processMemory=unavailable_in_running_process_list"
+            } else {
+                val memory = activityManager.getProcessMemoryInfo(processes.map { it.pid }.toIntArray())
+                val entries = processes.zip(memory).map { (process, info) ->
+                    val renderer = process.processName.contains("sandboxed_process", ignoreCase = true) ||
+                        process.processName.contains("privileged_process", ignoreCase = true)
+                    val kind = if (renderer) "webview_renderer_candidate" else "app_process"
+                    "$kind name=${process.processName.take(120)} pid=${process.pid} importance=${process.importance} " +
+                        "pssMb=${info.totalPss / 1024} dalvikPssMb=${info.dalvikPss / 1024} " +
+                        "nativePssMb=${info.nativePss / 1024} otherPssMb=${info.otherPss / 1024} " +
+                        "privateDirtyMb=${info.totalPrivateDirty / 1024}"
+                }
+                val rendererCount = processes.count { process ->
+                    process.processName.contains("sandboxed_process", ignoreCase = true) ||
+                        process.processName.contains("privileged_process", ignoreCase = true)
+                }
+                "processMemory=[$entries] rendererProcessesVisible=$rendererCount"
+            }
+        }.getOrElse { error ->
+            "processMemory=sample_failed:${error.javaClass.simpleName}"
         }
     }
 
