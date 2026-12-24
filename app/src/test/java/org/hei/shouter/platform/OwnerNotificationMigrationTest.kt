@@ -96,7 +96,7 @@ class OwnerNotificationMigrationTest {
     }
 
     @Test
-    fun successfulRetryEntersEventProcessingExactlyOnce() {
+    fun successfulRetryMarksReadyAndStopsFurtherMigrationAttempts() {
         var attempts = 0
         var readyCallbacks = 0
 
@@ -126,6 +126,20 @@ class OwnerNotificationMigrationTest {
         assertTrue(laterEvent)
         assertEquals(2, attempts)
         assertEquals(2, readyCallbacks)
+    }
+
+    @Test
+    fun migrationExceptionFailsClosedWithoutRunningAction() {
+        var actionCalls = 0
+
+        val proceeded = runAfterNotificationMigration(
+            currentlyReady = false,
+            migrate = { throw SecurityException("migration unavailable") },
+            action = { actionCalls++ }
+        )
+
+        assertFalse(proceeded)
+        assertEquals(0, actionCalls)
     }
 
 }
