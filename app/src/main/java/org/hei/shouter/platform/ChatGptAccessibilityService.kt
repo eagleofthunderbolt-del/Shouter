@@ -55,13 +55,13 @@ class ChatGptAccessibilityService : AccessibilityService() {
                                 OwnerCommand.INSERT_ACTIVATION_TEXT -> insertActivationText(root)
                                 OwnerCommand.NOTIFY_OWNER -> {
                                     try {
-                                        notifications.deliver(parsed.value.payload.orEmpty())
+                                        notifications.deliver()
                                     } finally {
                                         preferences.setMasterEnabled(false)
                                         previousMessages = null
                                     }
                                 }
-                                OwnerCommand.NOTIFY_BUT_CONTINUE -> notifications.deliver(parsed.value.payload.orEmpty())
+                                OwnerCommand.NOTIFY_BUT_CONTINUE -> notifications.deliver()
                             }
                         }
                     }
