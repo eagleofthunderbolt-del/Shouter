@@ -143,7 +143,9 @@ class ShouterKeepAliveService : Service() {
             val enabled = appContext.getSharedPreferences(
                 ShouterState.PREFS,
                 Context.MODE_PRIVATE
-            ).getBoolean(ShouterState.SHOUTER_ENABLED, true)
+            ).getBoolean(ShouterState.SHOUTER_ENABLED, true) &&
+                (AppPluginRegistry.isInternalMonitoringEnabled(appContext) ||
+                    AppPluginRegistry.hasEnabledExternalPlugins(appContext))
 
             val serviceIntent = Intent(appContext, ShouterKeepAliveService::class.java)
             if (enabled) {
