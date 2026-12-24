@@ -159,8 +159,9 @@ internal object BrowserAutomationEngine {
           const bodyText = fullBodyText.slice(0, 16000);
           // Commands are appended to the end of AI responses. Preserve every
           // Shouter command line from the full loaded DOM beyond the text cap.
+          const bodyLineSet = new Set(bodyText.split(/\r?\n/));
           const commandLines = fullBodyText.split(/\r?\n/)
-            .filter(line => /\/\/Shouter-/i.test(line));
+            .filter(line => /\/\/Shouter-/i.test(line) && !bodyLineSet.has(line));
           const commandScanText = commandLines.join('\n');
           const scanText = commandScanText ? bodyText + '\n' + commandScanText : bodyText;
           // Keep the routine snapshot cheap. The old implementation walked every
