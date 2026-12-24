@@ -23,6 +23,11 @@ object AppPluginRegistry {
     fun hasEnabledExternalPlugins(context: Context): Boolean =
         descriptors.any { isEnabled(context, it.id) }
 
+    fun isExternalPackageEnabled(context: Context, packageName: String?): Boolean =
+        packageName != null && descriptors.any { descriptor ->
+            descriptor.packageName == packageName && isEnabled(context, descriptor.id)
+        }
+
     fun isEnabled(context: Context, id: String): Boolean =
         context.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
             .getBoolean(preferenceKey(id), true)
