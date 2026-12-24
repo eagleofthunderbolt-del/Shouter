@@ -58,7 +58,13 @@ class OwnerNotificationDeliveryTest {
         assertEquals("Shouter event ready", extras.getCharSequence(android.app.Notification.EXTRA_TITLE))
         assertEquals("A Shouter event is ready for review.", extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
         assertEquals("A Shouter event is ready for review.", extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT))
-        assertTrue(!renderedText.contains("Shouter-"))
-        assertTrue(!renderedText.contains("PRIVATE-CONVERSATION"))
+        val allowedVisibleText = setOf(
+            "Shouter event ready",
+            "A Shouter event is ready for review."
+        )
+        assertTrue(
+            renderedText.split(Regex("\\s{2,}")).filter { it.isNotBlank() }
+                .all { visible -> allowedVisibleText.any { visible.contains(it) } }
+        )
     }
 }
