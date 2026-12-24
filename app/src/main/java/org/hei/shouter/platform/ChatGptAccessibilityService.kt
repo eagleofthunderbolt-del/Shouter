@@ -22,7 +22,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         preferences = ShouterRuntimePreferences(this).also { it.migrateLegacyStateIfNeeded() }
-        notifications = OwnerNotificationDelivery(this)
+        notifications = OwnerNotificationDelivery(this).also { it.clearLegacyPayloadNotificationOnce() }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
