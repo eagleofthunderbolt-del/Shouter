@@ -15,6 +15,35 @@ import android.webkit.WebView
  */
 internal fun internalBrowserProfileStateKey(key: String, browserId: String): String = "${key}_${browserId}"
 
+/**
+ * Legacy command state was global before browser-profile isolation. Preserve
+ * those old identities as a read-only global quarantine after upgrade; new
+ * command state is written only to profile-scoped keys.
+ */
+internal fun internalBrowserCommandIsHandled(
+    profileHandledIds: Set<String>,
+    legacyHandledIds: Set<String>,
+    legacyPendingSendIds: Set<String>,
+    commandId: String
+): Boolean = commandId in profileHandledIds ||
+    commandId in legacyHandledIds ||
+    commandId in legacyPendingSendIds
+
+internal fun internalBrowserNotificationWasSent(
+    profileNotifiedIds: Set<String>,
+    legacyNotifiedIds: Set<String>,
+    commandId: String
+): Boolean = commandId in profileNotifiedIds || commandId in legacyNotifiedIds
+
+internal fun internalBrowserInFlightTimestamp(
+    profileInFlight: Map<String, Long>,
+    legacyInFlight: Map<String, Long>,
+    commandId: String
+): Long? = listOfNotNull(profileInFlight[commandId], legacyInFlight[commandId]).maxOrNull()
+
+internal fun internalBrowserRetryDeadline(profileDeadline: Long, legacyDeadline: Long): Long =
+    maxOf(profileDeadline, legacyDeadline)
+
 internal fun internalBrowserPollIntervalMs(idlePollStreak: Int, backgrounded: Boolean): Long {
     if (backgrounded) return 5_000L
     return when (idlePollStreak.coerceAtLeast(0)) {
@@ -364,6 +393,8 @@ internal class InternalBrowserCommandMonitor(
                         } else {
                             val dispatchWaits = parsed.mapNotNull { candidate ->
                                 val reason = when {
+                                    isLegacyPendingSend(candidate.id) -> "legacy_pending_send_quarantine_no_auto_replay"
+                                    isLegacyHandled(candidate.id) -> "legacy_global_handled_quarantine"
                                     isHandled(candidate.id) -> "already_handled_in_this_profile"
                                     isInFlight(candidate.id) -> "already_in_flight_in_this_profile"
                                     retryAfter(candidate.id) > now -> "retry_backoff_until=${retryAfter(candidate.id)}"
@@ -929,7 +960,10 @@ internal class InternalBrowserCommandMonitor(
 
     private fun retryAfter(id: String): Long = maxOf(
         retryAfterByCommand[id] ?: 0L,
-        prefs.getLong(internalBrowserProfileStateKey(RETRY_AFTER_PREFIX, browserId) + id, 0L)
+        internalBrowserRetryDeadline(
+            prefs.getLong(internalBrowserProfileStateKey(RETRY_AFTER_PREFIX, browserId) + id, 0L),
+            prefs.getLong(RETRY_AFTER_PREFIX + id, 0L)
+        )
     )
 
     private fun scheduleRetry(id: String) {
@@ -943,8 +977,17 @@ internal class InternalBrowserCommandMonitor(
         prefs.edit().remove(internalBrowserProfileStateKey(RETRY_AFTER_PREFIX, browserId) + id).apply()
     }
 
+    private fun isLegacyHandled(id: String): Boolean = id in readIds(HANDLED_IDS_KEY)
+
+    private fun isLegacyPendingSend(id: String): Boolean = id in readIds(PENDING_SEND_IDS_KEY)
+
     private fun isHandled(id: String): Boolean = synchronized(HANDLED_LOCK) {
-        id in readIds(internalBrowserProfileStateKey(HANDLED_IDS_KEY, browserId))
+        internalBrowserCommandIsHandled(
+            profileHandledIds = readIds(internalBrowserProfileStateKey(HANDLED_IDS_KEY, browserId)).toSet(),
+            legacyHandledIds = readIds(HANDLED_IDS_KEY).toSet(),
+            legacyPendingSendIds = readIds(PENDING_SEND_IDS_KEY).toSet(),
+            commandId = id
+        )
     }
 
     private fun isInFlight(id: String): Boolean = synchronized(HANDLED_LOCK) {
@@ -1000,7 +1043,11 @@ internal class InternalBrowserCommandMonitor(
 
     private fun notifyOwnerOnce(id: String, message: String) {
         val alreadyNotified = synchronized(HANDLED_LOCK) {
-            id in readIds(internalBrowserProfileStateKey(NOTIFIED_IDS_KEY, browserId))
+            internalBrowserNotificationWasSent(
+                profileNotifiedIds = readIds(internalBrowserProfileStateKey(NOTIFIED_IDS_KEY, browserId)).toSet(),
+                legacyNotifiedIds = readIds(NOTIFIED_IDS_KEY).toSet(),
+                commandId = id
+            )
         }
         if (alreadyNotified) return
         // Notification IDs are stable, so a process restart between notify and
@@ -1023,18 +1070,26 @@ internal class InternalBrowserCommandMonitor(
     private fun readIds(key: String): List<String> =
         prefs.getString(key, "").orEmpty().split('\n').filter(String::isNotBlank)
 
-    private fun readInFlight(): Map<String, Long> =
-        prefs.getString(internalBrowserProfileStateKey(IN_FLIGHT_IDS_KEY, browserId), "").orEmpty()
-            .lineSequence()
-            .mapNotNull { line ->
-                val separator = line.lastIndexOf('|')
-                if (separator <= 0) null
-                else {
-                    val id = line.substring(0, separator)
-                    val timestamp = line.substring(separator + 1).toLongOrNull()
-                    timestamp?.let { id to it }
-                }
-            }.toMap()
+    private fun readInFlight(): Map<String, Long> {
+        fun read(key: String): Map<String, Long> =
+            prefs.getString(key, "").orEmpty()
+                .lineSequence()
+                .mapNotNull { line ->
+                    val separator = line.lastIndexOf('|')
+                    if (separator <= 0) null
+                    else {
+                        val id = line.substring(0, separator)
+                        val timestamp = line.substring(separator + 1).toLongOrNull()
+                        timestamp?.let { id to it }
+                    }
+                }.toMap()
+
+        val profileState = read(internalBrowserProfileStateKey(IN_FLIGHT_IDS_KEY, browserId))
+        val legacyState = read(IN_FLIGHT_IDS_KEY)
+        return (profileState.keys + legacyState.keys).associateWith { id ->
+            internalBrowserInFlightTimestamp(profileState, legacyState, id) ?: 0L
+        }
+    }
 
 
     private fun notifyOwner(commandId: String, message: String) {
