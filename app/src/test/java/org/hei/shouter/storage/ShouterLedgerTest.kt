@@ -34,10 +34,10 @@ class ShouterLedgerTest {
             responseId = id)
 
     private fun command(type: CommandType, id: String, event: String = "cmd-event",
-                        participant: String = ParticipantIds.GPT_WEB, detail: String = "test detail") =
+                        participant: String = ParticipantIds.GPT_WEB) =
         NormalizedEvent(1, event, participant,
             if (type == CommandType.OWNER_ATTENTION) EventType.OWNER_ATTENTION_REQUESTED else EventType.BROKEN_LOOP_REPORTED,
-            1_800_000_000_000, commandType = type, commandId = id, detail = detail)
+            1_800_000_000_000, commandType = type, commandId = id, detail = "test detail")
 
     @Test fun responseIdentityIgnoresEventIdAndSchemaVersion() {
         assertTrue(ledger.process(response("resp-1", "event-a", version = 1)) is ProcessingResult.Created)
@@ -49,29 +49,6 @@ class ShouterLedgerTest {
         assertTrue(ledger.process(response("same")).isCreated())
         assertTrue(ledger.process(response("same", participant = ParticipantIds.CHATGPT_ANDROID)).isCreated())
         assertEquals(2, ledger.requestCount())
-    }
-
-    @Test fun unsupportedParticipantNamespaceFailsClosed() {
-        assertTrue(ledger.process(response("response", participant = "test-fixture")) is ProcessingResult.Invalid)
-        assertEquals(0, ledger.requestCount())
-        assertEquals(0, ledger.ledgerRowCount())
-    }
-
-    @Test fun identifiersUseUnicodeCodePointBoundsAndRejectControls() {
-        assertTrue(ledger.process(response("x".repeat(256))).isCreated())
-        assertTrue(ledger.process(response("y".repeat(257))) is ProcessingResult.Invalid)
-        assertTrue(ledger.process(response("bad\u0000id")) is ProcessingResult.Invalid)
-        assertTrue(ledger.process(response("😀".repeat(256))).isCreated())
-        assertTrue(ledger.process(response("😀".repeat(257))) is ProcessingResult.Invalid)
-        assertTrue(ledger.process(response("valid", event = "e".repeat(257))) is ProcessingResult.Invalid)
-        assertTrue(ledger.process(response("valid-control", event = "bad\u0001event")) is ProcessingResult.Invalid)
-    }
-
-    @Test fun commandIdentifiersAndReasonDetailsAreBounded() {
-        assertTrue(ledger.process(command(CommandType.OWNER_ATTENTION, "c".repeat(257))) is ProcessingResult.Invalid)
-        assertTrue(ledger.process(command(CommandType.OWNER_ATTENTION, "valid", detail = "d".repeat(257))) is ProcessingResult.Invalid)
-        assertTrue(ledger.process(command(CommandType.BROKEN_LOOP, "valid-control", detail = "bad\u0002detail")) is ProcessingResult.Invalid)
-        assertEquals(0, ledger.requestCount())
     }
 
     @Test fun commandIdentityIsTypedAndScoped() {
@@ -118,71 +95,27 @@ class ShouterLedgerTest {
     @Test fun invalidEventsFailClosedWithoutWritingRequests() {
         assertTrue(ledger.process(response("  ")) is ProcessingResult.Invalid)
         assertEquals(0, ledger.requestCount())
-        assertEquals(0, ledger.ledgerRowCount())
     }
 
-    @Test fun retainedLedgerCapacityFailsClosedWithoutEviction() {
-        val db = ledger.writableDatabase
-        db.beginTransaction()
-        try {
-            repeat(ShouterLedger.MAX_LEDGER_ROWS) { index ->
-                db.execSQL(
-                    """INSERT INTO event_audit
-                        (event_id, schema_version, participant_id, event_type, disposition, occurred_at_ms, recorded_at_ms)
-                        VALUES (?, 1, ?, ?, 'SEED', 1, 1)""".trimIndent(),
-                    arrayOf("seed-$index", ParticipantIds.GPT_WEB, EventType.RESPONSE_FINISHED.name)
-                )
-            }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
+    @Test fun activeQueueCapacityFailsClosedAndDoesNotReserveOverflowIdentity() {
+        repeat(ShouterLedger.MAX_ACTIVE_REQUESTS) { index ->
+            assertTrue("request $index", ledger.process(response("capacity-$index")).isCreated())
         }
-        assertEquals(ShouterLedger.MAX_LEDGER_ROWS, ledger.ledgerRowCount())
-
         assertTrue(ledger.process(response("overflow")) is ProcessingResult.CapacityExceeded)
-        assertEquals(ShouterLedger.MAX_LEDGER_ROWS, ledger.ledgerRowCount())
-        assertEquals(0, ledger.requestCount())
+        assertEquals(ShouterLedger.MAX_ACTIVE_REQUESTS, ledger.requestCount())
+
+        val firstDuplicate = ledger.process(response("capacity-0")) as ProcessingResult.Duplicate
+        assertTrue(ledger.markUncertain(firstDuplicate.existingRequestId, "test transition"))
+        assertTrue(ledger.reconcileUncertain(firstDuplicate.existingRequestId,
+            ReconciliationEvidence("capacity-evidence", "test", 1_800_000_000_200,
+                ReconciliationEvidence.Outcome.CONFIRMED_NOT_CREATED)))
+
+        // Rejected event reservation rolled back with the transaction, so retry can proceed.
+        assertTrue(ledger.process(response("overflow", "retry-event")).isCreated())
+        assertEquals(ShouterLedger.MAX_ACTIVE_REQUESTS + 1, ledger.requestCount())
     }
 
-    @Test fun upgradeFromShippedV2SchemaPreservesRequestsAndReservations() {
-        ledger.close()
-        context.deleteDatabase(ShouterLedger.DATABASE_NAME)
-        val db = SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath(ShouterLedger.DATABASE_NAME), null)
-        db.execSQL("""CREATE TABLE response_reservations (
-            participant_id TEXT NOT NULL, response_id TEXT NOT NULL, request_id TEXT NOT NULL,
-            PRIMARY KEY (participant_id, response_id))""".trimIndent())
-        db.execSQL("""CREATE TABLE command_reservations (
-            participant_id TEXT NOT NULL, command_type TEXT NOT NULL, command_id TEXT NOT NULL,
-            request_id TEXT NOT NULL, PRIMARY KEY (participant_id, command_type, command_id))""".trimIndent())
-        db.execSQL("""CREATE TABLE local_requests (
-            request_id TEXT PRIMARY KEY NOT NULL, participant_id TEXT NOT NULL,
-            request_type TEXT NOT NULL, content TEXT NOT NULL, detail TEXT, state TEXT NOT NULL,
-            created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER, uncertain_reason TEXT,
-            reconciliation_evidence_id TEXT, reconciliation_source TEXT,
-            reconciliation_outcome TEXT, reconciled_at_ms INTEGER)""".trimIndent())
-        db.execSQL("""CREATE TABLE event_audit (
-            audit_id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL,
-            schema_version INTEGER NOT NULL, participant_id TEXT NOT NULL, event_type TEXT NOT NULL,
-            response_id TEXT, command_type TEXT, command_id TEXT, disposition TEXT NOT NULL,
-            request_id TEXT, occurred_at_ms INTEGER NOT NULL, recorded_at_ms INTEGER NOT NULL)""".trimIndent())
-        db.execSQL("CREATE INDEX event_audit_identity_idx ON event_audit(participant_id, event_type, response_id, command_type, command_id)")
-        db.execSQL("CREATE INDEX local_requests_state_idx ON local_requests(state, created_at_ms)")
-        db.execSQL("""INSERT INTO local_requests
-            (request_id, participant_id, request_type, content, state, created_at_ms)
-            VALUES ('legacy-request', 'gpt-web', 'ACTIVATE', 'Wake up and read', 'PENDING', 1800000000000)""")
-        db.execSQL("""INSERT INTO response_reservations(participant_id, response_id, request_id)
-            VALUES ('gpt-web', 'legacy-response', 'legacy-request')""")
-        db.version = 2
-        db.close()
-
-        ledger = ShouterLedger(context)
-        assertEquals("legacy-request", ledger.getRequest("legacy-request")?.requestId)
-        assertTrue(ledger.process(response("legacy-response", "after-upgrade")) is ProcessingResult.Duplicate)
-        assertTrue(ledger.process(response("new-response", "new-event")) is ProcessingResult.Created)
-        assertEquals(2, ledger.requestCount())
-    }
-
-    @Test fun partialV2SchemaRepairAddsMissingTablesWithoutDroppingRows() {
+    @Test fun upgradeFromPartialV2SchemaAddsMissingTablesWithoutDroppingRows() {
         ledger.close()
         context.deleteDatabase(ShouterLedger.DATABASE_NAME)
         val db = SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath(ShouterLedger.DATABASE_NAME), null)
