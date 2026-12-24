@@ -42,21 +42,20 @@ class DeveloperInterfaceTest {
         } else {
             ShouterDeveloperDiagnostics.inspect(context, browserId, fixturePage(), command)
         }
-        val result = JSONObject(
-            ShouterDeveloperProtocol.responseJson(
+        val responseJson = ShouterDeveloperProtocol.responseJson(
                 requestId = requestId,
                 commandName = commandName,
                 status = status,
                 data = data,
                 evidenceSource = "android_instrumentation_fixture"
             )
-        )
+        val result = JSONObject(responseJson)
 
-        instrumentation.sendStatus(2, Bundle().apply { putString("shouter_result", result.toString()) })
+        instrumentation.sendStatus(2, Bundle().apply { putString("shouter_result", responseJson) })
         assertEquals(requestId, result.optString("request_id"))
         assertTrue(
             "Developer response exceeded canonical limit",
-            result.toString().length <= ShouterDeveloperProtocol.MAX_RESPONSE_CHARS
+            responseJson.length <= ShouterDeveloperProtocol.MAX_RESPONSE_CHARS
         )
         assertEquals(2, result.optInt("schema_version"))
         assertEquals("android_instrumentation_fixture", result.optString("evidence_source"))
@@ -114,7 +113,7 @@ class DeveloperInterfaceTest {
         ShouterDeveloperProtocol.Command.values().forEach { command ->
             val (status, data) = ShouterDeveloperDiagnostics.inspect(context, "instrumentation", page, command)
             assertTrue("Missing diagnostic data for ${command.wireName}", data.isNotEmpty())
-            assertTrue("Diagnostic payload too large for ${command.wireName}", data.entries.sumOf { it.key.length + it.value.length } <= MAX_RESPONSE_CHARS)
+            assertTrue("Diagnostic payload too large for ${command.wireName}", data.entries.sumOf { it.key.length + it.value.length } <= ShouterDeveloperProtocol.MAX_RESPONSE_CHARS)
         }
     }
 
@@ -146,6 +145,4 @@ class DeveloperInterfaceTest {
 
     private fun validRequestId(raw: String?): String =
         raw?.takeIf(ShouterDeveloperProtocol::isValidRequestId) ?: UUID.randomUUID().toString()
-
-
 }
