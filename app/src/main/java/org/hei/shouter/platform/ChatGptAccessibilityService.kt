@@ -196,7 +196,7 @@ class ChatGptAccessibilityService : AccessibilityService() {
 
 /**
  * Prevents all event work until legacy payload-notification cleanup is durable.
- * The onReady callback is deliberately not invoked when migration fails.
+ * The action callback is deliberately not invoked when migration fails.
  */
 internal fun runAfterNotificationMigration(
     currentlyReady: Boolean,
