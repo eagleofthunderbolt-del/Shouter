@@ -71,9 +71,9 @@ class ShouterDeveloperProtocolTest {
         )
         assertTrue(response.length <= ShouterDeveloperProtocol.MAX_RESPONSE_CHARS)
         assertTrue(response.contains("\"schema_version\":2"))
-        assertTrue(response.contains("\\\"status\\\":\\\"UNKNOWN\\\""))
+        assertTrue(response.contains("\"status\":\"UNKNOWN\""))
         assertTrue(response.contains("\"evidence_source\":\"android_instrumentation_fixture\""))
-        assertTrue(response.contains("\\\"truncated\\\":true"))
+        assertTrue(response.contains("\"truncated\":true"))
     }
 
     @Test fun canonicalEnvelopeSupportsUnknownCommandNamesWithoutASecondSerializer() {
@@ -87,7 +87,7 @@ class ShouterDeveloperProtocolTest {
         )
         assertTrue(response.contains("\"schema_version\":2"))
         assertTrue(response.contains("\"command\":\"unsupported_command\""))
-        assertTrue(response.contains("\\\"status\\\":\\\"UNKNOWN\\\""))
+        assertTrue(response.contains("\"status\":\"UNKNOWN\""))
         assertTrue(response.contains("\"evidence_source\":\"android_instrumentation_fixture\""))
     }
     @Test fun oversizedCommandNameCannotBreakResponseBound() {
@@ -98,8 +98,8 @@ class ShouterDeveloperProtocolTest {
             evidenceSource = "android_instrumentation_fixture"
         )
         assertTrue(response.length <= ShouterDeveloperProtocol.MAX_RESPONSE_CHARS)
-        assertTrue(response.contains("\\\"status\\\":\\\"UNKNOWN\\\""))
-        assertTrue(response.contains("\\\"truncated\\\":true"))
+        assertTrue(response.contains("\"status\":\"UNKNOWN\""))
+        assertTrue(response.contains("\"truncated\":true"))
     }
 
 }
