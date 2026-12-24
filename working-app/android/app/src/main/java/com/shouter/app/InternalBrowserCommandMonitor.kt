@@ -15,6 +15,16 @@ import android.webkit.WebView
  */
 internal fun internalBrowserProfileStateKey(key: String, browserId: String): String = "${key}_${browserId}"
 
+internal data class InternalBrowserNotificationIdentity(val tag: String, val id: Int)
+
+internal fun internalBrowserNotificationIdentity(
+    browserId: String,
+    commandId: String
+): InternalBrowserNotificationIdentity = InternalBrowserNotificationIdentity(
+    tag = "shouter_internal_browser:$browserId",
+    id = commandId.hashCode()
+)
+
 internal fun internalBrowserPollIntervalMs(idlePollStreak: Int, backgrounded: Boolean): Long {
     if (backgrounded) return 5_000L
     return when (idlePollStreak.coerceAtLeast(0)) {
@@ -1054,7 +1064,8 @@ internal class InternalBrowserCommandMonitor(
             .setShowWhen(true)
             .setAutoCancel(true)
             .build()
-        manager.notify(commandId.hashCode(), notification)
+        val identity = internalBrowserNotificationIdentity(browserId, commandId)
+        manager.notify(identity.tag, identity.id, notification)
     }
 
     private fun publishStatus(message: String) {
