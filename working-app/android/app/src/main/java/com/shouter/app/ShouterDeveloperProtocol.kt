@@ -81,8 +81,8 @@ internal object ShouterDeveloperProtocol {
         return if (payload.length <= MAX_RESPONSE_CHARS) payload else buildString {
             append("{")
             append("\"schema_version\":2,")
-            append("\"request_id\":").append(jsonString(requestId)).append(",")
-            append("\"command\":").append(jsonString(commandName)).append(",")
+            append("\"request_id\":").append(jsonString(safeRequestId)).append(",")
+            append("\"command\":").append(jsonString(safeCommandName)).append(",")
             append("\"captured_at\":").append(jsonString(safeCapturedAt)).append(",")
             append("\"status\":\"UNKNOWN\",")
             append("\"evidence_source\":").append(jsonString(safeEvidenceSource)).append(",")
