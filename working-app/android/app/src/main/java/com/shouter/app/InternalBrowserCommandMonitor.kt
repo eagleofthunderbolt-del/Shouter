@@ -44,8 +44,9 @@ internal class InternalBrowserCommandMonitor(
     private val pollRunnable: Runnable = object : Runnable {
         override fun run() {
             if (!active) return
-            if (!prefs.getBoolean(ShouterState.SHOUTER_ENABLED, true)) {
-                record("MONITOR", "Stopped because global Shouter monitoring is OFF")
+            if (!prefs.getBoolean(ShouterState.SHOUTER_ENABLED, true) ||
+                !AppPluginRegistry.isInternalMonitoringEnabled(context)) {
+                record("MONITOR", "Stopped because global or internal-browser monitoring is OFF")
                 stop()
                 return
             }
