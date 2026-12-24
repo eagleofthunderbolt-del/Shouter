@@ -79,4 +79,55 @@ class OwnerNotificationMigrationTest {
         assertFalse(cancelled)
         assertFalse(persisted)
     }
+    @Test
+    fun failedNotificationMigrationDoesNotEnterEventProcessing() {
+        var rootInspections = 0
+        var readyCallbacks = 0
+
+        val proceeded = runNotificationMigrationGate(
+            currentlyReady = false,
+            migrate = { false },
+            onReady = { rootInspections++ }
+        ) {
+            readyCallbacks++
+        }
+
+        assertFalse(proceeded)
+        assertEquals(0, rootInspections)
+        assertEquals(0, readyCallbacks)
+    }
+
+    @Test
+    fun successfulRetryEntersEventProcessingExactlyOnce() {
+        var attempts = 0
+        var readyCallbacks = 0
+
+        val first = runNotificationMigrationGate(
+            currentlyReady = false,
+            migrate = { attempts++; false },
+            onReady = { readyCallbacks++ }
+        )
+        assertFalse(first)
+        assertEquals(1, attempts)
+        assertEquals(0, readyCallbacks)
+
+        val second = runNotificationMigrationGate(
+            currentlyReady = false,
+            migrate = { attempts++; true },
+            onReady = { readyCallbacks++ }
+        )
+        assertTrue(second)
+        assertEquals(2, attempts)
+        assertEquals(1, readyCallbacks)
+
+        val laterEvent = runNotificationMigrationGate(
+            currentlyReady = true,
+            migrate = { attempts++; false },
+            onReady = { readyCallbacks++ }
+        )
+        assertTrue(laterEvent)
+        assertEquals(2, attempts)
+        assertEquals(2, readyCallbacks)
+    }
+
 }
