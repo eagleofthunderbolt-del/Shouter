@@ -35,7 +35,7 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
             // Bound durable work in the same transaction as reservation and request creation.
             // If full, returning without marking the transaction successful rolls back the reservation.
             val retainedCount = db.rawQuery(
-                "SELECT COUNT(*) FROM local_requests",
+                "SELECT (SELECT COUNT(*) FROM response_reservations) + (SELECT COUNT(*) FROM command_reservations)",
                 null
             ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
             if (retainedCount >= MAX_LEDGER_ENTRIES) {
