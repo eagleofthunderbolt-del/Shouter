@@ -66,4 +66,18 @@ class InternalBrowserPollIntervalTest {
         assertEquals(30_000L, internalBrowserRetryDeadline(profileDeadline = 10_000L, legacyDeadline = 30_000L))
     }
 
+    @Test
+    fun legacyContextReplayMarkerPreventsASecondReplayAfterProfileUpgrade() {
+        assertEquals(true, internalBrowserContextReplayWasStarted(profileStarted = false, legacyStarted = true))
+        assertEquals(true, internalBrowserContextReplayWasStarted(profileStarted = true, legacyStarted = false))
+        assertEquals(false, internalBrowserContextReplayWasStarted(profileStarted = false, legacyStarted = false))
+    }
+
+    @Test
+    fun legacyContextReplayTextRemainsAvailableUntilProfileScopedReplayStarts() {
+        assertEquals("legacy activation", internalBrowserContextReplayText(profileText = null, legacyText = "legacy activation"))
+        assertEquals("profile activation", internalBrowserContextReplayText(profileText = "profile activation", legacyText = "legacy activation"))
+        assertEquals(null, internalBrowserContextReplayText(profileText = null, legacyText = null))
+    }
+
 }
