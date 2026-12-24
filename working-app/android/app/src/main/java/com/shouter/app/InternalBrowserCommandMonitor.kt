@@ -44,6 +44,16 @@ internal fun internalBrowserInFlightTimestamp(
 internal fun internalBrowserRetryDeadline(profileDeadline: Long, legacyDeadline: Long): Long =
     maxOf(profileDeadline, legacyDeadline)
 
+internal fun internalBrowserContextReplayWasStarted(
+    profileStarted: Boolean,
+    legacyStarted: Boolean
+): Boolean = profileStarted || legacyStarted
+
+internal fun internalBrowserContextReplayText(
+    profileText: String?,
+    legacyText: String?
+): String? = sequenceOf(profileText, legacyText).firstOrNull { !it.isNullOrBlank() }
+
 internal fun internalBrowserPollIntervalMs(idlePollStreak: Int, backgrounded: Boolean): Long {
     if (backgrounded) return 5_000L
     return when (idlePollStreak.coerceAtLeast(0)) {
@@ -859,12 +869,18 @@ internal class InternalBrowserCommandMonitor(
     }
 
     private fun contextReplayText(id: String): String? =
-        prefs.getString(contextReplayTextKey(id), null)?.takeIf { it.isNotBlank() }
+        internalBrowserContextReplayText(
+            profileText = prefs.getString(contextReplayTextKey(id), null),
+            legacyText = prefs.getString(CONTEXT_REPLAY_TEXT_PREFIX + id, null)
+        )
 
     private fun contextReplayKey(id: String): String = internalBrowserProfileStateKey(CONTEXT_REPLAY_STARTED_PREFIX, browserId) + id
 
     private fun contextReplayStarted(id: String): Boolean =
-        prefs.getBoolean(contextReplayKey(id), false)
+        internalBrowserContextReplayWasStarted(
+            profileStarted = prefs.getBoolean(contextReplayKey(id), false),
+            legacyStarted = prefs.getBoolean(CONTEXT_REPLAY_STARTED_PREFIX + id, false)
+        )
 
     private fun markContextReplayStarted(id: String) {
         prefs.edit().putBoolean(contextReplayKey(id), true).apply()
