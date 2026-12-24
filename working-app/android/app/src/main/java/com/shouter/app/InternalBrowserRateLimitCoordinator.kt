@@ -52,7 +52,21 @@ internal object InternalBrowserRateLimitCoordinator {
 
     fun blockers(context: Context): List<BlockerState> {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val ids = prefs.getStringSet(BLOCKER_IDS, emptySet()).orEmpty()
+        val storedIds = prefs.getStringSet(BLOCKER_IDS, emptySet()).orEmpty()
+        val selected = selectedIds(context)
+        val ids = storedIds.filter { it in selected }
+        val removed = storedIds - ids.toSet()
+        if (removed.isNotEmpty()) {
+            synchronized(lock) {
+                val current = prefs.getStringSet(BLOCKER_IDS, emptySet()).orEmpty().toMutableSet()
+                current.removeAll(removed)
+                val editor = prefs.edit().putStringSet(BLOCKER_IDS, current)
+                removed.forEach { id ->
+                    editor.remove(EXPIRY_PREFIX + id).remove(REFRESH_PREFIX + id)
+                }
+                editor.commit()
+            }
+        }
         return ids.map { id ->
             BlockerState(
                 id,
