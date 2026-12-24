@@ -65,4 +65,71 @@ class OwnerNotificationDeliveryTest {
         assertTrue(visibleText.isNotEmpty())
         assertTrue(visibleText.all { it in allowedVisibleText })
     }
+    @Test
+    fun clearsLegacyPayloadNotificationOnceAndPreservesLaterGenericAlert() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            InstrumentationRegistry.getInstrumentation().uiAutomation
+                .grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+        assertTrue(manager.areNotificationsEnabled())
+
+        val migrationPrefs = context.getSharedPreferences(
+            OwnerNotificationDelivery.MIGRATION_PREFS,
+            Context.MODE_PRIVATE
+        )
+        val previousMarker = runCatching {
+            migrationPrefs.getBoolean(
+                OwnerNotificationDelivery.KEY_LEGACY_PAYLOAD_NOTIFICATION_CLEARED,
+                false
+            )
+        }.getOrDefault(false)
+
+        try {
+            migrationPrefs.edit()
+                .putBoolean(OwnerNotificationDelivery.KEY_LEGACY_PAYLOAD_NOTIFICATION_CLEARED, false)
+                .commit()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                manager.getNotificationChannel(OwnerNotificationDelivery.CHANNEL_ID) == null
+            ) {
+                manager.createNotificationChannel(
+                    android.app.NotificationChannel(
+                        OwnerNotificationDelivery.CHANNEL_ID,
+                        "Shouter alerts",
+                        NotificationManager.IMPORTANCE_DEFAULT
+                    )
+                )
+            }
+            val legacy = Notification.Builder(context, OwnerNotificationDelivery.CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("Shouter needs your attention")
+                .setContentText("LEGACY-PRIVATE-COMMAND-PAYLOAD")
+                .setStyle(Notification.BigTextStyle().bigText("LEGACY-PRIVATE-COMMAND-PAYLOAD"))
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .build()
+            manager.notify(OwnerNotificationDelivery.NOTIFICATION_ID, legacy)
+            assertTrue(manager.activeNotifications.any { it.id == OwnerNotificationDelivery.NOTIFICATION_ID })
+
+            val firstAdapter = OwnerNotificationDelivery(context)
+            assertTrue(firstAdapter.clearLegacyPayloadNotificationOnce())
+            assertTrue(manager.activeNotifications.none { it.id == OwnerNotificationDelivery.NOTIFICATION_ID })
+
+            assertEquals(
+                OwnerNotificationDeliveryResult.SubmittedToSystem,
+                firstAdapter.deliver()
+            )
+            assertTrue(manager.activeNotifications.any { it.id == OwnerNotificationDelivery.NOTIFICATION_ID })
+
+            val restartedAdapter = OwnerNotificationDelivery(context)
+            assertTrue(restartedAdapter.clearLegacyPayloadNotificationOnce())
+            assertTrue(manager.activeNotifications.any { it.id == OwnerNotificationDelivery.NOTIFICATION_ID })
+        } finally {
+            manager.cancel(OwnerNotificationDelivery.NOTIFICATION_ID)
+            migrationPrefs.edit()
+                .putBoolean(OwnerNotificationDelivery.KEY_LEGACY_PAYLOAD_NOTIFICATION_CLEARED, previousMarker)
+                .commit()
+        }
+    }
+
 }
