@@ -8,7 +8,12 @@ import org.hei.shouter.core.*
 import java.util.UUID
 
 /** Durable app-private ledger. A local request is not proof of external delivery. */
-class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
+class ShouterLedger(
+    context: Context,
+    databaseName: String = DATABASE_NAME,
+    private val maxLedgerEntries: Int = MAX_LEDGER_ENTRIES,
+    private val maxActiveRequests: Int = MAX_ACTIVE_REQUESTS
+) :
     SQLiteOpenHelper(context.applicationContext, databaseName, null, DATABASE_VERSION) {
 
     fun process(inputEvent: NormalizedEvent, nowEpochMs: Long = System.currentTimeMillis()): ProcessingResult {
@@ -38,8 +43,8 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
                 "SELECT (SELECT COUNT(*) FROM response_reservations) + (SELECT COUNT(*) FROM command_reservations)",
                 null
             ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
-            if (retainedCount > MAX_LEDGER_ENTRIES) {
-                return ProcessingResult.CapacityExceeded(MAX_LEDGER_ENTRIES, "RETAINED_LEDGER_ENTRIES")
+            if (retainedCount > maxLedgerEntries) {
+                return ProcessingResult.CapacityExceeded(maxLedgerEntries, "RETAINED_LEDGER_ENTRIES")
             }
 
             // Keep active-work backpressure separate from retained identity history.
@@ -47,8 +52,8 @@ class ShouterLedger(context: Context, databaseName: String = DATABASE_NAME) :
                 "SELECT COUNT(*) FROM local_requests WHERE state IN (?, ?)",
                 arrayOf(RequestState.PENDING.name, RequestState.UNCERTAIN.name)
             ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
-            if (activeCount >= MAX_ACTIVE_REQUESTS) {
-                return ProcessingResult.CapacityExceeded(MAX_ACTIVE_REQUESTS, "ACTIVE_REQUESTS")
+            if (activeCount >= maxActiveRequests) {
+                return ProcessingResult.CapacityExceeded(maxActiveRequests, "ACTIVE_REQUESTS")
             }
 
             val requestType = when (event.type) {
