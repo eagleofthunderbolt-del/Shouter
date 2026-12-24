@@ -61,7 +61,7 @@ class OwnerNotificationDelivery(context: Context) {
      */
     fun clearLegacyPayloadNotificationOnce(): Boolean = synchronized(MIGRATION_LOCK) {
         val prefs = appContext.getSharedPreferences(MIGRATION_PREFS, Context.MODE_PRIVATE)
-        clearLegacyPayloadNotificationOnce(
+        runLegacyPayloadNotificationMigration(
             isMarked = { prefs.getBoolean(KEY_LEGACY_PAYLOAD_NOTIFICATION_CLEARED, false) },
             cancelLegacy = { manager.cancel(NOTIFICATION_ID) },
             persistMarker = {
@@ -94,7 +94,7 @@ class OwnerNotificationDelivery(context: Context) {
 
 
 /** Testable production ordering for the one-time legacy notification migration. */
-internal fun clearLegacyPayloadNotificationOnce(
+internal fun runLegacyPayloadNotificationMigration(
     isMarked: () -> Boolean,
     cancelLegacy: () -> Unit,
     persistMarker: () -> Boolean
