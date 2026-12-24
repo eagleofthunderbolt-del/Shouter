@@ -33,10 +33,12 @@ class ChatGptAccessibilityService : AccessibilityService() {
         if (!::preferences.isInitialized || !::notifications.isInitialized) return
         // Do not inspect or act on conversation content while a legacy payload-bearing
         // notification may still be active. Retry the idempotent migration on later events.
-        if (!notificationMigrationReady) {
-            notificationMigrationReady = notifications.clearLegacyPayloadNotificationOnce()
-            if (!notificationMigrationReady) return
-        }
+        val migrationGatePassed = runNotificationMigrationGate(
+            currentlyReady = notificationMigrationReady,
+            migrate = { notifications.clearLegacyPayloadNotificationOnce() },
+            onReady = { notificationMigrationReady = true }
+        )
+        if (!migrationGatePassed) return
         // Master OFF is a hard privacy boundary: do not acquire or inspect the window tree.
         if (!preferences.accessibilityDisclosureAccepted() || !preferences.masterEnabled()) {
             previousMessages = null
@@ -182,4 +184,19 @@ class ChatGptAccessibilityService : AccessibilityService() {
         private const val MAX_DEPTH = 20
         private const val MAX_FOLLOW_SCROLLS = 12
     }
+}
+
+
+/**
+ * Prevents all event work until legacy payload-notification cleanup is durable.
+ * The onReady callback is deliberately not invoked when migration fails.
+ */
+internal fun runNotificationMigrationGate(
+    currentlyReady: Boolean,
+    migrate: () -> Boolean,
+    onReady: () -> Unit
+): Boolean {
+    if (!currentlyReady && !migrate()) return false
+    onReady()
+    return true
 }
