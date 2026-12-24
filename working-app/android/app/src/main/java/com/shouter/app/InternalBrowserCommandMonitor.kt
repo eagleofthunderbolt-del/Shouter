@@ -1000,9 +1000,10 @@ internal class InternalBrowserCommandMonitor(
 
     private fun reserve(id: String): Boolean = synchronized(HANDLED_LOCK) {
         val handled = readIds(internalBrowserProfileStateKey(HANDLED_IDS_KEY, browserId))
+        val legacyQuarantine = readIds(HANDLED_IDS_KEY).toSet() + readIds(PENDING_SEND_IDS_KEY)
         val now = System.currentTimeMillis()
         val inFlight = readInFlight().filterValues { now - it < IN_FLIGHT_TTL_MS }.toMutableMap()
-        if (id in handled || id in inFlight) {
+        if (id in handled || id in legacyQuarantine || id in inFlight) {
             prefs.edit().putString(
                 internalBrowserProfileStateKey(IN_FLIGHT_IDS_KEY, browserId),
                 inFlight.entries.joinToString("\n") { "${it.key}|${it.value}" }
