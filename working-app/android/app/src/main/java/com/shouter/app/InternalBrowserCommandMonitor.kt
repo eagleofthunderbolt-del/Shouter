@@ -24,6 +24,7 @@ internal class InternalBrowserCommandMonitor(
     private val prefs = context.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
     private var active = false
     private var pollCount = 0
+    private var lastCommandAuditSignature = ""
     private var lastObservedConversationId = ""
     private var contextRecoveryStartedAt = 0L
     private var contextRecoveryFailed = false
@@ -82,6 +83,29 @@ internal class InternalBrowserCommandMonitor(
                     }
                     if (currentConversationId.isNotBlank()) {
                         lastObservedConversationId = currentConversationId
+                    }
+                    val markerDiagnostics = page.visibleText.lineSequence()
+                        .filter { it.contains("Shouter-", ignoreCase = true) }
+                        .map { line -> CommandParser.diagnostic(line) }
+                        .toList()
+                    val auditSignature = markerDiagnostics.joinToString("|")
+                    if (markerDiagnostics.isNotEmpty() && auditSignature != lastCommandAuditSignature) {
+                        val accepted = markerDiagnostics.count { it.startsWith("accepted:") }
+                        val rejected = markerDiagnostics.count { it.startsWith("rejected:") }
+                        val reasons = markerDiagnostics
+                            .filter { it.startsWith("rejected:") }
+                            .groupingBy { it.substringAfter(':') }
+                            .eachCount()
+                            .entries.joinToString(",") { "${it.key}=${it.value}" }
+                        record(
+                            "COMMAND_AUDIT",
+                            "browser=$browserId · markerLines=${markerDiagnostics.size} · accepted=$accepted · rejected=$rejected · rejectionReasons=${reasons.ifBlank { "none" }} · acceptedCommands=" +
+                                markerDiagnostics.filter { it.startsWith("accepted:") }
+                                    .distinct().joinToString(",")
+                        )
+                        lastCommandAuditSignature = auditSignature
+                    } else if (markerDiagnostics.isEmpty()) {
+                        lastCommandAuditSignature = ""
                     }
                     val parsed = page.visibleText.lineSequence()
                         .mapNotNull(CommandParser::parse)
