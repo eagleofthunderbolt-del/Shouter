@@ -86,7 +86,8 @@ internal class InternalBrowserCommandMonitor(
             if (page != null && isShouterControlConversation(page.url) &&
                     contextRecoveryStartedAt == 0L &&
                     activeCommand?.let { pendingSendUrl(it.id) != null } != true &&
-                    !isContextLimitNotice(page.visibleText) && !hasContextPanelNewChat(page)) {
+                    !isContextLimitNotice(page.visibleText) && !hasContextPanelNewChat(page) &&
+                    parseRateLimitMinutes(page.visibleText) == null) {
                     if (!shouterControlPageLogged) {
                         record("MONITOR", "Skipped Shouter control conversation; this page belongs to the user-facing layer")
                         shouterControlPageLogged = true
@@ -96,6 +97,49 @@ internal class InternalBrowserCommandMonitor(
                     record("INSPECT", "Page snapshot unavailable")
                 } else {
                     shouterControlPageLogged = false
+                    val rateLimitMinutes = parseRateLimitMinutes(page.visibleText)
+                    if (rateLimitMinutes != null) {
+                        val previousBlocker = InternalBrowserRateLimitCoordinator.blockers(context)
+                            .firstOrNull { it.profileId == browserId }
+                        val observed = InternalBrowserRateLimitCoordinator.observeRestriction(
+                            context, browserId, rateLimitMinutes
+                        )
+                        val newCooldown = observed != null &&
+                            (previousBlocker == null ||
+                                (previousBlocker.refreshRequestedAt > 0L && observed.refreshRequestedAt == 0L))
+                        if (newCooldown) {
+                            record(
+                                "RATE_LIMIT",
+                                "Restriction detected or renewed in selected internal panel · profile=" + browserId +
+                                    " · retry=" + rateLimitMinutes + "m · shared pause=" + (rateLimitMinutes + 1) + "m"
+                            )
+                        }
+                    }
+                    val currentBlocker = InternalBrowserRateLimitCoordinator.blockers(context)
+                        .firstOrNull { it.profileId == browserId }
+                    if (currentBlocker != null &&
+                        InternalBrowserRateLimitCoordinator.requestRefreshIfDue(context, browserId)) {
+                        record("RATE_LIMIT_REFRESH", "Cooldown expired; refreshing only restricted panel · profile=" + browserId)
+                        publishStatus("Rate limit wait finished. Refreshing this browser and checking recovery.")
+                        webView.reload()
+                    } else if (currentBlocker != null &&
+                        rateLimitMinutes == null &&
+                        page.documentReadyState == "complete" &&
+                        InternalBrowserRateLimitCoordinator.refreshVerificationElapsed(context, browserId)) {
+                        preparePendingSendsForRateLimitReplay()
+                        InternalBrowserRateLimitCoordinator.clearRecoveredBlocker(context, browserId)
+                        record("RATE_LIMIT_CLEAR", "Restriction disappeared after refresh; shared pause can resume · profile=" + browserId)
+                        publishStatus("Rate limit cleared. Queued messages can resume.")
+                    }
+                    val sharedRateLimitPause =
+                        InternalBrowserRateLimitCoordinator.shouldPause(context, browserId)
+                    if (sharedRateLimitPause) {
+                        val remaining = InternalBrowserRateLimitCoordinator.remainingMs(context)
+                        publishStatus(
+                            "Shared rate-limit pause active · " +
+                                (((remaining + 59_999L) / 60_000L).coerceAtLeast(1L)) + " min remaining."
+                        )
+                    }
                     val currentConversationId = conversationId(page.url)
                     if (currentConversationId.isNotBlank() &&
                         lastObservedConversationId.isNotBlank() &&
@@ -388,9 +432,13 @@ internal class InternalBrowserCommandMonitor(
                             publishStatus("New Chat recovery could not be confirmed. No command was sent.")
                         }
                     } else {
+                        val rateLimitReplayCommand = activeCommand?.takeIf { candidate ->
+                            rateLimitReplayText(candidate.id) != null &&
+                                !isHandledOrInFlight(candidate.id) && retryAfter(candidate.id) <= now
+                        }
                         val command = queuedContextCommands.firstOrNull { candidate ->
                             !isHandledOrInFlight(candidate.id) && retryAfter(candidate.id) <= now
-                        } ?: parsed.firstOrNull { candidate ->
+                        } ?: rateLimitReplayCommand ?: parsed.firstOrNull { candidate ->
                             !isHandledOrInFlight(candidate.id) &&
                                 retryAfter(candidate.id) <= now
                         }
@@ -491,6 +539,12 @@ internal class InternalBrowserCommandMonitor(
         internalBrowserPollIntervalMs(idlePollStreak, backgrounded)
 
     private fun handle(command: ShouterCommand, page: BrowserPageModel, afterContextRecovery: Boolean = false) {
+        if (command.type != CommandType.NOTIFY_OWNER &&
+            InternalBrowserRateLimitCoordinator.shouldPause(context, browserId)) {
+            record("RATE_LIMIT_QUEUE", "UUID=" + command.id + " held in its original profile queue during shared cooldown · profile=" + browserId)
+            publishStatus("Message is queued until the shared rate-limit pause clears.")
+            return
+        }
         val previousCommand = activeCommand
         if (previousCommand != null && previousCommand.id != command.id &&
             (isInFlight(previousCommand.id) || pendingSendUrl(previousCommand.id) != null ||
@@ -568,10 +622,13 @@ internal class InternalBrowserCommandMonitor(
             completion(false)
             return
         }
-        val activationText = activationTextOverride?.takeIf { it.isNotBlank() } ?: queuedMessage ?: prefs.getString(
-            ShouterState.ACTIVATION_TEXT,
-            ShouterState.DEFAULT_ACTIVATION_TEXT
-        ).orEmpty()
+        val activationText = activationTextOverride?.takeIf { it.isNotBlank() }
+            ?: rateLimitReplayText(commandId)
+            ?: queuedMessage
+            ?: prefs.getString(
+                ShouterState.ACTIVATION_TEXT,
+                ShouterState.DEFAULT_ACTIVATION_TEXT
+            ).orEmpty()
         val composerCandidates = page.controls.filter { control ->
             if (!control.enabled || !control.editable) return@filter false
             val description = (control.label + " " + control.placeholder).lowercase()
@@ -654,6 +711,16 @@ internal class InternalBrowserCommandMonitor(
             if (refreshed == null) {
                 record("SEND", "Fresh page snapshot unavailable · UUID=$commandId")
                 publishStatus("Page inspection is temporarily unavailable. Will retry Send detection.")
+                completion(false)
+                return@inspect
+            }
+            val rateLimitMinutes = parseRateLimitMinutes(refreshed.visibleText)
+            if (rateLimitMinutes != null) {
+                InternalBrowserRateLimitCoordinator.observeRestriction(context, browserId, rateLimitMinutes)
+            }
+            if (InternalBrowserRateLimitCoordinator.shouldPause(context, browserId)) {
+                record("RATE_LIMIT_SEND_BLOCK", "Send blocked by shared internal-browser cooldown · UUID=" + commandId + " · profile=" + browserId)
+                publishStatus("Send is paused until the restricted browser has recovered.")
                 completion(false)
                 return@inspect
             }
@@ -833,6 +900,9 @@ internal class InternalBrowserCommandMonitor(
                 normalizeLabel(control.label + " " + control.placeholder).contains("new chat")
         }
 
+    private fun parseRateLimitMinutes(text: String): Int? =
+        InternalBrowserRateLimitCoordinator.parseRetryMinutes(text)
+
     private fun isContextLimitNotice(text: String): Boolean {
         val normalized = normalizeLabel(text)
         return CONTEXT_LIMIT_PHRASES.any { phrase -> normalized.contains(normalizeLabel(phrase)) }
@@ -972,7 +1042,37 @@ internal class InternalBrowserCommandMonitor(
 
     private fun pendingSendUrl(id: String): String? = prefs.getString(internalBrowserProfileStateKey(PENDING_SEND_URL_PREFIX, browserId) + id, null)
     private fun pendingSendText(id: String): String? = prefs.getString(internalBrowserProfileStateKey(PENDING_SEND_TEXT_PREFIX, browserId) + id, null)
+    private fun rateLimitReplayText(id: String): String? =
+        prefs.getString(internalBrowserProfileStateKey(RATE_LIMIT_REPLAY_TEXT_PREFIX, browserId) + id, null)
     private fun pendingSendClicked(id: String): Boolean = prefs.getBoolean(internalBrowserProfileStateKey(PENDING_SEND_CLICKED_PREFIX, browserId) + id, false)
+
+    private fun preparePendingSendsForRateLimitReplay() = synchronized(HANDLED_LOCK) {
+        val pendingKey = internalBrowserProfileStateKey(PENDING_SEND_IDS_KEY, browserId)
+        val pendingIds = readIds(pendingKey)
+        val remaining = mutableListOf<String>()
+        val replayed = mutableListOf<String>()
+        val editor = prefs.edit()
+        pendingIds.forEach { id ->
+            val text = pendingSendText(id)?.takeIf(String::isNotBlank)
+            if (!pendingSendClicked(id) && text != null) {
+                editor.putString(internalBrowserProfileStateKey(RATE_LIMIT_REPLAY_TEXT_PREFIX, browserId) + id, text)
+                    .remove(internalBrowserProfileStateKey(PENDING_SEND_URL_PREFIX, browserId) + id)
+                    .remove(internalBrowserProfileStateKey(PENDING_SEND_TEXT_PREFIX, browserId) + id)
+                    .remove(internalBrowserProfileStateKey(PENDING_SEND_CONTEXT_RECOVERY_PREFIX, browserId) + id)
+                    .remove(internalBrowserProfileStateKey(PENDING_SEND_CLICKED_PREFIX, browserId) + id)
+                replayed.add(id)
+            } else {
+                remaining.add(id)
+            }
+        }
+        if (replayed.isNotEmpty()) {
+            editor.putString(pendingKey, remaining.joinToString("\n")).commit()
+            replayed.forEach { id ->
+                record("RATE_LIMIT_REQUEUE", "Preserved unsent composer text for original UUID=$id after restricted-panel refresh")
+            }
+        }
+    }
+
     private fun pendingSendContextRecovery(id: String): Boolean =
         prefs.getBoolean(internalBrowserProfileStateKey(PENDING_SEND_CONTEXT_RECOVERY_PREFIX, browserId) + id, false)
     private fun markPendingSendClicked(id: String) { prefs.edit().putBoolean(internalBrowserProfileStateKey(PENDING_SEND_CLICKED_PREFIX, browserId) + id, true).apply() }
@@ -994,6 +1094,7 @@ internal class InternalBrowserCommandMonitor(
             .putString(internalBrowserProfileStateKey(PENDING_SEND_TEXT_PREFIX, browserId) + id, text)
             .putBoolean(internalBrowserProfileStateKey(PENDING_SEND_CONTEXT_RECOVERY_PREFIX, browserId) + id, allowChatGPTContinuationTransition)
             .remove(internalBrowserProfileStateKey(PENDING_SEND_CLICKED_PREFIX, browserId) + id)
+            .remove(internalBrowserProfileStateKey(RATE_LIMIT_REPLAY_TEXT_PREFIX, browserId) + id)
             .apply()
     }
 
@@ -1075,6 +1176,7 @@ internal class InternalBrowserCommandMonitor(
         }
         if (succeeded) {
             clearRetry(id)
+            prefs.edit().remove(internalBrowserProfileStateKey(RATE_LIMIT_REPLAY_TEXT_PREFIX, browserId) + id).apply()
         } else {
             record("COMMAND_STATE", "UUID=$id · state=in_flight_to_retry · outcome=not_confirmed · retry_at_ms=${completedAt + INSERT_RETRY_BACKOFF_MS} · profile=$browserId")
             // Every failed attempt gets the same persistent backoff. This covers
@@ -1262,6 +1364,7 @@ internal class InternalBrowserCommandMonitor(
         const val PENDING_SEND_TEXT_PREFIX = "internal_browser_pending_send_text_"
         const val PENDING_SEND_CONTEXT_RECOVERY_PREFIX = "internal_browser_pending_send_context_recovery_"
         const val PENDING_SEND_CLICKED_PREFIX = "internal_browser_pending_send_clicked_"
+        const val RATE_LIMIT_REPLAY_TEXT_PREFIX = "internal_browser_rate_limit_replay_text_"
         const val SEND_VERIFY_DELAY_MS = 600L
         const val SEND_VERIFY_ATTEMPTS = 10
         const val RETRY_AFTER_PREFIX = "internal_browser_retry_after_"

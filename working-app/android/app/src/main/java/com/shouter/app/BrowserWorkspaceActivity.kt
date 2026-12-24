@@ -66,6 +66,10 @@ class BrowserWorkspaceActivity : Activity() {
     private var globalQueueAllCheck: CheckBox? = null
     private var globalQueueStatus: TextView? = null
     private val globalQueueTargets = linkedMapOf<String, CheckBox>()
+    private var rateLimitTargetsContainer: LinearLayout? = null
+    private var rateLimitAllCheck: CheckBox? = null
+    private var rateLimitStatus: TextView? = null
+    private val rateLimitTargets = linkedMapOf<String, CheckBox>()
 
     private inner class Panel(var profile: BrowserProfile) {
         lateinit var card: LinearLayout
@@ -194,6 +198,7 @@ class BrowserWorkspaceActivity : Activity() {
         }, LinearLayout.LayoutParams(dp(104), dp(46)).apply { leftMargin = dp(8) })
         workspaceTopBar.addView(actions, matchWrap().apply { bottomMargin = dp(8) })
         buildGlobalQueueCard()
+        buildRateLimitCard()
 
         val memoryCard = card()
         memoryCard.addView(text("Memory management", 15f, textColor, true), matchWrap())
@@ -277,6 +282,7 @@ class BrowserWorkspaceActivity : Activity() {
         panel.card.addView(panel.body, LinearLayout.LayoutParams(-1, 0, 1f))
         panels[profile.id] = panel
         refreshGlobalQueueTargets()
+        refreshRateLimitTargets()
         refreshPanelLayout()
     }
 
@@ -308,6 +314,72 @@ class BrowserWorkspaceActivity : Activity() {
         globalQueueStatus = text("Select one or more browsers.", 11f, mutedColor)
         queueCard.addView(globalQueueStatus, matchWrap().apply { topMargin = dp(4) })
         workspaceTopBar.addView(queueCard, matchWrap().apply { bottomMargin = dp(8) })
+    }
+
+    private fun buildRateLimitCard() {
+        val rateCard = card()
+        rateCard.addView(text("Shared rate-limit pause", 15f, textColor, true), matchWrap())
+        rateCard.addView(
+            text(
+                "If a selected internal browser is rate-limited, delivery pauses across all selected panels. Shouter waits one extra minute, refreshes only the restricted panel, and checks that the restriction is gone.",
+                12f, mutedColor
+            ),
+            matchWrap().apply { topMargin = dp(3); bottomMargin = dp(5) }
+        )
+        rateLimitAllCheck = CheckBox(this).apply {
+            text = "All internal browser panels"
+            setTextColor(textColor)
+            setOnCheckedChangeListener { _, checked -> setAllRateLimitTargets(checked) }
+        }
+        rateCard.addView(rateLimitAllCheck, matchWrap())
+        rateLimitTargetsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        rateCard.addView(rateLimitTargetsContainer, matchWrap())
+        rateLimitStatus = text("Selected panels participate in the shared pause.", 11f, mutedColor)
+        rateCard.addView(rateLimitStatus, matchWrap().apply { topMargin = dp(4) })
+        workspaceTopBar.addView(rateCard, matchWrap().apply { bottomMargin = dp(8) })
+        refreshRateLimitTargets()
+    }
+
+    private fun setAllRateLimitTargets(checked: Boolean) {
+        rateLimitTargets.values.forEach { target ->
+            target.setOnCheckedChangeListener(null)
+            target.isChecked = checked
+            target.setOnCheckedChangeListener { _, _ -> updateRateLimitSelection() }
+        }
+        updateRateLimitSelection()
+    }
+
+    private fun refreshRateLimitTargets() {
+        val container = rateLimitTargetsContainer ?: return
+        val selected = InternalBrowserRateLimitCoordinator.selectedIds(this)
+        container.removeAllViews()
+        rateLimitTargets.clear()
+        BrowserProfileRepository.profiles(this).forEach { profile ->
+            val check = CheckBox(this).apply {
+                text = profile.label
+                setTextColor(textColor)
+                isChecked = profile.id in selected
+                setOnCheckedChangeListener { _, _ -> updateRateLimitSelection() }
+            }
+            rateLimitTargets[profile.id] = check
+            container.addView(check, matchWrap())
+        }
+        updateRateLimitSelection()
+    }
+
+    private fun updateRateLimitSelection() {
+        val selected = rateLimitTargets.filterValues { it.isChecked }.keys
+        InternalBrowserRateLimitCoordinator.setSelectedIds(this, selected)
+        val all = rateLimitTargets.isNotEmpty() && rateLimitTargets.values.all { it.isChecked }
+        rateLimitAllCheck?.setOnCheckedChangeListener(null)
+        rateLimitAllCheck?.isChecked = all
+        rateLimitAllCheck?.setOnCheckedChangeListener { _, checked -> setAllRateLimitTargets(checked) }
+        val activeBlockers = InternalBrowserRateLimitCoordinator.blockers(this).size
+        rateLimitStatus?.text = when {
+            selected.isEmpty() -> "No panels selected. Rate-limit pausing is off."
+            activeBlockers > 0 -> "$activeBlockers restricted panel(s). Delivery is paused for selected panels."
+            else -> "${selected.size} internal panel(s) selected for shared rate-limit pausing."
+        }
     }
 
     private fun setAllGlobalQueueTargets(checked: Boolean) {
@@ -1312,6 +1384,7 @@ class BrowserWorkspaceActivity : Activity() {
             }
         }
         refreshGlobalQueueTargets()
+        refreshRateLimitTargets()
         currentProfiles.forEach { profile ->
             val existing = panels[profile.id]
             if (existing == null) {
