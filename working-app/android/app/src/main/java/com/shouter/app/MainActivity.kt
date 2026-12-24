@@ -233,6 +233,7 @@ class MainActivity : Activity() {
             if (index > 0) addDivider(appsCard)
             appsCard.addView(makeSwitch(item.first, item.third) { checked ->
                 AppPluginRegistry.setEnabled(this@MainActivity, item.second, checked)
+                ShouterKeepAliveService.sync(this@MainActivity)
                 Toast.makeText(
                     this@MainActivity,
                     item.first + if (checked) " enabled." else " disabled.",
