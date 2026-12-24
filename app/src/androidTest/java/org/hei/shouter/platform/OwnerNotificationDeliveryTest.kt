@@ -19,7 +19,7 @@ class OwnerNotificationDeliveryTest {
     fun createsPrivateChannelAndReportsActualPermissionGate() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val result = OwnerNotificationDelivery(context).deliver("Permission test payload")
+        val result = OwnerNotificationDelivery(context).deliver()
 
         val channel = manager.getNotificationChannel(OwnerNotificationDelivery.CHANNEL_ID)
         assertNotNull(channel)
@@ -37,7 +37,7 @@ class OwnerNotificationDeliveryTest {
     }
 
     @Test
-    fun submittedNotificationContainsTheExactValidatedPayload() {
+    fun submittedNotificationDoesNotExposeConversationPayload() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -45,22 +45,20 @@ class OwnerNotificationDeliveryTest {
                 .grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         }
         assertTrue(manager.areNotificationsEnabled())
-        val payload = "Integration test notification payload"
-        val result = OwnerNotificationDelivery(context).deliver(payload)
+        val sentinel = "PRIVATE-CONVERSATION-SENTINEL-7f31"
+        val result = OwnerNotificationDelivery(context).deliver()
         assertEquals(OwnerNotificationDeliveryResult.SubmittedToSystem, result)
 
         val notification = manager.activeNotifications
             .firstOrNull { it.id == OwnerNotificationDelivery.NOTIFICATION_ID }?.notification
         assertNotNull(notification)
         val extras = notification!!.extras
-        val renderedText = listOf(
-            extras.getCharSequence(android.app.Notification.EXTRA_TITLE),
-            extras.getCharSequence(android.app.Notification.EXTRA_TEXT),
-            extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)
-        ).joinToString(" ")
-        assertEquals("Shouter needs your attention", extras.getCharSequence(android.app.Notification.EXTRA_TITLE))
-        assertEquals(payload, extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
-        assertEquals(payload, extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT))
-        assertTrue(renderedText.contains(payload))
+        val renderedText = extras.keySet().mapNotNull { key ->
+            extras.get(key) as? CharSequence
+        }.joinToString(" ") + " " + notification.tickerText.orEmpty()
+        assertEquals("Shouter event ready", extras.getCharSequence(android.app.Notification.EXTRA_TITLE))
+        assertEquals("A Shouter event is ready for review.", extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
+        assertEquals("A Shouter event is ready for review.", extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT))
+        assertTrue(!renderedText.contains(sentinel))
     }
 }
