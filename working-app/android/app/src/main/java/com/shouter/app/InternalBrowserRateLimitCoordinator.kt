@@ -17,6 +17,19 @@ internal object InternalBrowserRateLimitCoordinator {
 
     data class BlockerState(val profileId: String, val expiresAt: Long, val refreshRequestedAt: Long)
 
+    fun parseRetryMinutes(text: String): Int? {
+        val normalized = text.lowercase()
+        val isNotice = normalized.contains("quick check to keep chatgpt reliable") ||
+            (normalized.contains("try again in") && normalized.contains("minute")) ||
+            (normalized.contains("rate limit") && normalized.contains("try again"))
+        if (!isNotice) return null
+        val match = Regex("""(\\d+)\\s*(?:minutes?|mins?)""", RegexOption.IGNORE_CASE).find(text)
+        return match?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 24 * 60) ?: 1
+    }
+
+    fun cooldownDurationMs(retryMinutes: Int): Long =
+        (retryMinutes.coerceAtLeast(1) + 1L) * 60_000L
+
     fun selectedIds(context: Context): Set<String> {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val current = BrowserProfileRepository.profiles(context).mapTo(linkedSetOf()) { it.id }
@@ -61,7 +74,7 @@ internal object InternalBrowserRateLimitCoordinator {
             val refreshAt = prefs.getLong(refreshKey, 0L)
             if (profileId !in ids || (refreshAt > 0L && now - refreshAt >= REFRESH_VERIFY_DELAY_MS)) {
                 ids.add(profileId)
-                val nextExpiry = now + (minutes.coerceAtLeast(1) + 1L) * 60_000L
+                val nextExpiry = now + cooldownDurationMs(minutes)
                 prefs.edit()
                     .putStringSet(BLOCKER_IDS, ids)
                     .putLong(expiryKey, nextExpiry)
