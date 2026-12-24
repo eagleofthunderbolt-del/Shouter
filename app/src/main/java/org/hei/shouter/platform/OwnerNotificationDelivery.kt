@@ -15,14 +15,13 @@ sealed class OwnerNotificationDeliveryResult {
     data class Failed(val reason: String) : OwnerNotificationDeliveryResult()
 }
 
-/** Delivers the validated Owner-approved notification payload without substituting generic text. */
+/** Delivers a generic Owner alert without exposing conversation or command payloads. */
 class OwnerNotificationDelivery(context: Context) {
     private val appContext = context.applicationContext
     private val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-    fun deliver(payload: String): OwnerNotificationDeliveryResult {
+    fun deliver(): OwnerNotificationDeliveryResult {
         return try {
-            require(payload.isNotBlank()) { "Notification payload must not be blank" }
             ensureChannel()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -33,9 +32,9 @@ class OwnerNotificationDelivery(context: Context) {
             } else {
                 val notification = Notification.Builder(appContext, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.ic_dialog_info)
-                    .setContentTitle("Shouter needs your attention")
-                    .setContentText(payload)
-                    .setStyle(Notification.BigTextStyle().bigText(payload))
+                    .setContentTitle("Shouter event ready")
+                    .setContentText("A Shouter event is ready for review.")
+                    .setStyle(Notification.BigTextStyle().bigText("A Shouter event is ready for review."))
                     .setCategory(Notification.CATEGORY_STATUS)
                     .setVisibility(Notification.VISIBILITY_PRIVATE)
                     .setAutoCancel(true)
