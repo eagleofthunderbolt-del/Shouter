@@ -30,7 +30,8 @@ internal data class BrowserControl(
     val composerRootSelector: String = "",
     val submissionScopeSelector: String = "",
     val isSendControl: Boolean = false,
-    val isVisible: Boolean = false
+    val isVisible: Boolean = false,
+    val submissionScopeKind: String = ""
 )
 
 internal data class BrowserPageModel(
@@ -168,10 +169,24 @@ internal object BrowserAutomationEngine {
             while (node && node !== document.body) {
               const composers = composerRoots.filter(root => node.contains(root));
               const sends = sendControls.filter(button => node.contains(button));
-              if (composers.length === 1 && sends.length === 1) return selectorFor(node);
+              const stableIdentity = [
+                node.id, node.getAttribute('name'), node.getAttribute('data-testid')
+              ].filter(Boolean).join(' ').toLowerCase();
+              const ariaLabel = (node.getAttribute('aria-label') || '').toLowerCase();
+              const isForm = node.tagName === 'FORM';
+              const isComposerContainer =
+                /(^|[-_])(composer|prompt-input|message-input)([-_]|$)/.test(stableIdentity) ||
+                /(?:message|chat)\\s+composer|composer/.test(ariaLabel) ||
+                (node.getAttribute('role') === 'group' && /composer|message/.test(stableIdentity + ' ' + ariaLabel));
+              if ((isForm || isComposerContainer) && composers.length === 1 && sends.length === 1) {
+                return {
+                  selector: selectorFor(node),
+                  kind: isForm ? 'form' : 'composer-container'
+                };
+              }
               node = node.parentElement;
             }
-            return '';
+            return { selector: '', kind: '' };
           };
           const prioritized = candidates.filter(isNewChatCandidate);
           const prioritizedSet = new Set(prioritized);
@@ -204,7 +219,8 @@ internal object BrowserAutomationEngine {
               inputType: identity.getAttribute('type') || '',
               contenteditableAttribute: identity.getAttribute('contenteditable') || '',
               composerRootSelector: editable ? selectorFor(composerRoot) : '',
-              submissionScopeSelector: submissionScopeFor(identity),
+              submissionScopeSelector: submissionScopeFor(identity).selector,
+              submissionScopeKind: submissionScopeFor(identity).kind,
               isSendControl: sendControls.includes(el),
               // Human-facing label is retained for diagnostics and button matching only.
               label: [el.getAttribute('aria-label'), el.getAttribute('title'),
@@ -597,6 +613,7 @@ internal object BrowserAutomationEngine {
                             contenteditableAttribute = item.optString("contenteditableAttribute"),
                             composerRootSelector = item.optString("composerRootSelector"),
                             submissionScopeSelector = item.optString("submissionScopeSelector"),
+                            submissionScopeKind = item.optString("submissionScopeKind"),
                             isSendControl = item.optBoolean("isSendControl", false),
                             isVisible = item.optBoolean("isVisible", false),
                             placeholder = item.optString("placeholder"),
