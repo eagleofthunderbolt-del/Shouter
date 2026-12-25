@@ -439,7 +439,8 @@ class InternalBrowserPendingRetryTest {
                 composerTextPresent = false,
                 composerHasUnexpectedText = false,
                 composerAmbiguous = false,
-                sameConversation = true
+                sameConversation = true,
+                composerExplicitlyEmpty = true
             )
         )
         assertFalse(
@@ -451,7 +452,8 @@ class InternalBrowserPendingRetryTest {
                 composerTextPresent = false,
                 composerHasUnexpectedText = false,
                 composerAmbiguous = false,
-                sameConversation = true
+                sameConversation = true,
+                composerExplicitlyEmpty = true
             )
         )
         assertFalse(
@@ -463,7 +465,8 @@ class InternalBrowserPendingRetryTest {
                 composerTextPresent = false,
                 composerHasUnexpectedText = false,
                 composerAmbiguous = false,
-                sameConversation = true
+                sameConversation = true,
+                composerExplicitlyEmpty = true
             )
         )
         assertFalse(
@@ -475,7 +478,8 @@ class InternalBrowserPendingRetryTest {
                 composerTextPresent = false,
                 composerHasUnexpectedText = false,
                 composerAmbiguous = false,
-                sameConversation = true
+                sameConversation = true,
+                composerExplicitlyEmpty = true
             )
         )
         assertFalse(
@@ -487,7 +491,8 @@ class InternalBrowserPendingRetryTest {
                 composerTextPresent = false,
                 composerHasUnexpectedText = false,
                 composerAmbiguous = false,
-                sameConversation = true
+                sameConversation = true,
+                composerExplicitlyEmpty = true
             )
         )
         assertFalse(
@@ -499,7 +504,8 @@ class InternalBrowserPendingRetryTest {
                 composerTextPresent = true,
                 composerHasUnexpectedText = false,
                 composerAmbiguous = false,
-                sameConversation = true
+                sameConversation = true,
+                composerExplicitlyEmpty = true
             )
         )
         assertFalse(
@@ -511,7 +517,8 @@ class InternalBrowserPendingRetryTest {
                 composerTextPresent = false,
                 composerHasUnexpectedText = true,
                 composerAmbiguous = false,
-                sameConversation = true
+                sameConversation = true,
+                composerExplicitlyEmpty = true
             )
         )
         assertFalse(
@@ -523,7 +530,8 @@ class InternalBrowserPendingRetryTest {
                 composerTextPresent = false,
                 composerHasUnexpectedText = false,
                 composerAmbiguous = true,
-                sameConversation = true
+                sameConversation = true,
+                composerExplicitlyEmpty = false
             )
         )
         assertFalse(
@@ -535,9 +543,25 @@ class InternalBrowserPendingRetryTest {
                 composerTextPresent = false,
                 composerHasUnexpectedText = false,
                 composerAmbiguous = false,
-                sameConversation = false
+                sameConversation = false,
+                composerExplicitlyEmpty = true
             )
         )
+        // A missing/unreadable composer is not evidence that insertion failed.
+        assertFalse(
+            internalBrowserShouldReinsertLegacyPendingSend(
+                insertionVerified = false,
+                alreadyReinserted = false,
+                contextRecovery = false,
+                transcriptFound = false,
+                composerTextPresent = false,
+                composerHasUnexpectedText = false,
+                composerAmbiguous = false,
+                sameConversation = true,
+                composerExplicitlyEmpty = false
+            )
+        )
+
     }
 
     @Test
