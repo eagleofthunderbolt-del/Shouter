@@ -46,9 +46,9 @@ internal fun internalBrowserPendingSendRetryDue(
 ): Boolean = hasPendingSend && !handled && !inFlight && retryAtMs <= nowMs
 
 /**
- * Watches the page DOM, not Android accessibility events, for Shouter commands.
- * UUIDs are reserved while an action is running and committed only after success,
- * so a failed composer/send attempt can be retried by a later poll.
+ * Resolves one logical ChatGPT composer using stable DOM identity only.
+ * Diagnostic labels and live text/value are deliberately excluded from identity.
+ * Nested editable descendants collapse to their recorded logical root; ambiguity fails closed.
  */
 internal fun resolveChatGPTComposer(controls: List<BrowserControl>): BrowserControl? {
     val logicalCandidates = controls.filter { control ->
@@ -81,6 +81,11 @@ private fun isChatGPTUrl(url: String): Boolean = try {
     host.equals("chatgpt.com", ignoreCase = true) || host.endsWith(".chatgpt.com", ignoreCase = true)
 } catch (_: Exception) { false }
 
+/**
+ * Watches the page DOM, not Android accessibility events, for Shouter commands.
+ * UUIDs are reserved while an action is running and committed only after success,
+ * so a failed composer/send attempt can be retried by a later poll.
+ */
 internal fun internalBrowserComposerTextVerified(composerValues: List<String>, expectedText: String): Boolean {
     val normalize = { value: String -> value.lowercase().replace(Regex("\\s+"), " ").trim() }
     val expected = normalize(expectedText)
