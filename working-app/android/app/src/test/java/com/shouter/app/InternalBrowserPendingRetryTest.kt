@@ -160,6 +160,7 @@ class InternalBrowserPendingRetryTest {
         contenteditable: String = "true",
         value: String = "Wake up and read",
         submissionScope: String = "",
+        submissionScopeKind: String = "form",
         visible: Boolean = true
     ) = BrowserControl(
         tag = tag,
@@ -185,7 +186,8 @@ class InternalBrowserPendingRetryTest {
         composerRootSelector = rootSelector,
         submissionScopeSelector = submissionScope,
         isSendControl = false,
-        isVisible = visible
+        isVisible = visible,
+        submissionScopeKind = submissionScopeKind
     )
 
     @Test
@@ -315,7 +317,8 @@ class InternalBrowserPendingRetryTest {
         selector: String,
         submissionScope: String,
         label: String = "Send",
-        enabled: Boolean = true
+        enabled: Boolean = true,
+        submissionScopeKind: String = "form"
     ) = BrowserControl(
         tag = "button",
         role = "button",
@@ -333,7 +336,8 @@ class InternalBrowserPendingRetryTest {
         tagName = "BUTTON",
         submissionScopeSelector = submissionScope,
         isSendControl = true,
-        isVisible = true
+        isVisible = true,
+        submissionScopeKind = submissionScopeKind
     )
 
     @Test
@@ -352,7 +356,7 @@ class InternalBrowserPendingRetryTest {
     @Test
     fun rejectsPageGlobalSendWithoutComposerSubmissionScope() {
         val composer = composerControl(selector = "#composer", ariaLabel = "Message", submissionScope = "#form")
-        val globalSend = sendControl("#global-send", "")
+        val globalSend = sendControl("#global-send", "", submissionScopeKind = "")
         assertEquals(null, resolveBrowserSubmissionPair(listOf(composer, globalSend)))
     }
 
@@ -397,6 +401,38 @@ class InternalBrowserPendingRetryTest {
         val composer = composerControl(selector = "#composer", ariaLabel = "Message", submissionScope = "#form")
         val hiddenSend = sendControl("#send", "#form").copy(isVisible = false)
         assertEquals(null, resolveBrowserSubmissionPair(listOf(composer, hiddenSend)))
+    }
+
+    @Test
+    fun rejectsBroadApplicationRootEvenWhenItContainsOneComposerAndOneSend() {
+        val composer = composerControl(
+            selector = "#composer",
+            ariaLabel = "Message",
+            submissionScope = "#app-root",
+            submissionScopeKind = "app-root"
+        )
+        val unrelatedSend = sendControl(
+            "#other-widget-send",
+            "#app-root",
+            submissionScopeKind = "app-root"
+        )
+        assertEquals(null, resolveBrowserSubmissionPair(listOf(composer, unrelatedSend)))
+    }
+
+    @Test
+    fun acceptsComposerSpecificContainerScope() {
+        val composer = composerControl(
+            selector = "#composer",
+            ariaLabel = "Message",
+            submissionScope = "#composer-container",
+            submissionScopeKind = "composer-container"
+        )
+        val send = sendControl(
+            "#send",
+            "#composer-container",
+            submissionScopeKind = "composer-container"
+        )
+        assertSame(send, resolveBrowserSubmissionPair(listOf(composer, send))?.send)
     }
 
 }
