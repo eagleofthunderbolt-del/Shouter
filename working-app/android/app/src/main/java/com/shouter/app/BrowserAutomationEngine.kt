@@ -11,6 +11,7 @@ internal data class BrowserControl(
     val label: String,
     val placeholder: String,
     val value: String,
+    val valueReadable: Boolean = false,
     val type: String,
     val selector: String,
     val enabled: Boolean,
@@ -228,6 +229,9 @@ internal object BrowserAutomationEngine {
                 el.innerText, el.value, el.textContent, el.getAttribute('data-testid')]
                 .filter(Boolean).join(' ').trim().slice(0, 220),
               placeholder: identity.getAttribute('placeholder') || '',
+              valueReadable: typeof identity.value === 'string' ||
+                ((identity.isContentEditable || identity.getAttribute('contenteditable') === 'plaintext-only') &&
+                  typeof identity.innerText === 'string'),
               value: (identity.value || (identity.isContentEditable || identity.getAttribute('contenteditable') === 'plaintext-only'
                 ? identity.innerText : '') || '').trim().slice(0, 4000),
               type: identity.getAttribute('type') || '',
@@ -609,6 +613,7 @@ internal object BrowserAutomationEngine {
                             isVisible = item.optBoolean("isVisible", false),
                             placeholder = item.optString("placeholder"),
                             value = item.optString("value"),
+                            valueReadable = item.optBoolean("valueReadable", false),
                             type = item.optString("type"),
                             selector = item.optString("selector"),
                             enabled = item.optBoolean("enabled", false),
