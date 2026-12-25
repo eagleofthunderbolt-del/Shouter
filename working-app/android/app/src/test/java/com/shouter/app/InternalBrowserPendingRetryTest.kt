@@ -479,6 +479,28 @@ class InternalBrowserPendingRetryTest {
                 insertionVerified = false,
                 alreadyReinserted = false,
                 contextRecovery = false,
+                transcriptFound = true,
+                composerTextPresent = false,
+                composerHasUnexpectedText = false,
+                composerAmbiguous = false
+            )
+        )
+        assertFalse(
+            internalBrowserShouldReinsertLegacyPendingSend(
+                insertionVerified = false,
+                alreadyReinserted = false,
+                contextRecovery = false,
+                transcriptFound = false,
+                composerTextPresent = true,
+                composerHasUnexpectedText = false,
+                composerAmbiguous = false
+            )
+        )
+        assertFalse(
+            internalBrowserShouldReinsertLegacyPendingSend(
+                insertionVerified = false,
+                alreadyReinserted = false,
+                contextRecovery = false,
                 transcriptFound = false,
                 composerTextPresent = false,
                 composerHasUnexpectedText = true,
