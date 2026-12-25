@@ -120,4 +120,133 @@ class InternalBrowserPendingRetryTest {
         assertFalse(internalBrowserComposerTextVerified(listOf("Wake up and read suffix"), "Wake up and read"))
     }
 
+
+
+    private fun composerControl(
+        selector: String,
+        rootSelector: String = selector,
+        ariaLabel: String = "",
+        placeholder: String = "",
+        id: String = "",
+        name: String = "",
+        dataTestId: String = "",
+        tag: String = "div",
+        role: String = "textbox",
+        type: String = "",
+        contenteditable: String = "true",
+        value: String = "Wake up and read"
+    ) = BrowserControl(
+        tag = tag,
+        role = role,
+        label = "diagnostic label is not identity",
+        placeholder = placeholder,
+        value = value,
+        type = type,
+        selector = selector,
+        enabled = true,
+        editable = true,
+        contentEditable = contenteditable.isNotBlank(),
+        href = "",
+        top = 0.0,
+        inContextPanel = false,
+        ariaLabel = ariaLabel,
+        id = id,
+        name = name,
+        dataTestId = dataTestId,
+        tagName = tag,
+        inputType = type,
+        contenteditableAttribute = contenteditable,
+        composerRootSelector = rootSelector
+    )
+
+    @Test
+    fun rejectsSearchChatsInputEvenThoughItContainsChatKeyword() {
+        val search = composerControl(
+            selector = "#search",
+            ariaLabel = "Search chats",
+            placeholder = "Search chats",
+            dataTestId = "search-chats",
+            tag = "input",
+            role = "",
+            type = "search",
+            contenteditable = ""
+        )
+        assertEquals(null, resolveChatGPTComposer(listOf(search)))
+    }
+
+    @Test
+    fun acceptsGenericLabelWhenStableComposerHostIdentityIsPresent() {
+        val composer = composerControl(
+            selector = "#composer",
+            ariaLabel = "Editor",
+            dataTestId = "composer-textarea"
+        )
+        assertSame(composer, resolveChatGPTComposer(listOf(composer)))
+    }
+
+    @Test
+    fun keywordOnlyInLiveValueDoesNotEstablishComposerIdentity() {
+        val decoy = composerControl(
+            selector = "#editor",
+            ariaLabel = "Editor",
+            value = "Please send a chat message"
+        )
+        assertEquals(null, resolveChatGPTComposer(listOf(decoy)))
+    }
+
+    @Test
+    fun nestedEditableHostAndTextboxResolveToOneLogicalComposer() {
+        val host = composerControl(
+            selector = "#composer",
+            rootSelector = "#composer",
+            ariaLabel = "Editor",
+            dataTestId = "composer-textarea"
+        )
+        val descendant = composerControl(
+            selector = "#composer > [role=textbox]",
+            rootSelector = "#composer",
+            ariaLabel = "Editor",
+            dataTestId = "composer-textarea"
+        )
+        assertSame(host, resolveChatGPTComposer(listOf(host, descendant)))
+    }
+
+    @Test
+    fun rejectsTwoDistinctGenuineComposersAsAmbiguous() {
+        val first = composerControl(
+            selector = "#composer-one",
+            ariaLabel = "Message",
+            dataTestId = "composer-one"
+        )
+        val second = composerControl(
+            selector = "#composer-two",
+            ariaLabel = "Message",
+            dataTestId = "composer-two"
+        )
+        assertEquals(null, resolveChatGPTComposer(listOf(first, second)))
+    }
+
+    @Test
+    fun recognizesPlaintextOnlyComposerByStableHostIdentity() {
+        val composer = composerControl(
+            selector = "#composer",
+            ariaLabel = "Editor",
+            dataTestId = "composer-textarea",
+            contenteditable = "plaintext-only"
+        )
+        assertSame(composer, resolveChatGPTComposer(listOf(composer)))
+    }
+
+    @Test
+    fun missingStableComposerIdentityPreventsSendAuthorization() {
+        val unknown = composerControl(
+            selector = "#unknown",
+            ariaLabel = "Editor",
+            value = "Wake up and read"
+        )
+        val resolved = resolveChatGPTComposer(listOf(unknown))
+        assertEquals(null, resolved)
+        assertFalse(internalBrowserComposerTextVerified(listOfNotNull(resolved?.value), "Wake up and read"))
+    }
+
 }
