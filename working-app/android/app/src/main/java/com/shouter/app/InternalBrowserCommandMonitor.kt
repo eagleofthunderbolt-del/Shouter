@@ -105,8 +105,11 @@ internal data class BrowserSubmissionPair(
 internal fun resolveBrowserSubmissionPair(controls: List<BrowserControl>): BrowserSubmissionPair? {
     val composer = resolveBrowserComposerCandidates(controls).singleOrNull() ?: return null
     val scope = composer.submissionScopeSelector.takeIf { it.isNotBlank() } ?: return null
+    val scopeKind = composer.submissionScopeKind
+    if (scopeKind !in setOf("form", "composer-container")) return null
     val sends = controls.filter { control ->
-        control.enabled && control.isVisible && control.isSendControl && control.submissionScopeSelector == scope
+        control.enabled && control.isVisible && control.isSendControl &&
+            control.submissionScopeSelector == scope && control.submissionScopeKind == scopeKind
     }
     val send = sends.singleOrNull() ?: return null
     return BrowserSubmissionPair(composer, send)
