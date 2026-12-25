@@ -45,6 +45,9 @@ object CommandParser {
             "ImDeactivating" -> CommandType.IM_DEACTIVATING
             "NotifyButContinue" -> CommandType.NOTIFY_BUT_CONTINUE
             "NotifyOwner" -> CommandType.NOTIFY_OWNER
+            "Diagnostics" -> CommandType.MAINTENANCE_DIAGNOSTICS
+            "UpdateCheck" -> CommandType.MAINTENANCE_UPDATE_CHECK
+            "UpdateStage" -> CommandType.MAINTENANCE_UPDATE_STAGE
             else -> return "rejected:type"
         }
         val messageRequired = type == CommandType.NOTIFY_BUT_CONTINUE || type == CommandType.NOTIFY_OWNER
