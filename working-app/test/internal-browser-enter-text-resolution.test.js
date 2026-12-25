@@ -26,7 +26,8 @@ const completeScript = source.slice(scriptStart, scriptEnd)
   .replace("$targetResolution", targetResolution)
   .replaceAll("$quotedValue", JSON.stringify("wake up test"))
   .replaceAll("$quotedSelector", '"textarea"')
-  .replace(/^\\s{12}/gm, "");
+  .replace(/^\\s{12}/gm, "")
+  .trim();
 
 class ElementFixture {
   constructor(tagName, attrs = {}, parent = null, visible = true) {
