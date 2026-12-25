@@ -343,8 +343,15 @@ internal object BrowserAutomationEngine {
                     candidate.getAttribute('data-testid')].filter(Boolean).join(' ').toLowerCase();
                   const identifiers = [candidate.id, candidate.getAttribute('name'), candidate.getAttribute('data-testid')]
                     .filter(Boolean).join(' ').toLowerCase();
-                  if (/search/.test(fields) || candidate.getAttribute('role') === 'searchbox' ||
-                      (candidate.tagName === 'INPUT' && (candidate.getAttribute('type') || '').toLowerCase() === 'search')) return false;
+                  const inputType = (candidate.getAttribute('type') || '').toLowerCase();
+                  const contenteditable = (candidate.getAttribute('contenteditable') || '').toLowerCase();
+                  const supportedEditable = contenteditable === 'true' || contenteditable === 'plaintext-only' ||
+                    candidate.isContentEditable || candidate.getAttribute('role') === 'textbox' ||
+                    candidate.tagName === 'TEXTAREA' ||
+                    (candidate.tagName === 'INPUT' && (!inputType || inputType === 'text'));
+                  if (!supportedEditable || /(^|[^a-z0-9])search([^a-z0-9]|$)/.test(fields) ||
+                      candidate.getAttribute('role') === 'searchbox' ||
+                      (candidate.tagName === 'INPUT' && inputType === 'search')) return false;
                   return /(^|[^a-z0-9])(message|prompt|reply|ask|chat)([^a-z0-9]|$)/.test(fields) ||
                     /(^|[-_])(composer|chat-input|message-input|prompt-input)([-_]|$)/.test(identifiers);
                 };
