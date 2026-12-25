@@ -172,6 +172,7 @@ internal class InternalBrowserCommandMonitor(
     private val handler = Handler(Looper.getMainLooper())
     private val prefs = context.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
     private var active = false
+    private var monitorGeneration = 0L
     private var pollCount = 0
     private var idlePollStreak = 0
     private var lastCommandAuditSignature = ""
@@ -605,6 +606,7 @@ internal class InternalBrowserCommandMonitor(
     fun start() {
         if (active) return
         active = true
+        monitorGeneration += 1
         inspectionSequence += 1
         inspectionInFlight = false
         pollCount = 0
@@ -629,6 +631,7 @@ internal class InternalBrowserCommandMonitor(
     }
 
     fun stop() {
+        monitorGeneration += 1
         active = false
         inspectionSequence += 1
         inspectionInFlight = false
@@ -713,6 +716,12 @@ internal class InternalBrowserCommandMonitor(
             finishAttempt(command.id, true)
             return
         }
+        val fence = createMaintenanceCallbackFence(command, page)
+        if (fence == null || !maintenanceCallbackAuthorized(fence, page)) {
+            record("MAINTENANCE", "UUID=${command.id} · kind=$kind · state=callback_fence_unavailable · execution_blocked=true")
+            finishAttempt(command.id, false)
+            return
+        }
         val claim = claimAndLaunchMaintenanceOperation(
             claim = { MaintenanceOperationLedger.claim(context, browserId, command.id, kind.name) },
             launch = { operation ->
@@ -720,7 +729,7 @@ internal class InternalBrowserCommandMonitor(
                 record("MAINTENANCE", "UUID=${command.id} · kind=$kind · state=started · profile=$browserId · generation=$operationGeneration")
                 if (kind == MaintenanceKind.DIAGNOSTICS) {
                     val report = AgentMaintenanceCommands.buildDiagnostics(context, browserId)
-                    sendMaintenanceResult(command, page, report, null, operationGeneration)
+                    sendMaintenanceResult(command, page, report, null, operationGeneration, fence)
                 } else {
                     Thread({
                         val result = try {
@@ -735,15 +744,7 @@ internal class InternalBrowserCommandMonitor(
                             )
                         }
                         handler.post {
-                            if (!active) {
-                                MaintenanceOperationLedger.complete(
-                                    context, browserId, command.id, operationGeneration,
-                                    MaintenanceOperationState.QUARANTINED
-                                )
-                                record("MAINTENANCE", "UUID=${command.id} · state=result_ready_but_monitor_stopped · quarantined=true")
-                                return@post
-                            }
-                            sendMaintenanceResult(command, page, result.message, result.stagedApk, operationGeneration)
+                            sendMaintenanceResult(command, page, result.message, result.stagedApk, operationGeneration, fence)
                         }
                     }, "Shouter-Maintenance-${command.id.take(8)}").start()
                 }
@@ -773,31 +774,121 @@ internal class InternalBrowserCommandMonitor(
         page: BrowserPageModel,
         message: String,
         stagedApk: java.io.File?,
-        operationGeneration: String
+        operationGeneration: String,
+        fence: MaintenanceCallbackFence
     ) {
-        activateComposer(
-            commandId = command.id,
-            page = page,
-            activationTextOverride = message
-        ) { succeeded ->
-            val installerResult = if (succeeded && stagedApk != null) {
-                AgentMaintenanceCommands.openInstaller(context, stagedApk)
-            } else {
-                null
+        BrowserAutomationEngine.inspect(webView) { latest ->
+            if (latest == null || !maintenanceCallbackAuthorized(fence, latest)) {
+                quarantineMaintenanceOperation(command, operationGeneration, "result_context_mismatch")
+                return@inspect
             }
-            val ledgerCompleted = MaintenanceOperationLedger.complete(
-                context,
-                browserId,
-                command.id,
-                operationGeneration,
-                if (succeeded) MaintenanceOperationState.COMPLETED else MaintenanceOperationState.FAILED
-            )
-            finishAttempt(command.id, succeeded && ledgerCompleted)
-            record(
-                "MAINTENANCE",
-                "UUID=${command.id} · state=result_send_${if (succeeded) "confirmed" else "not_confirmed"} · ledger_completed=$ledgerCompleted · installer_result=${installerResult ?: "not_started"}"
-            )
+            activateComposer(
+                commandId = command.id,
+                page = latest,
+                activationTextOverride = message,
+                maintenanceFence = fence
+            ) { succeeded ->
+                if (!succeeded) {
+                    val ledgerCompleted = MaintenanceOperationLedger.complete(
+                        context, browserId, command.id, operationGeneration,
+                        MaintenanceOperationState.FAILED
+                    )
+                    finishAttempt(command.id, false)
+                    record("MAINTENANCE", "UUID=${command.id} · state=result_send_not_confirmed · ledger_completed=$ledgerCompleted · installer_started=false")
+                } else if (stagedApk == null) {
+                    val ledgerCompleted = MaintenanceOperationLedger.complete(
+                        context, browserId, command.id, operationGeneration,
+                        MaintenanceOperationState.COMPLETED
+                    )
+                    finishAttempt(command.id, ledgerCompleted)
+                    record("MAINTENANCE", "UUID=${command.id} · state=result_send_confirmed · ledger_completed=$ledgerCompleted · installer_started=false")
+                } else {
+                    // Re-inspect after the result is sent. Revocation or navigation
+                    // between result submission and installer launch must block install.
+                    BrowserAutomationEngine.inspect(webView) { beforeInstaller ->
+                        if (beforeInstaller == null || !maintenanceCallbackAuthorized(fence, beforeInstaller)) {
+                            quarantineMaintenanceOperation(command, operationGeneration, "installer_context_revoked")
+                            return@inspect
+                        }
+                        // This second synchronous check is adjacent to the Android installer call.
+                        if (!maintenanceCallbackAuthorized(fence, beforeInstaller)) {
+                            quarantineMaintenanceOperation(command, operationGeneration, "installer_authorization_revoked")
+                            return@inspect
+                        }
+                        val installerResult = AgentMaintenanceCommands.openInstaller(context, stagedApk)
+                        val ledgerCompleted = MaintenanceOperationLedger.complete(
+                            context, browserId, command.id, operationGeneration,
+                            MaintenanceOperationState.COMPLETED
+                        )
+                        finishAttempt(command.id, ledgerCompleted)
+                        record("MAINTENANCE", "UUID=${command.id} · state=installer_flow_requested · ledger_completed=$ledgerCompleted · result=$installerResult")
+                    }
+                }
+            }
         }
+    }
+
+    private fun createMaintenanceCallbackFence(
+        command: ShouterCommand,
+        page: BrowserPageModel
+    ): MaintenanceCallbackFence? {
+        val origin = maintenanceOrigin(page.url)
+        if (origin.isBlank() || page.documentIdentity.isBlank()) return null
+        return MaintenanceCallbackFence(
+            commandUuid = command.id,
+            profileId = browserId,
+            monitorGeneration = monitorGeneration,
+            origin = origin,
+            conversationId = conversationId(page.url),
+            documentIdentity = page.documentIdentity
+        )
+    }
+
+    private fun maintenanceCallbackAuthorized(
+        fence: MaintenanceCallbackFence,
+        page: BrowserPageModel
+    ): Boolean {
+        val currentUrl = webView.url.orEmpty()
+        return maintenanceCallbackIsAuthorized(
+            fence,
+            MaintenanceCallbackState(
+                active = active,
+                monitorGeneration = monitorGeneration,
+                activeCommandUuid = activeCommand?.id.orEmpty(),
+                profileId = browserId,
+                pageOrigin = maintenanceOrigin(page.url),
+                webViewOrigin = maintenanceOrigin(currentUrl),
+                pageConversationId = conversationId(page.url),
+                webViewConversationId = conversationId(currentUrl),
+                documentIdentity = page.documentIdentity,
+                ownerEnabled = prefs.getBoolean(ShouterState.AGENT_MAINTENANCE_ENABLED, false)
+            )
+        )
+    }
+
+    private fun maintenanceOrigin(rawUrl: String): String = try {
+        val uri = android.net.Uri.parse(rawUrl)
+        val scheme = uri.scheme.orEmpty().lowercase()
+        val host = uri.host.orEmpty().lowercase()
+        if (scheme.isBlank() || host.isBlank()) return ""
+        val port = uri.port
+        val suffix = if (port != -1 && !((scheme == "https" && port == 443) || (scheme == "http" && port == 80))) ":$port" else ""
+        "$scheme://$host$suffix"
+    } catch (_: Exception) {
+        ""
+    }
+
+    private fun quarantineMaintenanceOperation(
+        command: ShouterCommand,
+        operationGeneration: String,
+        reason: String
+    ) {
+        val completed = MaintenanceOperationLedger.complete(
+            context, browserId, command.id, operationGeneration,
+            MaintenanceOperationState.QUARANTINED
+        )
+        finishAttempt(command.id, true)
+        record("MAINTENANCE", "UUID=${command.id} · state=quarantined · reason=$reason · ledger_updated=$completed · installer_started=false")
     }
 
     private fun activateComposer(
@@ -805,17 +896,22 @@ internal class InternalBrowserCommandMonitor(
         page: BrowserPageModel,
         preferVisibleComposer: Boolean = false,
         activationTextOverride: String? = null,
+        maintenanceFence: MaintenanceCallbackFence? = null,
         completion: (Boolean) -> Unit
     ) {
+        if (maintenanceFence != null && !maintenanceCallbackAuthorized(maintenanceFence, page)) {
+            completion(false)
+            return
+        }
         val pendingUrl = pendingSendUrl(commandId)
         if (pendingUrl != null && pendingSendClicked(commandId)) {
             // ChatGPT may assign a conversation URL after the first submitted
             // message. Verify on the same origin rather than reinserting it.
-            verifySendSubmission(commandId, pendingUrl, pendingSendText(commandId).orEmpty(), 0, completion)
+            verifySendSubmission(commandId, pendingUrl, pendingSendText(commandId).orEmpty(), 0, completion, maintenanceFence)
             return
         }
         if (pendingUrl == page.url) {
-            attemptSend(commandId, page.url, completion, pendingSendContextRecovery(commandId))
+            attemptSend(commandId, page.url, completion, pendingSendContextRecovery(commandId), maintenanceFence)
             return
         }
         if (pendingUrl != null) clearPendingSendForRetry(commandId)
@@ -858,8 +954,13 @@ internal class InternalBrowserCommandMonitor(
             webView,
             composerCandidates.single().selector,
             activationText,
-            preferVisibleMatch = true
+            preferVisibleMatch = true,
+            expectedDocumentIdentity = maintenanceFence?.documentIdentity
         ) { result ->
+            if (maintenanceFence != null && !maintenanceCallbackAuthorized(maintenanceFence, page)) {
+                completion(false)
+                return@enterText
+            }
             if (!result.inserted) {
                 record("INSERT", "Text insertion FAILED · reason=${result.reason} · focusAcquired=${result.focusAcquired?.toString() ?: "unknown"} · preferVisibleMatch=true · UUID=$commandId URL=${safeUrl(page.url)}")
                 BrowserAutomationEngine.inspect(webView) { latest ->
@@ -894,7 +995,11 @@ internal class InternalBrowserCommandMonitor(
                     completion(false)
                     return@postDelayed
                 }
-                attemptSend(commandId, page.url, completion, preferVisibleComposer)
+                if (maintenanceFence != null && !maintenanceCallbackAuthorized(maintenanceFence, page)) {
+                    completion(false)
+                    return@postDelayed
+                }
+                attemptSend(commandId, page.url, completion, preferVisibleComposer, maintenanceFence)
             }, SEND_REFRESH_DELAY_MS)
         }
     }
@@ -903,7 +1008,8 @@ internal class InternalBrowserCommandMonitor(
         commandId: String,
         expectedUrl: String,
         completion: (Boolean) -> Unit,
-        allowChatGPTContinuationTransition: Boolean = false
+        allowChatGPTContinuationTransition: Boolean = false,
+        maintenanceFence: MaintenanceCallbackFence? = null
     ) {
         BrowserAutomationEngine.inspect(webView) { refreshed ->
             if (!active) {
@@ -915,6 +1021,10 @@ internal class InternalBrowserCommandMonitor(
             if (refreshed == null) {
                 record("SEND", "Fresh page snapshot unavailable · UUID=$commandId")
                 publishStatus("Page inspection is temporarily unavailable. Will retry Send detection.")
+                completion(false)
+                return@inspect
+            }
+            if (maintenanceFence != null && !maintenanceCallbackAuthorized(maintenanceFence, refreshed)) {
                 completion(false)
                 return@inspect
             }
@@ -961,7 +1071,7 @@ internal class InternalBrowserCommandMonitor(
                         updatePendingSendUrl(commandId, refreshed.url)
                         record("NAVIGATION", "ChatGPT continuation URL assigned after reinsertion; text remains in the unique composer. Waiting for URL to settle · UUID=" + commandId + " · URL=" + safeUrl(refreshed.url))
                         handler.postDelayed({
-                            attemptSend(commandId, refreshed.url, completion, true)
+                            attemptSend(commandId, refreshed.url, completion, true, maintenanceFence)
                         }, CHATGPT_NAVIGATION_SETTLE_DELAY_MS)
                         return@inspect
                     }
@@ -1022,7 +1132,15 @@ internal class InternalBrowserCommandMonitor(
                 return@inspect
             }
             val sendCandidates = listOf(submissionPair.send)
-            BrowserAutomationEngine.click(webView, sendCandidates.single().selector) { clicked ->
+            if (maintenanceFence != null && !maintenanceCallbackAuthorized(maintenanceFence, refreshed)) {
+                completion(false)
+                return@inspect
+            }
+            BrowserAutomationEngine.click(
+                webView,
+                sendCandidates.single().selector,
+                expectedDocumentIdentity = maintenanceFence?.documentIdentity
+            ) { clicked ->
                 if (!clicked) {
                     record("SEND", "Send click FAILED · UUID=$commandId")
                     publishStatus("Send control could not be activated. Will retry.")
@@ -1032,7 +1150,7 @@ internal class InternalBrowserCommandMonitor(
                     record("SEND", "Send click dispatched; verifying actual submission · UUID=$commandId")
                     publishStatus("Send activated. Checking that the message appeared in the conversation.")
                     handler.postDelayed({
-                        verifySendSubmission(commandId, expectedUrl, pendingSendText(commandId).orEmpty(), 0, completion)
+                        verifySendSubmission(commandId, expectedUrl, pendingSendText(commandId).orEmpty(), 0, completion, maintenanceFence)
                     }, SEND_VERIFY_DELAY_MS)
                 }
             }
@@ -1044,12 +1162,17 @@ internal class InternalBrowserCommandMonitor(
         expectedUrl: String,
         expectedText: String,
         attempt: Int,
-        completion: (Boolean) -> Unit
+        completion: (Boolean) -> Unit,
+        maintenanceFence: MaintenanceCallbackFence? = null
     ) {
         if (!active) { completion(false); return }
         if (attempt >= SEND_VERIFY_ATTEMPTS) {
             BrowserAutomationEngine.inspect(webView) { page ->
                 if (!active) { completion(false); return@inspect }
+                if (maintenanceFence != null && (page == null || !maintenanceCallbackAuthorized(maintenanceFence, page))) {
+                    completion(false)
+                    return@inspect
+                }
                 val expectedHost = android.net.Uri.parse(expectedUrl).host
                 val currentHost = page?.url?.let { android.net.Uri.parse(it).host }
                 if (page == null || expectedHost.isNullOrBlank() || currentHost != expectedHost) {
@@ -1068,7 +1191,7 @@ internal class InternalBrowserCommandMonitor(
                 if (!pendingSendInsertionVerified(commandId) && !submittedInTranscript && composerTextPresent) {
                     clearPendingSendClicked(commandId)
                     record("SEND_RECOVERY", "Legacy pending Send still has the exact activation text in its composer; retrying scoped Send without reinsertion · UUID=$commandId")
-                    attemptSend(commandId, page.url, completion, pendingSendContextRecovery(commandId))
+                    attemptSend(commandId, page.url, completion, pendingSendContextRecovery(commandId), maintenanceFence)
                     return@inspect
                 }
                 if (submittedInTranscript && composerCleared) {
@@ -1107,10 +1230,14 @@ internal class InternalBrowserCommandMonitor(
         }
         BrowserAutomationEngine.inspect(webView) { page ->
             if (!active) { completion(false); return@inspect }
+            if (maintenanceFence != null && (page == null || !maintenanceCallbackAuthorized(maintenanceFence, page))) {
+                completion(false)
+                return@inspect
+            }
             val expectedHost = android.net.Uri.parse(expectedUrl).host
             val currentHost = page?.url?.let { android.net.Uri.parse(it).host }
             if (page == null || expectedHost.isNullOrBlank() || currentHost != expectedHost) {
-                handler.postDelayed({ verifySendSubmission(commandId, expectedUrl, expectedText, attempt + 1, completion) }, SEND_VERIFY_DELAY_MS)
+                handler.postDelayed({ verifySendSubmission(commandId, expectedUrl, expectedText, attempt + 1, completion, maintenanceFence) }, SEND_VERIFY_DELAY_MS)
                 return@inspect
             }
             val normalize = { value: String -> value.lowercase().replace(Regex("\\s+"), " ").trim() }
@@ -1130,9 +1257,9 @@ internal class InternalBrowserCommandMonitor(
             } else if (!pendingSendInsertionVerified(commandId) && !submittedInTranscript && composerTextPresent) {
                 clearPendingSendClicked(commandId)
                 record("SEND_RECOVERY", "Legacy pending Send still has the exact activation text in its composer; retrying scoped Send without reinsertion · UUID=$commandId")
-                attemptSend(commandId, page.url, completion, pendingSendContextRecovery(commandId))
+                attemptSend(commandId, page.url, completion, pendingSendContextRecovery(commandId), maintenanceFence)
             } else {
-                handler.postDelayed({ verifySendSubmission(commandId, expectedUrl, expectedText, attempt + 1, completion) }, SEND_VERIFY_DELAY_MS)
+                handler.postDelayed({ verifySendSubmission(commandId, expectedUrl, expectedText, attempt + 1, completion, maintenanceFence) }, SEND_VERIFY_DELAY_MS)
             }
         }
     }
