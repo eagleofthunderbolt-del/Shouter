@@ -136,12 +136,14 @@ internal object AgentMaintenanceCommands {
             if (archive.packageName != context.packageName) {
                 throw IllegalStateException("package_identity_mismatch")
             }
-            if (archive.versionName != release.versionName) {
-                throw IllegalStateException("release_tag_apk_version_name_mismatch")
-            }
             val downloadedCode = archive.longVersionCodeCompat()
-            if (downloadedCode != release.versionCode) {
-                throw IllegalStateException("release_tag_apk_version_code_mismatch")
+            if (!ReleaseArtifactPolicy.releaseMetadataMatchesApk(
+                    release.versionName,
+                    release.versionCode,
+                    archive.versionName.orEmpty(),
+                    downloadedCode
+                )) {
+                throw IllegalStateException("release_tag_apk_metadata_mismatch")
             }
             if (downloadedCode <= installedCode) {
                 throw IllegalStateException("version_not_newer")
@@ -328,14 +330,13 @@ internal object AgentMaintenanceCommands {
                 if (status in REDIRECT_CODES) {
                     val location = connection.getHeaderField("Location")
                         ?: throw IllegalStateException("release_asset_redirect_without_location")
-                    if (hop >= MAX_REDIRECTS) {
-                        throw IllegalStateException("release_asset_too_many_redirects")
-                    }
-                    val next = URL(current, location)
-                    if (!ReleaseArtifactPolicy.isAllowedHttpsUrl(next.toExternalForm())) {
-                        throw IllegalStateException("release_asset_redirect_host_rejected")
-                    }
-                    current = next
+                    val next = ReleaseArtifactPolicy.resolveRedirect(
+                        current.toExternalForm(),
+                        location,
+                        redirectCount = hop,
+                        maxRedirects = MAX_REDIRECTS
+                    ) ?: throw IllegalStateException("release_asset_redirect_rejected")
+                    current = URL(next)
                 } else {
                     if (status != HttpURLConnection.HTTP_OK) {
                         throw IllegalStateException("download_http_$status")
