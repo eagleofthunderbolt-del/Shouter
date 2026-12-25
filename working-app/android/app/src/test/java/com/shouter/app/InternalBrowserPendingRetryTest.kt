@@ -440,7 +440,8 @@ class InternalBrowserPendingRetryTest {
                 composerHasUnexpectedText = false,
                 composerAmbiguous = false,
                 sameConversation = true,
-                composerExplicitlyEmpty = true
+                composerExplicitlyEmpty = true,
+                composerValueReadable = true
             )
         )
         assertFalse(
@@ -453,7 +454,8 @@ class InternalBrowserPendingRetryTest {
                 composerHasUnexpectedText = false,
                 composerAmbiguous = false,
                 sameConversation = true,
-                composerExplicitlyEmpty = true
+                composerExplicitlyEmpty = true,
+                composerValueReadable = true
             )
         )
         assertFalse(
@@ -466,7 +468,8 @@ class InternalBrowserPendingRetryTest {
                 composerHasUnexpectedText = false,
                 composerAmbiguous = false,
                 sameConversation = true,
-                composerExplicitlyEmpty = true
+                composerExplicitlyEmpty = true,
+                composerValueReadable = true
             )
         )
         assertFalse(
@@ -479,7 +482,8 @@ class InternalBrowserPendingRetryTest {
                 composerHasUnexpectedText = false,
                 composerAmbiguous = false,
                 sameConversation = true,
-                composerExplicitlyEmpty = true
+                composerExplicitlyEmpty = true,
+                composerValueReadable = true
             )
         )
         assertFalse(
@@ -492,7 +496,8 @@ class InternalBrowserPendingRetryTest {
                 composerHasUnexpectedText = false,
                 composerAmbiguous = false,
                 sameConversation = true,
-                composerExplicitlyEmpty = true
+                composerExplicitlyEmpty = true,
+                composerValueReadable = true
             )
         )
         assertFalse(
@@ -505,7 +510,8 @@ class InternalBrowserPendingRetryTest {
                 composerHasUnexpectedText = false,
                 composerAmbiguous = false,
                 sameConversation = true,
-                composerExplicitlyEmpty = true
+                composerExplicitlyEmpty = true,
+                composerValueReadable = true
             )
         )
         assertFalse(
@@ -518,7 +524,8 @@ class InternalBrowserPendingRetryTest {
                 composerHasUnexpectedText = true,
                 composerAmbiguous = false,
                 sameConversation = true,
-                composerExplicitlyEmpty = true
+                composerExplicitlyEmpty = true,
+                composerValueReadable = true
             )
         )
         assertFalse(
@@ -531,7 +538,8 @@ class InternalBrowserPendingRetryTest {
                 composerHasUnexpectedText = false,
                 composerAmbiguous = true,
                 sameConversation = true,
-                composerExplicitlyEmpty = false
+                composerExplicitlyEmpty = false,
+                composerValueReadable = false
             )
         )
         assertFalse(
@@ -544,7 +552,8 @@ class InternalBrowserPendingRetryTest {
                 composerHasUnexpectedText = false,
                 composerAmbiguous = false,
                 sameConversation = false,
-                composerExplicitlyEmpty = true
+                composerExplicitlyEmpty = true,
+                composerValueReadable = true
             )
         )
         // A missing/unreadable composer is not evidence that insertion failed.
@@ -558,7 +567,24 @@ class InternalBrowserPendingRetryTest {
                 composerHasUnexpectedText = false,
                 composerAmbiguous = false,
                 sameConversation = true,
-                composerExplicitlyEmpty = false
+                composerExplicitlyEmpty = false,
+                composerValueReadable = false
+            )
+        )
+
+        // A blank fallback string is not proof that the DOM value was readable.
+        assertFalse(
+            internalBrowserShouldReinsertLegacyPendingSend(
+                insertionVerified = false,
+                alreadyReinserted = false,
+                contextRecovery = false,
+                transcriptFound = false,
+                composerTextPresent = false,
+                composerHasUnexpectedText = false,
+                composerAmbiguous = false,
+                sameConversation = true,
+                composerExplicitlyEmpty = true,
+                composerValueReadable = false
             )
         )
 
