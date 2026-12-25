@@ -46,15 +46,13 @@ internal fun internalBrowserPendingSendRetryDue(
 ): Boolean = hasPendingSend && !handled && !inFlight && retryAtMs <= nowMs
 
 /**
- * A confirmed New Chat page is not ready for replay while its UI is still busy.
- * The old conversation's composer/text state is discarded; only the command
- * payload is retained for a fresh insertion after this gate passes.
+ * New Chat recovery is ready when exactly one active, visible composer is usable.
+ * Page-wide loading/busy state is diagnostic only; unrelated rendering must not
+ * delay insertion into a composer that is already ready.
  */
 internal fun internalBrowserContextRecoveryReady(
-    documentReadyState: String,
-    pageBusy: Boolean,
     visibleComposerCount: Int
-): Boolean = documentReadyState == "complete" && !pageBusy && visibleComposerCount == 1
+): Boolean = visibleComposerCount == 1
 
 /**
  * Resolves one logical ChatGPT composer using stable DOM identity only.
@@ -264,8 +262,7 @@ internal class InternalBrowserCommandMonitor(
                         contextRecoveryStableUrlChecks = 0
                     }
                     val stableNewConversation = continuationUrlDetected &&
-                        contextRecoveryStableUrlChecks >= 2 &&
-                        page.documentReadyState == "complete"
+                        contextRecoveryStableUrlChecks >= 2
                     if (contextRecoveryStartedAt != 0L && stableNewConversation) {
                         if (!contextRecoveryBannerConfirmed) {
                             record(
@@ -415,7 +412,7 @@ internal class InternalBrowserCommandMonitor(
                                 lastRecoveryReadinessLogged = ""
                             } else {
                                 val composerCount = resolveBrowserComposerCandidates(page.controls).size
-                                val readiness = "documentReady=${page.documentReadyState} pageBusy=${page.pageBusy} visibleComposerCandidates=$composerCount ready=${internalBrowserContextRecoveryReady(page.documentReadyState, page.pageBusy, composerCount)}"
+                                val readiness = "documentReady=${page.documentReadyState} pageBusy=${page.pageBusy} visibleComposerCandidates=$composerCount ready=${internalBrowserContextRecoveryReady(composerCount)}"
                                 when {
                                     isHandled(pending.id) && contextReplayStarted(pending.id) -> {
                                         record("CONTEXT", "UUID=${pending.id} already used its one context-recovery replay; refusing another replay")
@@ -432,16 +429,12 @@ internal class InternalBrowserCommandMonitor(
                                         }
                                         publishStatus("New Chat continued. Waiting for the existing command attempt to finish.")
                                     }
-                                    !internalBrowserContextRecoveryReady(
-                                        documentReadyState = page.documentReadyState,
-                                        pageBusy = page.pageBusy,
-                                        visibleComposerCount = composerCount
-                                    ) -> {
+                                    !internalBrowserContextRecoveryReady(composerCount) -> {
                                         if (readiness != lastRecoveryReadinessLogged) {
                                             record("COMPOSER_READINESS_WAIT", "New Chat confirmed; waiting for one visible composer · $readiness\n${page.composerAudit}".take(4200))
                                             lastRecoveryReadinessLogged = readiness
                                         }
-                                        publishStatus("New Chat continued. Waiting for the page and composer to become ready.")
+                                        publishStatus("New Chat continued. Waiting for one active visible composer.")
                                     }
                                     else -> {
                                         record(
