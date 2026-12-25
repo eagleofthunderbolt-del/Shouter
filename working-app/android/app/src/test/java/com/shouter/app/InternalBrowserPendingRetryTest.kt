@@ -510,7 +510,8 @@ class InternalBrowserPendingRetryTest {
                 transcriptFound = false,
                 composerTextPresent = false,
                 composerHasUnexpectedText = true,
-                composerAmbiguous = false
+                composerAmbiguous = false,
+                sameConversation = true
             )
         )
         assertFalse(
@@ -521,7 +522,20 @@ class InternalBrowserPendingRetryTest {
                 transcriptFound = false,
                 composerTextPresent = false,
                 composerHasUnexpectedText = false,
-                composerAmbiguous = true
+                composerAmbiguous = true,
+                sameConversation = true
+            )
+        )
+        assertFalse(
+            internalBrowserShouldReinsertLegacyPendingSend(
+                insertionVerified = false,
+                alreadyReinserted = false,
+                contextRecovery = false,
+                transcriptFound = false,
+                composerTextPresent = false,
+                composerHasUnexpectedText = false,
+                composerAmbiguous = false,
+                sameConversation = false
             )
         )
     }
