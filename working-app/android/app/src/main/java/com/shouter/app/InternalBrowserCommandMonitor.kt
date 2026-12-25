@@ -536,6 +536,8 @@ internal class InternalBrowserCommandMonitor(
                         }
                         val command = retryablePendingSend ?: retryableActiveCommand ?: queuedContextCommands.firstOrNull { candidate ->
                             internalBrowserCommandRetryDue(isHandled(candidate.id), isInFlight(candidate.id), retryAfter(candidate.id), now)
+                        } ?: deferredMaintenanceCommands().firstOrNull { candidate ->
+                            internalBrowserCommandRetryDue(isHandled(candidate.id), isInFlight(candidate.id), retryAfter(candidate.id), now)
                         } ?: parsed.firstOrNull { candidate ->
                             internalBrowserCommandRetryDue(isHandled(candidate.id), isInFlight(candidate.id), retryAfter(candidate.id), now)
                         }
@@ -556,6 +558,7 @@ internal class InternalBrowserCommandMonitor(
                                     "COMMAND_SERIALIZE_WAIT",
                                     "UUID=${command.id} held behind active recovery UUID=${activeCommand?.id}; profile=$browserId"
                                 )
+                                deferMaintenanceCommand(command)
                             } else {
                                 record("DETECTED", "${command.type} UUID=${command.id} URL=${safeUrl(page.url)}")
                                 handle(command, page)
@@ -652,6 +655,7 @@ internal class InternalBrowserCommandMonitor(
                 "COMMAND_SERIALIZE_WAIT",
                 "UUID=${command.id} held behind active recovery UUID=${previousCommand.id}; profile=$browserId"
             )
+            deferMaintenanceCommand(command)
             return
         }
         if (!reserve(command.id)) {
@@ -1448,6 +1452,37 @@ internal class InternalBrowserCommandMonitor(
         }
     }
 
+    private fun deferredMaintenanceQueueKey(): String =
+        internalBrowserProfileStateKey(DEFERRED_MAINTENANCE_COMMANDS_KEY, browserId)
+
+    private fun deferredMaintenanceCommands(): List<ShouterCommand> =
+        DeferredMaintenanceCommandQueue.decode(prefs.getString(deferredMaintenanceQueueKey(), "").orEmpty())
+
+    private fun deferMaintenanceCommand(command: ShouterCommand) {
+        if (command.type !in setOf(
+                CommandType.MAINTENANCE_DIAGNOSTICS,
+                CommandType.MAINTENANCE_UPDATE_CHECK,
+                CommandType.MAINTENANCE_UPDATE_STAGE
+            )) return
+        synchronized(HANDLED_LOCK) {
+            val key = deferredMaintenanceQueueKey()
+            val current = prefs.getString(key, "").orEmpty()
+            val updated = DeferredMaintenanceCommandQueue.add(current, command)
+            if (updated != current && prefs.edit().putString(key, updated).commit()) {
+                record("MAINTENANCE_QUEUE", "UUID=" + command.id + " · state=durably_deferred · type=" + command.type)
+            }
+        }
+    }
+
+    private fun clearDeferredMaintenanceCommand(commandId: String) {
+        synchronized(HANDLED_LOCK) {
+            val key = deferredMaintenanceQueueKey()
+            val current = prefs.getString(key, "").orEmpty()
+            val updated = DeferredMaintenanceCommandQueue.remove(current, commandId)
+            if (updated != current) prefs.edit().putString(key, updated).commit()
+        }
+    }
+
     private fun queuedActivationMessage(): String? =
         prefs.getString(QUEUED_MESSAGE_PREF_PREFIX + browserId, null)?.takeIf { it.isNotBlank() }
 
@@ -1596,6 +1631,7 @@ internal class InternalBrowserCommandMonitor(
         }
         if (succeeded) {
             clearRetry(id)
+            clearDeferredMaintenanceCommand(id)
         } else {
             record("COMMAND_STATE", "UUID=$id · state=in_flight_to_retry · outcome=not_confirmed · retry_at_ms=${completedAt + INSERT_RETRY_BACKOFF_MS} · profile=$browserId")
             // Every failed attempt gets the same persistent backoff. This covers
@@ -1744,6 +1780,7 @@ internal class InternalBrowserCommandMonitor(
 
     private companion object {
         const val QUEUED_MESSAGE_PREF_PREFIX = "workspace_queued_message_"
+        const val DEFERRED_MAINTENANCE_COMMANDS_KEY = "internal_browser_deferred_maintenance_commands"
         const val CONTEXT_REPLAY_STARTED_PREFIX = "internal_browser_context_replay_started_"
         const val CONTEXT_REPLAY_TEXT_PREFIX = "internal_browser_context_replay_text_"
         const val CONTEXT_REPLAY_RETRY_ATTEMPTS = 2
