@@ -332,7 +332,8 @@ class InternalBrowserPendingRetryTest {
         inContextPanel = false,
         tagName = "BUTTON",
         submissionScopeSelector = submissionScope,
-        isSendControl = true
+        isSendControl = true,
+        isVisible = true
     )
 
     @Test
@@ -389,6 +390,13 @@ class InternalBrowserPendingRetryTest {
         val composer = composerControl(selector = "#composer", ariaLabel = "Message", submissionScope = "#form")
         val stop = sendControl("#send", "#form", label = "Stop generating").copy(isSendControl = false)
         assertEquals(null, resolveBrowserSubmissionPair(listOf(composer, stop)))
+    }
+
+    @Test
+    fun rejectsHiddenSendControlEvenWhenIdentityAndScopeMatch() {
+        val composer = composerControl(selector = "#composer", ariaLabel = "Message", submissionScope = "#form")
+        val hiddenSend = sendControl("#send", "#form").copy(isVisible = false)
+        assertEquals(null, resolveBrowserSubmissionPair(listOf(composer, hiddenSend)))
     }
 
 }
