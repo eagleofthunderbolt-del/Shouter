@@ -520,4 +520,50 @@ class InternalBrowserPendingRetryTest {
         )
     }
 
+    @Test
+    fun retriesActiveVisibleCommandBeforeDispatchingLaterCommands() {
+        assertTrue(
+            internalBrowserActiveCommandRetryDue(
+                activeCommandId = "A",
+                commandVisible = true,
+                handled = false,
+                inFlight = false,
+                retryAtMs = 8_000L,
+                nowMs = 8_001L
+            )
+        )
+        assertFalse(
+            internalBrowserActiveCommandRetryDue(
+                activeCommandId = "A",
+                commandVisible = false,
+                handled = false,
+                inFlight = false,
+                retryAtMs = 0L,
+                nowMs = 1L
+            )
+        )
+        assertTrue(
+            internalBrowserShouldSerializeBehindActiveCommand(
+                activeCommandId = "A",
+                candidateCommandId = "B",
+                inFlight = false,
+                hasPendingSend = false,
+                contextRecoveryActive = false,
+                retryAtMs = 8_000L,
+                nowMs = 7_999L
+            )
+        )
+        assertFalse(
+            internalBrowserShouldSerializeBehindActiveCommand(
+                activeCommandId = "A",
+                candidateCommandId = "A",
+                inFlight = false,
+                hasPendingSend = false,
+                contextRecoveryActive = false,
+                retryAtMs = 0L,
+                nowMs = 1L
+            )
+        )
+    }
+
 }
