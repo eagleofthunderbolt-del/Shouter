@@ -35,6 +35,11 @@ class MaintenanceCallbackFenceTest {
         val fence = expectedFence()
 
         assertFalse(maintenanceCallbackIsAuthorized(fence, authorizedState().copy(ownerEnabled = false)))
+        // Turning the switch off and back on must not revive an older worker.
+        assertFalse(maintenanceCallbackIsAuthorized(
+            fence,
+            authorizedState().copy(ownerAuthorizationGeneration = fence.ownerAuthorizationGeneration + 1L)
+        ))
     }
 
     @Test
@@ -53,7 +58,8 @@ class MaintenanceCallbackFenceTest {
         monitorGeneration = 7L,
         origin = "https://chatgpt.com",
         conversationId = "conversation-abc",
-        documentIdentity = "document-token-xyz"
+        documentIdentity = "document-token-xyz",
+        ownerAuthorizationGeneration = 11L
     )
 
     private fun authorizedState() = MaintenanceCallbackState(
@@ -66,6 +72,7 @@ class MaintenanceCallbackFenceTest {
         pageConversationId = "conversation-abc",
         webViewConversationId = "conversation-abc",
         documentIdentity = "document-token-xyz",
-        ownerEnabled = true
+        ownerEnabled = true,
+        ownerAuthorizationGeneration = 11L
     )
 }
