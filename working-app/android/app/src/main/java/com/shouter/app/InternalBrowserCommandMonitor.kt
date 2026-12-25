@@ -50,6 +50,37 @@ internal fun internalBrowserPendingSendRetryDue(
  * UUIDs are reserved while an action is running and committed only after success,
  * so a failed composer/send attempt can be retried by a later poll.
  */
+internal fun resolveChatGPTComposer(controls: List<BrowserControl>): BrowserControl? {
+    val logicalCandidates = controls.filter { control ->
+        if (!control.enabled || !control.editable) return@filter false
+        val tag = control.tagName.ifBlank { control.tag }.uppercase()
+        val inputType = control.inputType.ifBlank { control.type }.lowercase()
+        if ((tag == "INPUT" && inputType == "search") || control.role.equals("searchbox", ignoreCase = true)) {
+            return@filter false
+        }
+        val identityFields = listOf(
+            control.ariaLabel, control.placeholder, control.title,
+            control.id, control.name, control.dataTestId
+        ).filter(String::isNotBlank).joinToString(" ").lowercase()
+        if (identityFields.contains("search")) return@filter false
+        val semanticIdentity = Regex("(^|[^a-z0-9])(message|prompt|reply|ask)([^a-z0-9]|$)")
+            .containsMatchIn(identityFields)
+        val stableIdentifier = listOf(control.id, control.name, control.dataTestId)
+            .filter(String::isNotBlank).joinToString(" ").lowercase()
+        val hostIdentity = Regex("(^|[-_])(composer|chat-input|message-input|prompt-input)([-_]|$)")
+            .containsMatchIn(stableIdentifier)
+        semanticIdentity || hostIdentity
+    }
+    return logicalCandidates
+        .distinctBy { it.composerRootSelector.ifBlank { it.selector } }
+        .singleOrNull()
+}
+
+private fun isChatGPTUrl(url: String): Boolean = try {
+    val host = android.net.Uri.parse(url).host.orEmpty()
+    host.equals("chatgpt.com", ignoreCase = true) || host.endsWith(".chatgpt.com", ignoreCase = true)
+} catch (_: Exception) { false }
+
 internal fun internalBrowserComposerTextVerified(composerValues: List<String>, expectedText: String): Boolean {
     val normalize = { value: String -> value.lowercase().replace(Regex("\\s+"), " ").trim() }
     val expected = normalize(expectedText)
@@ -608,12 +639,15 @@ internal class InternalBrowserCommandMonitor(
             ShouterState.ACTIVATION_TEXT,
             ShouterState.DEFAULT_ACTIVATION_TEXT
         ).orEmpty()
-        val composerCandidates = page.controls.filter { control ->
-            if (!control.enabled || !control.editable) return@filter false
-            val description = (control.label + " " + control.placeholder).lowercase()
-            description.contains("message") || description.contains("prompt") ||
-                description.contains("chat") || description.contains("reply") ||
-                description.contains("ask")
+        val composerCandidates = if (isChatGPTUrl(page.url)) {
+            listOfNotNull(resolveChatGPTComposer(page.controls))
+        } else {
+            page.controls.filter { control ->
+                if (!control.enabled || !control.editable) return@filter false
+                val description = (control.label + " " + control.placeholder).lowercase()
+                description.contains("message") || description.contains("prompt") ||
+                    description.contains("chat") || description.contains("reply") || description.contains("ask")
+            }
         }
         val candidateSummary = composerCandidates.take(8).joinToString(" || ") { control ->
             "tag=${control.tag} role=${control.role} label=${control.label.take(90)} placeholder=${control.placeholder.take(90)} enabled=${control.enabled} selector=${control.selector.take(140)}"
@@ -729,15 +763,9 @@ internal class InternalBrowserCommandMonitor(
                     isChatGPTContinuationUrlTransition(expectedUrl, refreshed.url)) {
                     val expectedText = pendingSendText(commandId).orEmpty()
                     val normalizeText = { value: String -> value.lowercase().replace(Regex("\\s+"), " ").trim() }
-                    val composerCandidates = refreshed.controls.filter { control ->
-                        control.enabled && control.editable &&
-                            (control.label + " " + control.placeholder).lowercase().let { description ->
-                                description.contains("message") || description.contains("prompt") ||
-                                    description.contains("chat") || description.contains("reply") || description.contains("ask")
-                            }
-                    }
-                    val textStillInComposer = composerCandidates.size == 1 &&
-                        normalizeText(composerCandidates.single().value) == normalizeText(expectedText)
+                    val composer = resolveChatGPTComposer(refreshed.controls)
+                    val textStillInComposer = composer != null &&
+                        normalizeText(composer.value) == normalizeText(expectedText)
                     if (textStillInComposer) {
                         updatePendingSendUrl(commandId, refreshed.url)
                         record("NAVIGATION", "ChatGPT continuation URL assigned after reinsertion; text remains in the unique composer. Waiting for URL to settle · UUID=" + commandId + " · URL=" + safeUrl(refreshed.url))
@@ -763,13 +791,16 @@ internal class InternalBrowserCommandMonitor(
             // If a framework rejected the synthetic edit, retry insertion instead
             // of dispatching Send against an empty composer.
             val expectedComposerText = pendingSendText(commandId).orEmpty()
-            val liveComposerValues = refreshed.controls.filter { control ->
-                if (!control.enabled || !control.editable) return@filter false
-                val description = (control.label + " " + control.placeholder).lowercase()
-                description.contains("message") || description.contains("prompt") ||
-                    description.contains("chat") || description.contains("reply") ||
-                    description.contains("ask")
-            }.map { it.value }
+            val liveComposerValues = if (isChatGPTUrl(refreshed.url)) {
+                listOfNotNull(resolveChatGPTComposer(refreshed.controls)?.value)
+            } else {
+                refreshed.controls.filter { control ->
+                    if (!control.enabled || !control.editable) return@filter false
+                    val description = (control.label + " " + control.placeholder).lowercase()
+                    description.contains("message") || description.contains("prompt") ||
+                        description.contains("chat") || description.contains("reply") || description.contains("ask")
+                }.map { it.value }
+            }
             if (!internalBrowserComposerTextVerified(liveComposerValues, expectedComposerText)) {
                 val reason = when {
                     liveComposerValues.isEmpty() -> "no editable composer in refreshed page"
