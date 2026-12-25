@@ -18,7 +18,16 @@ internal data class BrowserControl(
     val contentEditable: Boolean,
     val href: String,
     val top: Double,
-    val inContextPanel: Boolean
+    val inContextPanel: Boolean,
+    val ariaLabel: String = "",
+    val title: String = "",
+    val id: String = "",
+    val name: String = "",
+    val dataTestId: String = "",
+    val tagName: String = tag,
+    val inputType: String = type,
+    val contenteditableAttribute: String = "",
+    val composerRootSelector: String = ""
 )
 
 internal data class BrowserPageModel(
@@ -100,28 +109,52 @@ internal object BrowserAutomationEngine {
           const prioritized = candidates.filter(isNewChatCandidate);
           const prioritizedSet = new Set(prioritized);
           const ordered = prioritized.concat(candidates.filter(el => !prioritizedSet.has(el)));
-          const controls = Array.from(new Set(ordered)).slice(0, 320).map(el => ({
-              tag: el.tagName.toLowerCase(),
-              role: el.getAttribute('role') || '',
-              // Prefer the human-facing accessible/text label. data-testid is
-              // only a fallback because it often contains implementation names
-              // such as "new-chat-button" rather than the visible action label.
-              label: [
-                el.getAttribute('aria-label'), el.getAttribute('title'),
-                el.innerText, el.value, el.textContent, el.getAttribute('data-testid')
-              ].filter(Boolean).join(' ').trim().slice(0, 220),
-              placeholder: el.getAttribute('placeholder') || '',
-              value: (el.value || (el.isContentEditable ? el.innerText : '') || '').trim().slice(0, 4000),
-              type: el.getAttribute('type') || '',
-              selector: selectorFor(el),
-              enabled: !el.disabled && el.getAttribute('aria-disabled') !== 'true',
-              editable: el.isContentEditable || el.getAttribute('contenteditable') === 'plaintext-only' || el.tagName === 'INPUT' ||
-                el.tagName === 'TEXTAREA' || el.getAttribute('role') === 'textbox',
-              contentEditable: !!el.isContentEditable,
+          const controls = Array.from(new Set(ordered)).slice(0, 320).map(el => {
+            const editable = el.isContentEditable || el.getAttribute('contenteditable') === 'plaintext-only' ||
+              el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.getAttribute('role') === 'textbox';
+            // Collapse nested contenteditable/textbox descendants to their outer
+            // logical host. Native INPUT/TEXTAREA controls remain their own host.
+            let composerRoot = el;
+            if (editable && el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') {
+              let ancestor = el.parentElement;
+              while (ancestor && ancestor !== document.body) {
+                if (ancestor.matches('[contenteditable="true"],[contenteditable="plaintext-only"],[role="textbox"]')) {
+                  composerRoot = ancestor;
+                }
+                ancestor = ancestor.parentElement;
+              }
+            }
+            const identity = editable ? composerRoot : el;
+            return {
+              tag: identity.tagName.toLowerCase(),
+              tagName: identity.tagName.toLowerCase(),
+              role: identity.getAttribute('role') || '',
+              ariaLabel: identity.getAttribute('aria-label') || '',
+              title: identity.getAttribute('title') || '',
+              id: identity.id || '',
+              name: identity.getAttribute('name') || '',
+              dataTestId: identity.getAttribute('data-testid') || '',
+              inputType: identity.getAttribute('type') || '',
+              contenteditableAttribute: identity.getAttribute('contenteditable') || '',
+              composerRootSelector: editable ? selectorFor(composerRoot) : '',
+              // Human-facing label is retained for diagnostics and button matching only.
+              label: [el.getAttribute('aria-label'), el.getAttribute('title'),
+                el.innerText, el.value, el.textContent, el.getAttribute('data-testid')]
+                .filter(Boolean).join(' ').trim().slice(0, 220),
+              placeholder: identity.getAttribute('placeholder') || '',
+              value: (identity.value || (identity.isContentEditable || identity.getAttribute('contenteditable') === 'plaintext-only'
+                ? identity.innerText : '') || '').trim().slice(0, 4000),
+              type: identity.getAttribute('type') || '',
+              selector: selectorFor(identity),
+              enabled: !identity.disabled && identity.getAttribute('aria-disabled') !== 'true',
+              editable: identity.isContentEditable || identity.getAttribute('contenteditable') === 'plaintext-only' ||
+                identity.tagName === 'INPUT' || identity.tagName === 'TEXTAREA' || identity.getAttribute('role') === 'textbox',
+              contentEditable: identity.isContentEditable || identity.getAttribute('contenteditable') === 'plaintext-only',
               href: el.href || '',
               top: el.getBoundingClientRect().top,
               inContextPanel: contextPanelFor(el)
-            }));
+            };
+          });
           // Capture composer candidates independently of the visible-control list.
           // Hidden and zero-sized candidates matter when a conversation is still rendering.
           const composerAudit = (() => {
@@ -292,24 +325,42 @@ internal object BrowserAutomationEngine {
               };
               let el = null;
               if (location.hostname.toLowerCase() === 'chatgpt.com' || location.hostname.toLowerCase().endsWith('.chatgpt.com')) {
-                const editableCandidates = Array.from(document.querySelectorAll(
+                const editableRootFor = (candidate) => {
+                  if (candidate.tagName === 'INPUT' || candidate.tagName === 'TEXTAREA') return candidate;
+                  let root = candidate;
+                  let ancestor = candidate.parentElement;
+                  while (ancestor && ancestor !== document.body) {
+                    if (ancestor.matches('[contenteditable="true"],[contenteditable="plaintext-only"],[role="textbox"]')) {
+                      root = ancestor;
+                    }
+                    ancestor = ancestor.parentElement;
+                  }
+                  return root;
+                };
+                const stableComposerIdentity = (candidate) => {
+                  const fields = [candidate.getAttribute('aria-label'), candidate.getAttribute('placeholder'),
+                    candidate.getAttribute('title'), candidate.id, candidate.getAttribute('name'),
+                    candidate.getAttribute('data-testid')].filter(Boolean).join(' ').toLowerCase();
+                  const identifiers = [candidate.id, candidate.getAttribute('name'), candidate.getAttribute('data-testid')]
+                    .filter(Boolean).join(' ').toLowerCase();
+                  if (/search/.test(fields) || candidate.getAttribute('role') === 'searchbox' ||
+                      (candidate.tagName === 'INPUT' && (candidate.getAttribute('type') || '').toLowerCase() === 'search')) return false;
+                  return /(^|[^a-z0-9])(message|prompt|reply|ask)([^a-z0-9]|$)/.test(fields) ||
+                    /(^|[-_])(composer|chat-input|message-input|prompt-input)([-_]|$)/.test(identifiers);
+                };
+                const logicalComposers = new Map();
+                Array.from(document.querySelectorAll(
                   'textarea,input,[contenteditable="true"],[contenteditable="plaintext-only"],[role="textbox"]'
-                )).filter(candidate => {
-                  if (!visible(candidate)) return false;
-                  const editable = candidate.isContentEditable ||
-                    candidate.getAttribute('contenteditable') === 'true' ||
-                    candidate.getAttribute('contenteditable') === 'plaintext-only' ||
-                    candidate.getAttribute('role') === 'textbox' ||
-                    candidate.tagName === 'INPUT' || candidate.tagName === 'TEXTAREA';
-                  if (!editable) return false;
-                  const label = [
-                    candidate.getAttribute('aria-label'),
-                    candidate.getAttribute('placeholder'),
-                    candidate.getAttribute('data-testid'),
-                    candidate.getAttribute('name')
-                  ].filter(Boolean).join(' ').toLowerCase();
-                  return /message|prompt|chat|reply|ask/.test(label);
+                )).forEach(candidate => {
+                  const root = editableRootFor(candidate);
+                  if (!visible(root) || root.disabled || root.getAttribute('aria-disabled') === 'true') return;
+                  const editable = root.isContentEditable || root.getAttribute('contenteditable') === 'true' ||
+                    root.getAttribute('contenteditable') === 'plaintext-only' || root.getAttribute('role') === 'textbox' ||
+                    root.tagName === 'INPUT' || root.tagName === 'TEXTAREA';
+                  if (!editable || !stableComposerIdentity(root)) return;
+                  logicalComposers.set(selectorFor(root), root);
                 });
+                const editableCandidates = Array.from(logicalComposers.values());
                 if (editableCandidates.length !== 1) {
                   return fail(editableCandidates.length === 0
                     ? 'live_composer_not_found'
@@ -447,6 +498,15 @@ internal object BrowserAutomationEngine {
                             tag = item.optString("tag"),
                             role = item.optString("role"),
                             label = item.optString("label"),
+                            ariaLabel = item.optString("ariaLabel"),
+                            title = item.optString("title"),
+                            id = item.optString("id"),
+                            name = item.optString("name"),
+                            dataTestId = item.optString("dataTestId"),
+                            tagName = item.optString("tagName", item.optString("tag")),
+                            inputType = item.optString("inputType", item.optString("type")),
+                            contenteditableAttribute = item.optString("contenteditableAttribute"),
+                            composerRootSelector = item.optString("composerRootSelector"),
                             placeholder = item.optString("placeholder"),
                             value = item.optString("value"),
                             type = item.optString("type"),
