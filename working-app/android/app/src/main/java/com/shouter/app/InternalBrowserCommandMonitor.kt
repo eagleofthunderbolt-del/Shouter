@@ -46,15 +46,6 @@ internal fun internalBrowserPendingSendRetryDue(
 ): Boolean = hasPendingSend && !handled && !inFlight && retryAtMs <= nowMs
 
 /**
- * New Chat recovery is ready when exactly one active, visible composer is usable.
- * Page-wide loading/busy state is diagnostic only; unrelated rendering must not
- * delay insertion into a composer that is already ready.
- */
-internal fun internalBrowserContextRecoveryReady(
-    visibleComposerCount: Int
-): Boolean = visibleComposerCount == 1
-
-/**
  * Resolves one logical ChatGPT composer using stable DOM identity only.
  * Diagnostic labels and live text/value are deliberately excluded from identity.
  * Nested editable descendants collapse to their recorded logical root; ambiguity fails closed.
@@ -415,7 +406,7 @@ internal class InternalBrowserCommandMonitor(
                                 lastRecoveryReadinessLogged = ""
                             } else {
                                 val composerCount = resolveBrowserComposerCandidates(page.controls).size
-                                val readiness = "documentReady=${page.documentReadyState} pageBusy=${page.pageBusy} visibleComposerCandidates=$composerCount ready=${internalBrowserContextRecoveryReady(composerCount)}"
+                                val readiness = "documentReady=${page.documentReadyState} pageBusy=${page.pageBusy} visibleComposerCandidates=$composerCount ready=${composerCount == 1}"
                                 when {
                                     isHandled(pending.id) && contextReplayStarted(pending.id) -> {
                                         record("CONTEXT", "UUID=${pending.id} already used its one context-recovery replay; refusing another replay")
@@ -432,7 +423,7 @@ internal class InternalBrowserCommandMonitor(
                                         }
                                         publishStatus("New Chat continued. Waiting for the existing command attempt to finish.")
                                     }
-                                    !internalBrowserContextRecoveryReady(composerCount) -> {
+                                    composerCount != 1 -> {
                                         if (readiness != lastRecoveryReadinessLogged) {
                                             record("COMPOSER_READINESS_WAIT", "New Chat confirmed; waiting for one visible composer · $readiness\n${page.composerAudit}".take(4200))
                                             lastRecoveryReadinessLogged = readiness
