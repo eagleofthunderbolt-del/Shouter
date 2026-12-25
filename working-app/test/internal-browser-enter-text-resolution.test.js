@@ -88,6 +88,44 @@ const runResolution = elements => {
   return runner(document, window, location);
 };
 
+const runCompleteInsertion = (composer, elements) => {
+  const document = {
+    body,
+    activeElement: body,
+    querySelectorAll: () => elements,
+    createRange: () => ({
+      selectNodeContents() {},
+      deleteContents() {},
+      insertNode() {},
+      collapse() {}
+    }),
+    createTextNode: text => ({ textContent: text }),
+    execCommand: (_command, _showUi, text) => {
+      composer.innerText = text;
+      composer.textContent = text;
+      return true;
+    }
+  };
+  composer.onFocus = () => { document.activeElement = composer; };
+  const selection = { removeAllRanges() {}, addRange() {} };
+  const window = {
+    getComputedStyle: element => ({
+      display: element.visible ? "block" : "none",
+      visibility: element.visible ? "visible" : "hidden",
+      opacity: "1"
+    }),
+    getSelection: () => selection
+  };
+  const location = { hostname: "chatgpt.com" };
+  const InputEvent = class { constructor(type, init) { this.type = type; this.init = init; } };
+  const Event = class { constructor(type, init) { this.type = type; this.init = init; } };
+  const runner = new Function(
+    "document", "window", "location", "HTMLTextAreaElement", "HTMLInputElement", "InputEvent", "Event",
+    completeScript
+  );
+  return runner(document, window, location, { prototype: {} }, { prototype: {} }, InputEvent, Event);
+};
+
 test("one visible Ask ChatGPT composer ignores hidden attachment inputs and returns structured result", () => {
   const composer = new ElementFixture("div", {
     role: "textbox",
@@ -122,4 +160,30 @@ test("two distinct visible composers fail closed with a structured result", () =
     contenteditable: "true", role: "textbox", "aria-label": "Ask ChatGPT"
   }, body, true);
   assert.equal(runResolution([first, second]), "fail:ambiguous_live_composer");
+});
+
+
+test("complete production insertion script returns structured success for the visible Ask ChatGPT composer", () => {
+  const composer = new ElementFixture("div", {
+    role: "textbox",
+    contenteditable: "true",
+    "aria-label": "Ask ChatGPT"
+  }, body, true);
+  const hiddenAttachments = Array.from({ length: 4 }, () =>
+    new ElementFixture("input", { type: "file" }, body, false));
+  const result = runCompleteInsertion(composer, [composer, ...hiddenAttachments]);
+  assert.equal(result, "ok:contenteditable_dom|stage=verified|focus=1");
+  assert.equal(JSON.parse(JSON.stringify(result)), result);
+});
+
+test("complete production insertion script converts thrown focus errors into structured failures", () => {
+  const composer = new ElementFixture("div", {
+    role: "textbox",
+    contenteditable: "true",
+    "aria-label": "Ask ChatGPT"
+  }, body, true);
+  composer.throwOnFocus = true;
+  const result = runCompleteInsertion(composer, [composer]);
+  assert.equal(result, "fail:javascript_exception_TypeError|stage=focus|focus=0");
+  assert.equal(JSON.parse(JSON.stringify(result)), result);
 });
