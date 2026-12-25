@@ -97,11 +97,7 @@ internal fun resolveBrowserSubmissionPair(controls: List<BrowserControl>): Brows
     val composer = resolveBrowserComposerCandidates(controls).singleOrNull() ?: return null
     val scope = composer.submissionScopeSelector.takeIf { it.isNotBlank() } ?: return null
     val sends = controls.filter { control ->
-        control.enabled &&
-            (control.tag.equals("button", ignoreCase = true) || control.role.equals("button", ignoreCase = true)) &&
-            (control.label.trim().lowercase() in setOf("send", "send message", "send prompt", "submit") ||
-                (control.inputType.ifBlank { control.type }).trim().lowercase() == "submit") &&
-            control.submissionScopeSelector == scope
+        control.enabled && control.isSendControl && control.submissionScopeSelector == scope
     }
     val send = sends.singleOrNull() ?: return null
     return BrowserSubmissionPair(composer, send)
