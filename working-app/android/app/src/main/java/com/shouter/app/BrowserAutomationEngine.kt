@@ -230,10 +230,12 @@ internal object BrowserAutomationEngine {
                 .filter(Boolean).join(' ').trim().slice(0, 220),
               placeholder: identity.getAttribute('placeholder') || '',
               valueReadable: typeof identity.value === 'string' ||
-                ((identity.isContentEditable || identity.getAttribute('contenteditable') === 'plaintext-only') &&
-                  typeof identity.innerText === 'string'),
-              value: (identity.value || (identity.isContentEditable || identity.getAttribute('contenteditable') === 'plaintext-only'
-                ? identity.innerText : '') || '').trim().slice(0, 4000),
+                ((identity.isContentEditable || identity.getAttribute('contenteditable') === 'plaintext-only' ||
+                  identity.getAttribute('role') === 'textbox') && typeof identity.innerText === 'string'),
+              value: (typeof identity.value === 'string' ? identity.value :
+                ((identity.isContentEditable || identity.getAttribute('contenteditable') === 'plaintext-only' ||
+                  identity.getAttribute('role') === 'textbox') && typeof identity.innerText === 'string'
+                  ? identity.innerText : '')).trim().slice(0, 4000),
               type: identity.getAttribute('type') || '',
               selector: selectorFor(identity),
               enabled: !identity.disabled && identity.getAttribute('aria-disabled') !== 'true',
