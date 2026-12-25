@@ -19,20 +19,26 @@ class MaintenanceOperationLedgerTest {
         val release = CountDownLatch(1)
         val invocations = AtomicInteger(0)
         val worker = Thread {
-            val claim = ledger.claim(PROFILE, UUID, "UPDATE_STAGE")
-            assertTrue(claim is MaintenanceOperationClaim.Claimed)
-            val operation = (claim as MaintenanceOperationClaim.Claimed).operation
-            invocations.incrementAndGet()
-            started.countDown()
-            check(release.await(3, TimeUnit.SECONDS))
-            check(ledger.complete(PROFILE, UUID, operation.generation, MaintenanceOperationState.COMPLETED))
+            val claim = claimAndLaunchMaintenanceOperation(
+                claim = { ledger.claim(PROFILE, UUID, "UPDATE_STAGE") },
+                launch = { operation ->
+                    invocations.incrementAndGet()
+                    started.countDown()
+                    check(release.await(3, TimeUnit.SECONDS))
+                    check(ledger.complete(PROFILE, UUID, operation.generation, MaintenanceOperationState.COMPLETED))
+                }
+            )
+            check(claim is MaintenanceOperationClaim.Claimed)
         }
 
         worker.start()
         assertTrue("worker did not start", started.await(2, TimeUnit.SECONDS))
         clock.set(32_000L)
 
-        val duplicate = ledger.claim(PROFILE, UUID, "UPDATE_STAGE")
+        val duplicate = claimAndLaunchMaintenanceOperation(
+            claim = { ledger.claim(PROFILE, UUID, "UPDATE_STAGE") },
+            launch = { invocations.incrementAndGet() }
+        )
         assertTrue(duplicate is MaintenanceOperationClaim.Existing)
         assertEquals(MaintenanceOperationState.RUNNING,
             (duplicate as MaintenanceOperationClaim.Existing).operation.state)
