@@ -669,6 +669,29 @@ internal class InternalBrowserCommandMonitor(
         }
         activeCommand = command
         when (command.type) {
+            CommandType.DIAGNOSTICS -> {
+                DiscordDiagnostics.send(
+                    context,
+                    command.id,
+                    onQueued = {
+                        // The report is committed locally before network I/O. Release
+                        // the browser command FIFO now; Discord latency must not block it.
+                        finishAttempt(command.id, true)
+                        publishStatus("Diagnostics queued for Discord.")
+                    }
+                ) { result ->
+                    val sent = result == DiagnosticDelivery.SENT
+                    record(
+                        "DIAGNOSTICS",
+                        if (sent) "Report delivered to Discord · UUID=${command.id}"
+                        else "Report retained locally for retry · UUID=${command.id}"
+                    )
+                    publishStatus(
+                        if (sent) "Diagnostics sent to Discord."
+                        else "Diagnostics saved locally; check the Discord webhook in Shouter."
+                    )
+                }
+            }
             CommandType.IM_DEACTIVATING -> {
                 activateComposer(commandId = command.id, page = page, preferVisibleComposer = afterContextRecovery) { succeeded -> finishAttempt(command.id, succeeded) }
             }

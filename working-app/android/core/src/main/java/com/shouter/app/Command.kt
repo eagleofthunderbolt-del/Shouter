@@ -1,6 +1,6 @@
 package com.shouter.app
 
-enum class CommandType { IM_DEACTIVATING, NOTIFY_BUT_CONTINUE, NOTIFY_OWNER }
+enum class CommandType { DIAGNOSTICS, IM_DEACTIVATING, NOTIFY_BUT_CONTINUE, NOTIFY_OWNER }
 
 data class ShouterCommand(
     val type: CommandType,
@@ -10,7 +10,7 @@ data class ShouterCommand(
 
 object CommandParser {
     private val pattern = Regex(
-        """^//Shouter-(ImDeactivating|NotifyButContinue|NotifyOwner)\s+id=([0-9a-fA-F-]{36})(?:\s+\((.*)\))?$"""
+        """^//Shouter-(Diagnostics|ImDeactivating|NotifyButContinue|NotifyOwner)\s+id=([0-9a-fA-F-]{36})(?:\s+\((.*)\))?$"""
     )
     private val uuidV4 = Regex(
         """^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"""
@@ -21,13 +21,14 @@ object CommandParser {
         val (name, rawId, message) = match.destructured
         if (!uuidV4.matches(rawId)) return null
         val type = when (name) {
+            "Diagnostics" -> CommandType.DIAGNOSTICS
             "ImDeactivating" -> CommandType.IM_DEACTIVATING
             "NotifyButContinue" -> CommandType.NOTIFY_BUT_CONTINUE
             "NotifyOwner" -> CommandType.NOTIFY_OWNER
             else -> return null
         }
-        if (type == CommandType.IM_DEACTIVATING && message.isNotEmpty()) return null
-        if (type != CommandType.IM_DEACTIVATING && message.isEmpty()) return null
+        if (type in setOf(CommandType.IM_DEACTIVATING, CommandType.DIAGNOSTICS) && message.isNotEmpty()) return null
+        if (type !in setOf(CommandType.IM_DEACTIVATING, CommandType.DIAGNOSTICS) && message.isEmpty()) return null
         return ShouterCommand(type, rawId.lowercase(), message.ifEmpty { null })
     }
 
@@ -38,13 +39,14 @@ object CommandParser {
         val (name, rawId, message) = match.destructured
         if (!uuidV4.matches(rawId)) return "rejected:uuid"
         val type = when (name) {
+            "Diagnostics" -> CommandType.DIAGNOSTICS
             "ImDeactivating" -> CommandType.IM_DEACTIVATING
             "NotifyButContinue" -> CommandType.NOTIFY_BUT_CONTINUE
             "NotifyOwner" -> CommandType.NOTIFY_OWNER
             else -> return "rejected:type"
         }
-        if (type == CommandType.IM_DEACTIVATING && message.isNotEmpty()) return "rejected:unexpected_message"
-        if (type != CommandType.IM_DEACTIVATING && message.isEmpty()) return "rejected:missing_message"
+        if (type in setOf(CommandType.IM_DEACTIVATING, CommandType.DIAGNOSTICS) && message.isNotEmpty()) return "rejected:unexpected_message"
+        if (type !in setOf(CommandType.IM_DEACTIVATING, CommandType.DIAGNOSTICS) && message.isEmpty()) return "rejected:missing_message"
         return "accepted:${type.name}:${rawId.lowercase()}"
     }
 }
