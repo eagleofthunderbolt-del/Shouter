@@ -88,4 +88,30 @@ class InternalBrowserPendingRetryTest {
         assertFalse(internalBrowserComposerTextVerified(listOf("anything"), "   "))
     }
 
+    @Test
+    fun redispatchesSameCommandAfterInsertionFailureBackoff() {
+        assertTrue(
+            internalBrowserCommandRetryDue(
+                handled = false,
+                inFlight = false,
+                retryAtMs = 8_000L,
+                nowMs = 8_001L
+            )
+        )
+        assertFalse(
+            internalBrowserCommandRetryDue(
+                handled = false,
+                inFlight = false,
+                retryAtMs = 8_000L,
+                nowMs = 7_999L
+            )
+        )
+    }
+
+    @Test
+    fun commandRetryStillRespectsHandledAndInFlightState() {
+        assertFalse(internalBrowserCommandRetryDue(handled = true, inFlight = false, retryAtMs = 0L, nowMs = 1L))
+        assertFalse(internalBrowserCommandRetryDue(handled = false, inFlight = true, retryAtMs = 0L, nowMs = 1L))
+    }
+
 }
