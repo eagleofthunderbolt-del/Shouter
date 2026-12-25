@@ -728,7 +728,7 @@ internal class InternalBrowserCommandMonitor(
         }.ifBlank { "none" }
         record(
             "COMPOSER_PREFLIGHT",
-            "URL=${safeUrl(page.url)} · documentReady=${page.documentReadyState} · pageBusy=${page.pageBusy} · selectedCandidates=${composerCandidates.size} · selectorResolution=first visible matching element at insertion time\n${candidateSummary}\n${page.composerAudit}".take(5200)
+            "URL=${safeUrl(page.url)} · documentReady=${page.documentReadyState} · pageBusy=${page.pageBusy} · selectedCandidates=${composerCandidates.size} · selectorResolution=ChatGPT uses live semantic composer resolution; stable DOM roots are deduplicated by object identity; text verification is separate\n${candidateSummary}\n${page.composerAudit}".take(5200)
         )
         if (composerCandidates.size != 1) {
             record("COMPOSER", "Expected one editable composer, found ${composerCandidates.size} · UUID=$commandId URL=${safeUrl(page.url)}")
@@ -751,7 +751,7 @@ internal class InternalBrowserCommandMonitor(
                     } else {
                         record(
                             "COMPOSER_FAILURE_AUDIT",
-                            "reason=${result.reason} · UUID=$commandId · initialURL=${safeUrl(page.url)} · currentURL=${safeUrl(latest.url)} · documentReady=${latest.documentReadyState} · pageBusy=${latest.pageBusy} · selectorResolution=selector was queried again by enterText; no DOM element reference was cached\n${latest.composerAudit}".take(4400)
+                            "reason=${result.reason} · UUID=$commandId · initialURL=${safeUrl(page.url)} · currentURL=${safeUrl(latest.url)} · documentReady=${latest.documentReadyState} · pageBusy=${latest.pageBusy} · selectorResolution=ChatGPT resolves a fresh live semantic composer; other targets re-query the supplied selector; no DOM element reference is cached\n${latest.composerAudit}".take(4400)
                         )
                     }
                 }
