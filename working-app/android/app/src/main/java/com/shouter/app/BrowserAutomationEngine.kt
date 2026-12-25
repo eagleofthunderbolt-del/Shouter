@@ -176,7 +176,7 @@ internal object BrowserAutomationEngine {
               const isForm = node.tagName === 'FORM';
               const isComposerContainer =
                 /(^|[-_])(composer|prompt-input|message-input)([-_]|$)/.test(stableIdentity) ||
-                /(?:message|chat)\\s+composer|composer/.test(ariaLabel) ||
+                /(?:message|chat)\s+composer|composer/.test(ariaLabel) ||
                 (node.getAttribute('role') === 'group' && /composer|message/.test(stableIdentity + ' ' + ariaLabel));
               if ((isForm || isComposerContainer) && composers.length === 1 && sends.length === 1) {
                 return {
@@ -207,6 +207,7 @@ internal object BrowserAutomationEngine {
               }
             }
             const identity = editable ? composerRoot : el;
+            const submissionScope = submissionScopeFor(identity);
             return {
               tag: identity.tagName.toLowerCase(),
               tagName: identity.tagName.toLowerCase(),
@@ -219,8 +220,8 @@ internal object BrowserAutomationEngine {
               inputType: identity.getAttribute('type') || '',
               contenteditableAttribute: identity.getAttribute('contenteditable') || '',
               composerRootSelector: editable ? selectorFor(composerRoot) : '',
-              submissionScopeSelector: submissionScopeFor(identity).selector,
-              submissionScopeKind: submissionScopeFor(identity).kind,
+              submissionScopeSelector: submissionScope.selector,
+              submissionScopeKind: submissionScope.kind,
               isSendControl: sendControls.includes(el),
               // Human-facing label is retained for diagnostics and button matching only.
               label: [el.getAttribute('aria-label'), el.getAttribute('title'),
