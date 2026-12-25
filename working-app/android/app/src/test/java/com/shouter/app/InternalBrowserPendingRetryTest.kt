@@ -12,7 +12,7 @@ class InternalBrowserPendingRetryTest {
     fun parsesSuccessfulWebViewInsertionResult() {
         assertEquals(
             BrowserAutomationEngine.TextEntryResult(true, "contenteditable_dom"),
-            BrowserAutomationEngine.parseTextEntryResult("\\"ok:contenteditable_dom\\"")
+            BrowserAutomationEngine.parseTextEntryResult("\"ok:contenteditable_dom\"")
         )
     }
 
@@ -20,7 +20,7 @@ class InternalBrowserPendingRetryTest {
     fun parsesStructuredWebViewInsertionFailure() {
         assertEquals(
             BrowserAutomationEngine.TextEntryResult(false, "ambiguous_live_composer"),
-            BrowserAutomationEngine.parseTextEntryResult("\\"fail:ambiguous_live_composer\\"")
+            BrowserAutomationEngine.parseTextEntryResult("\"fail:ambiguous_live_composer\"")
         )
     }
 
