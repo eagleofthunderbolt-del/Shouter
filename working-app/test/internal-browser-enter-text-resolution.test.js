@@ -121,7 +121,7 @@ const runCompleteInsertion = (composer, elements) => {
   const Event = class { constructor(type, init) { this.type = type; this.init = init; } };
   const runner = new Function(
     "document", "window", "location", "HTMLTextAreaElement", "HTMLInputElement", "InputEvent", "Event",
-    completeScript
+    "return " + completeScript + ";"
   );
   return runner(document, window, location, { prototype: {} }, { prototype: {} }, InputEvent, Event);
 };
