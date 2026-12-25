@@ -277,6 +277,9 @@ class ShouterAccessibilityService : AccessibilityService() {
             CommandType.IM_DEACTIVATING -> "ImDeactivating"
             CommandType.NOTIFY_BUT_CONTINUE -> "NotifyButContinue"
             CommandType.NOTIFY_OWNER -> "NotifyOwner"
+            CommandType.MAINTENANCE_DIAGNOSTICS -> "Diagnostics"
+            CommandType.MAINTENANCE_UPDATE_CHECK -> "UpdateCheck"
+            CommandType.MAINTENANCE_UPDATE_STAGE -> "UpdateStage"
         }
         status.edit()
             .putString(ShouterState.LAST_COMMAND, "$label · UUID recorded")
@@ -306,6 +309,12 @@ class ShouterAccessibilityService : AccessibilityService() {
             CommandType.NOTIFY_BUT_CONTINUE -> {
                 notifyOwner(command.id, command.message.orEmpty())
                 attemptActivation(command, profile, windowId, originatingWindow)
+            }
+            CommandType.MAINTENANCE_DIAGNOSTICS,
+            CommandType.MAINTENANCE_UPDATE_CHECK,
+            CommandType.MAINTENANCE_UPDATE_STAGE -> {
+                ShouterDiagnostics.record(this, "MAINTENANCE", "Maintenance commands are supported only in the internal browser · ${command.type} · ${command.id}")
+                recordAction("Maintenance command requires an internal browser")
             }
             CommandType.NOTIFY_OWNER -> {
                 notifyOwner(command.id, command.message.orEmpty())
