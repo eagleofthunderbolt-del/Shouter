@@ -149,6 +149,9 @@ internal object BrowserAutomationEngine {
             const stableSignals = [
               button.id, button.getAttribute('name'), button.getAttribute('data-testid')
             ].filter(Boolean).map(value => value.trim().toLowerCase());
+            const stopOrCancel = accessibleSignals.some(value =>
+              /(^|[^a-z0-9])(stop|cancel)([^a-z0-9]|$)/.test(value));
+            if (stopOrCancel) return false;
             const isSendLabel = accessibleSignals.some(value =>
               ['send', 'send message', 'send prompt', 'submit'].includes(value));
             const hasSendIdentity = stableSignals.some(value =>
