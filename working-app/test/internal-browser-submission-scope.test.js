@@ -59,14 +59,14 @@ test("bounded composer container pairs its own unique composer and Send", () => 
 });
 
 test("nested composer boundary cannot borrow an outer sibling Send", () => {
-  const outer = node("div", { role: "group", "aria-label": "Chat composer" }, body);
-  const inner = node("div", { role: "group", "aria-label": "Message composer" }, outer);
+  const outer = node("div", { id: "outer-composer", role: "group", "aria-label": "Chat composer" }, body);
+  const inner = node("div", { id: "inner-composer", role: "group", "aria-label": "Message composer" }, outer);
   const composer = node("textarea", {}, inner);
   const innerSend = node("button", { "aria-label": "Send" }, inner);
   const outerSend = node("button", { "aria-label": "Send" }, outer);
   const resolve = getResolver([composer], [innerSend, outerSend]);
-  assert.deepEqual(resolve(composer), { selector: "#div", kind: "composer-container" });
-  assert.deepEqual(resolve(innerSend), { selector: "#div", kind: "composer-container" });
+  assert.deepEqual(resolve(composer), { selector: "#inner-composer", kind: "composer-container" });
+  assert.deepEqual(resolve(innerSend), { selector: "#inner-composer", kind: "composer-container" });
   assert.notDeepEqual(resolve(outerSend), resolve(composer));
 });
 
@@ -77,7 +77,7 @@ test("nearest composer boundary without its own Send does not climb to broad wra
   const outerSend = node("button", { "aria-label": "Send" }, outer);
   const resolve = getResolver([composer], [outerSend]);
   assert.deepEqual(resolve(composer), { selector: "", kind: "" });
-  assert.deepEqual(resolve(outerSend), { selector: "#div", kind: "composer-container" });
+  assert.deepEqual(resolve(outerSend), { selector: "#outer-composer", kind: "composer-container" });
 });
 
 test("multiple Send controls in a bounded container fail closed", () => {
