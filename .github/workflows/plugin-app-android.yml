@@ -60,8 +60,8 @@ jobs:
           SHOUTER_KEYSTORE_PASSWORD: ${{ secrets.SHOUTER_KEYSTORE_PASSWORD }}
           SHOUTER_KEY_ALIAS: ${{ secrets.SHOUTER_KEY_ALIAS }}
           SHOUTER_KEY_PASSWORD: ${{ secrets.SHOUTER_KEY_PASSWORD }}
-          SHOUTER_VERSION_NAME: "1.1.4"
-          SHOUTER_VERSION_CODE: "1000014"
+          SHOUTER_VERSION_NAME: "1.1.5"
+          SHOUTER_VERSION_CODE: "1000015"
         run: gradle -p working-app/android :app:assembleRelease
       - name: Verify release APK signatures and package structure
         run: |
@@ -81,6 +81,6 @@ jobs:
       - name: Upload signed release APK
         uses: actions/upload-artifact@v4
         with:
-          name: shouter-official-1.1.4-resume-recovery
+          name: shouter-agent-maintenance-tester-1.1.5
           path: working-app/android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
