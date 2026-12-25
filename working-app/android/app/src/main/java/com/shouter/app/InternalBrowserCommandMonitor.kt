@@ -173,6 +173,7 @@ internal class InternalBrowserCommandMonitor(
     private val prefs = context.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
     private var active = false
     private var monitorGeneration = 0L
+    private val monitorInstanceId = java.util.UUID.randomUUID().toString()
     private var pollCount = 0
     private var idlePollStreak = 0
     private var lastCommandAuditSignature = ""
@@ -838,6 +839,7 @@ internal class InternalBrowserCommandMonitor(
             commandUuid = command.id,
             profileId = browserId,
             monitorGeneration = monitorGeneration,
+            monitorInstanceId = monitorInstanceId,
             origin = origin,
             conversationId = conversationId(page.url),
             documentIdentity = page.documentIdentity,
@@ -855,6 +857,7 @@ internal class InternalBrowserCommandMonitor(
             MaintenanceCallbackState(
                 active = active,
                 monitorGeneration = monitorGeneration,
+                monitorInstanceId = monitorInstanceId,
                 activeCommandUuid = activeCommand?.id.orEmpty(),
                 profileId = browserId,
                 pageOrigin = maintenanceOrigin(page.url),
