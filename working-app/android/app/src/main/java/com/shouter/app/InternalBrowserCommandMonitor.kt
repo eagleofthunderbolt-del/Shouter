@@ -840,7 +840,8 @@ internal class InternalBrowserCommandMonitor(
             monitorGeneration = monitorGeneration,
             origin = origin,
             conversationId = conversationId(page.url),
-            documentIdentity = page.documentIdentity
+            documentIdentity = page.documentIdentity,
+            ownerAuthorizationGeneration = prefs.getLong(ShouterState.AGENT_MAINTENANCE_GENERATION, 0L)
         )
     }
 
@@ -861,21 +862,27 @@ internal class InternalBrowserCommandMonitor(
                 pageConversationId = conversationId(page.url),
                 webViewConversationId = conversationId(currentUrl),
                 documentIdentity = page.documentIdentity,
-                ownerEnabled = prefs.getBoolean(ShouterState.AGENT_MAINTENANCE_ENABLED, false)
+                ownerEnabled = prefs.getBoolean(ShouterState.AGENT_MAINTENANCE_ENABLED, false),
+                ownerAuthorizationGeneration = prefs.getLong(ShouterState.AGENT_MAINTENANCE_GENERATION, 0L)
             )
         )
     }
 
-    private fun maintenanceOrigin(rawUrl: String): String = try {
-        val uri = android.net.Uri.parse(rawUrl)
-        val scheme = uri.scheme.orEmpty().lowercase()
-        val host = uri.host.orEmpty().lowercase()
-        if (scheme.isBlank() || host.isBlank()) return ""
-        val port = uri.port
-        val suffix = if (port != -1 && !((scheme == "https" && port == 443) || (scheme == "http" && port == 80))) ":$port" else ""
-        "$scheme://$host$suffix"
-    } catch (_: Exception) {
-        ""
+    private fun maintenanceOrigin(rawUrl: String): String {
+        return try {
+            val uri = android.net.Uri.parse(rawUrl)
+            val scheme = uri.scheme.orEmpty().lowercase()
+            val host = uri.host.orEmpty().lowercase()
+            if (scheme.isBlank() || host.isBlank()) {
+                ""
+            } else {
+                val port = uri.port
+                val suffix = if (port != -1 && !((scheme == "https" && port == 443) || (scheme == "http" && port == 80))) ":$port" else ""
+                "$scheme://$host$suffix"
+            }
+        } catch (_: Exception) {
+            ""
+        }
     }
 
     private fun quarantineMaintenanceOperation(
