@@ -406,7 +406,7 @@ internal object BrowserAutomationEngine {
             }
             val contextAction = contextActions.singleOrNull()
             if (contextAction == null) callback(false)
-            else click(webView, contextAction.selector, callback)
+            else click(webView, contextAction.selector, callback = callback)
         }
     }
 
