@@ -417,11 +417,8 @@ internal object BrowserAutomationEngine {
         callback: (Boolean) -> Unit
     ) {
         val quoted = JSONObject.quote(selector)
-        val quotedDocumentIdentity = expectedDocumentIdentity?.let(JSONObject::quote) ?: "null"
         val script = """
             (function() {
-              if ($quotedDocumentIdentity !== null &&
-                  window.__shouterDocumentIdentity !== $quotedDocumentIdentity) return false;
               const matches = Array.from(document.querySelectorAll($quoted));
               const el = matches.find(candidate => {
                 if (!candidate.isConnected || candidate.disabled ||
@@ -436,7 +433,13 @@ internal object BrowserAutomationEngine {
               return true;
             })()
         """.trimIndent()
-        webView.evaluateJavascript(script) { callback(it == "true") }
+        val guardedScript = expectedDocumentIdentity?.let { expected ->
+            script.replace(
+                "const matches = Array.from(document.querySelectorAll($quoted));",
+                "if (window.__shouterDocumentIdentity !== ${JSONObject.quote(expected)}) return false;\\nconst matches = Array.from(document.querySelectorAll($quoted));"
+            )
+        } ?: script
+        webView.evaluateJavascript(guardedScript) { callback(it == "true") }
     }
 
     data class TextEntryResult(
@@ -490,7 +493,6 @@ internal object BrowserAutomationEngine {
     ) {
         val quotedSelector = JSONObject.quote(selector)
         val quotedValue = JSONObject.quote(value)
-        val quotedDocumentIdentity = expectedDocumentIdentity?.let(JSONObject::quote) ?: "null"
         val targetResolution = if (preferVisibleMatch) {
             """
               // The selector came from a previous snapshot and can resolve to
@@ -575,10 +577,6 @@ internal object BrowserAutomationEngine {
               let focusAcquired = false;
               const fail = (reason) => 'fail:' + reason + '|stage=' + stage + '|focus=' + (focusAcquired ? '1' : '0');
               try {
-                if ($quotedDocumentIdentity !== null &&
-                    window.__shouterDocumentIdentity !== $quotedDocumentIdentity) {
-                  return fail('document_identity_mismatch');
-                }
                 $targetResolution
               stage = 'target_validation';
               if (!el) return fail('target_missing_or_stale');
@@ -679,7 +677,13 @@ internal object BrowserAutomationEngine {
               }
             })()
         """.trimIndent()
-        webView.evaluateJavascript(script) { raw ->
+        val guardedScript = expectedDocumentIdentity?.let { expected ->
+            script.replace(
+                "const expected = $quotedValue;",
+                "if (window.__shouterDocumentIdentity !== ${JSONObject.quote(expected)}) return fail('document_identity_mismatch');\\nconst expected = $quotedValue;"
+            )
+        } ?: script
+        webView.evaluateJavascript(guardedScript) { raw ->
             callback(parseTextEntryResult(raw))
         }
     }
