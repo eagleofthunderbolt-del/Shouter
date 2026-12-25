@@ -466,7 +466,11 @@ internal object BrowserAutomationEngine {
                   return /(^|[^a-z0-9])(message|prompt|reply|ask|chat)([^a-z0-9]|$)/.test(fields) ||
                     /(^|[-_])(composer|chat-input|message-input|prompt-input)([-_]|$)/.test(identifiers);
                 };
-                const logicalComposers = new Map();
+                // This script runs in a separate evaluateJavascript call from snapshotScript.
+                // Do not call snapshotScript's local selectorFor() here: it is not in scope.
+                // DOM object identity also deduplicates nested editable descendants without
+                // depending on a generated CSS selector being unique or available.
+                const logicalComposers = new Set();
                 Array.from(document.querySelectorAll(
                   'textarea,input,[contenteditable="true"],[contenteditable="plaintext-only"],[role="textbox"]'
                 )).forEach(candidate => {
@@ -476,9 +480,9 @@ internal object BrowserAutomationEngine {
                     root.getAttribute('contenteditable') === 'plaintext-only' || root.getAttribute('role') === 'textbox' ||
                     root.tagName === 'INPUT' || root.tagName === 'TEXTAREA';
                   if (!editable || !stableComposerIdentity(root)) return;
-                  logicalComposers.set(selectorFor(root), root);
+                  logicalComposers.add(root);
                 });
-                const editableCandidates = Array.from(logicalComposers.values());
+                const editableCandidates = Array.from(logicalComposers);
                 if (editableCandidates.length !== 1) {
                   return fail(editableCandidates.length === 0
                     ? 'live_composer_not_found'
