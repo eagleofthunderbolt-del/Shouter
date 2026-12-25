@@ -811,12 +811,18 @@ internal class InternalBrowserCommandMonitor(
                             quarantineMaintenanceOperation(command, operationGeneration, "installer_context_revoked")
                             return@inspect
                         }
-                        // This second synchronous check is adjacent to the Android installer call.
-                        if (!maintenanceCallbackAuthorized(fence, beforeInstaller)) {
+                        // The production side-effect gate is adjacent to the Android installer call.
+                        var installerResult = ""
+                        val installerAuthorized = runMaintenanceSideEffectIfAuthorized(
+                            fence,
+                            maintenanceCallbackState(beforeInstaller)
+                        ) {
+                            installerResult = AgentMaintenanceCommands.openInstaller(context, stagedApk)
+                        }
+                        if (!installerAuthorized) {
                             quarantineMaintenanceOperation(command, operationGeneration, "installer_authorization_revoked")
                             return@inspect
                         }
-                        val installerResult = AgentMaintenanceCommands.openInstaller(context, stagedApk)
                         val ledgerCompleted = MaintenanceOperationLedger.complete(
                             context, browserId, command.id, operationGeneration,
                             MaintenanceOperationState.COMPLETED
@@ -847,29 +853,28 @@ internal class InternalBrowserCommandMonitor(
         )
     }
 
+    private fun maintenanceCallbackState(page: BrowserPageModel): MaintenanceCallbackState {
+        val currentUrl = webView.url.orEmpty()
+        return MaintenanceCallbackState(
+            active = active,
+            monitorGeneration = monitorGeneration,
+            monitorInstanceId = monitorInstanceId,
+            activeCommandUuid = activeCommand?.id.orEmpty(),
+            profileId = browserId,
+            pageOrigin = maintenanceOrigin(page.url),
+            webViewOrigin = maintenanceOrigin(currentUrl),
+            pageConversationId = conversationId(page.url),
+            webViewConversationId = conversationId(currentUrl),
+            documentIdentity = page.documentIdentity,
+            ownerEnabled = prefs.getBoolean(ShouterState.AGENT_MAINTENANCE_ENABLED, false),
+            ownerAuthorizationGeneration = prefs.getLong(ShouterState.AGENT_MAINTENANCE_GENERATION, 0L)
+        )
+    }
+
     private fun maintenanceCallbackAuthorized(
         fence: MaintenanceCallbackFence,
         page: BrowserPageModel
-    ): Boolean {
-        val currentUrl = webView.url.orEmpty()
-        return maintenanceCallbackIsAuthorized(
-            fence,
-            MaintenanceCallbackState(
-                active = active,
-                monitorGeneration = monitorGeneration,
-                monitorInstanceId = monitorInstanceId,
-                activeCommandUuid = activeCommand?.id.orEmpty(),
-                profileId = browserId,
-                pageOrigin = maintenanceOrigin(page.url),
-                webViewOrigin = maintenanceOrigin(currentUrl),
-                pageConversationId = conversationId(page.url),
-                webViewConversationId = conversationId(currentUrl),
-                documentIdentity = page.documentIdentity,
-                ownerEnabled = prefs.getBoolean(ShouterState.AGENT_MAINTENANCE_ENABLED, false),
-                ownerAuthorizationGeneration = prefs.getLong(ShouterState.AGENT_MAINTENANCE_GENERATION, 0L)
-            )
-        )
-    }
+    ): Boolean = runMaintenanceSideEffectIfAuthorized(fence, maintenanceCallbackState(page)) { }
 
     private fun maintenanceOrigin(rawUrl: String): String {
         return try {
@@ -960,8 +965,9 @@ internal class InternalBrowserCommandMonitor(
             return
         }
 
-        BrowserAutomationEngine.enterText(
-            webView,
+        val insertAction: () -> Unit = {
+            BrowserAutomationEngine.enterText(
+                webView,
             composerCandidates.single().selector,
             activationText,
             preferVisibleMatch = true,
@@ -1011,6 +1017,16 @@ internal class InternalBrowserCommandMonitor(
                 }
                 attemptSend(commandId, page.url, completion, preferVisibleComposer, maintenanceFence)
             }, SEND_REFRESH_DELAY_MS)
+            }
+        }
+        if (maintenanceFence == null) {
+            insertAction()
+        } else if (!runMaintenanceSideEffectIfAuthorized(
+                maintenanceFence,
+                maintenanceCallbackState(page),
+                insertAction
+            )) {
+            completion(false)
         }
     }
 
@@ -1146,9 +1162,10 @@ internal class InternalBrowserCommandMonitor(
                 completion(false)
                 return@inspect
             }
-            BrowserAutomationEngine.click(
-                webView,
-                sendCandidates.single().selector,
+            val sendAction: () -> Unit = {
+                BrowserAutomationEngine.click(
+                    webView,
+                    sendCandidates.single().selector,
                 expectedDocumentIdentity = maintenanceFence?.documentIdentity
             ) { clicked ->
                 if (!clicked) {
@@ -1163,6 +1180,16 @@ internal class InternalBrowserCommandMonitor(
                         verifySendSubmission(commandId, expectedUrl, pendingSendText(commandId).orEmpty(), 0, completion, maintenanceFence)
                     }, SEND_VERIFY_DELAY_MS)
                 }
+                }
+            }
+            if (maintenanceFence == null) {
+                sendAction()
+            } else if (!runMaintenanceSideEffectIfAuthorized(
+                    maintenanceFence,
+                    maintenanceCallbackState(refreshed),
+                    sendAction
+                )) {
+                completion(false)
             }
         }
     }
