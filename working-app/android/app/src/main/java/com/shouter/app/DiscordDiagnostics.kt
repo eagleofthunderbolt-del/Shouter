@@ -117,10 +117,9 @@ internal object DiscordDiagnostics {
         return buildString {
             appendLine("SHOUTER DIAGNOSTICS")
             appendLine("Generated: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date()))
-            appendLine("App version: " + runCatching {
-                @Suppress("DEPRECATION")
-                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "unknown"
-            }.getOrDefault("unknown"))
+            @Suppress("DEPRECATION")
+            val appVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "unknown"
+            appendLine("App version: " + appVersion)
             appendLine("Device: " + Build.MANUFACTURER + " " + Build.MODEL)
             appendLine("Android: " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + ")")
             appendLine("Battery optimization ignored: " + power.isIgnoringBatteryOptimizations(context.packageName))
