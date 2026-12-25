@@ -1,5 +1,6 @@
 package com.shouter.app
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -53,6 +54,36 @@ class MaintenanceCallbackFenceTest {
     }
 
     @Test
+    fun revokedFenceDoesNotInvokeProductionSideEffect() {
+        val fence = expectedFence()
+        val revoked = authorizedState().copy(
+            ownerEnabled = false,
+            ownerAuthorizationGeneration = fence.ownerAuthorizationGeneration + 1L
+        )
+        var sideEffectCalls = 0
+
+        val allowed = runMaintenanceSideEffectIfAuthorized(fence, revoked) {
+            sideEffectCalls += 1
+        }
+
+        assertFalse(allowed)
+        assertEquals(0, sideEffectCalls)
+    }
+
+    @Test
+    fun authorizedFenceInvokesProductionSideEffectExactlyOnce() {
+        val fence = expectedFence()
+        var sideEffectCalls = 0
+
+        val allowed = runMaintenanceSideEffectIfAuthorized(fence, authorizedState()) {
+            sideEffectCalls += 1
+        }
+
+        assertTrue(allowed)
+        assertEquals(1, sideEffectCalls)
+    }
+
+    @Test
     fun revocationBetweenResultSubmissionAndInstallerCheckBlocksInstaller() {
         val fence = expectedFence()
         val beforeResultSubmission = authorizedState()
@@ -60,9 +91,20 @@ class MaintenanceCallbackFenceTest {
             ownerEnabled = false,
             ownerAuthorizationGeneration = fence.ownerAuthorizationGeneration + 1L
         )
+        var installerCalls = 0
 
-        assertTrue(maintenanceCallbackIsAuthorized(fence, beforeResultSubmission))
-        assertFalse(maintenanceCallbackIsAuthorized(fence, afterResultSubmissionButBeforeInstaller))
+        assertTrue(runMaintenanceSideEffectIfAuthorized(fence, beforeResultSubmission) {
+            // Represents the already-authorized result submission.
+        })
+        val installerAllowed = runMaintenanceSideEffectIfAuthorized(
+            fence,
+            afterResultSubmissionButBeforeInstaller
+        ) {
+            installerCalls += 1
+        }
+
+        assertFalse(installerAllowed)
+        assertEquals(0, installerCalls)
     }
 
     private fun expectedFence() = MaintenanceCallbackFence(
