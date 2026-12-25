@@ -43,6 +43,14 @@ internal fun internalBrowserPendingSendRetryDue(
  * UUIDs are reserved while an action is running and committed only after success,
  * so a failed composer/send attempt can be retried by a later poll.
  */
+internal fun internalBrowserComposerTextVerified(composerValues: List<String>, expectedText: String): Boolean {
+    val normalize = { value: String -> value.lowercase().replace(Regex("\\s+"), " ").trim() }
+    val expected = normalize(expectedText)
+    return expected.isNotEmpty() &&
+        composerValues.size == 1 &&
+        normalize(composerValues.single()).contains(expected)
+}
+
 internal class InternalBrowserCommandMonitor(
     private val context: Context,
     private val webView: WebView,
@@ -744,6 +752,35 @@ internal class InternalBrowserCommandMonitor(
                 completion(false)
                 return@inspect
             }
+            // A successful DOM mutation is not enough: confirm the text is still
+            // present in the live, unique composer snapshot before activating Send.
+            // If a framework rejected the synthetic edit, retry insertion instead
+            // of dispatching Send against an empty composer.
+            val expectedComposerText = pendingSendText(commandId).orEmpty()
+            val liveComposerValues = refreshed.controls.filter { control ->
+                if (!control.enabled || !control.editable) return@filter false
+                val description = (control.label + " " + control.placeholder).lowercase()
+                description.contains("message") || description.contains("prompt") ||
+                    description.contains("chat") || description.contains("reply") ||
+                    description.contains("ask")
+            }.map { it.value }
+            if (!internalBrowserComposerTextVerified(liveComposerValues, expectedComposerText)) {
+                val reason = when {
+                    liveComposerValues.isEmpty() -> "no editable composer in refreshed page"
+                    liveComposerValues.size > 1 -> "ambiguous editable composers (${liveComposerValues.size})"
+                    else -> "expected activation text absent from live composer"
+                }
+                record(
+                    "INSERT_VERIFY",
+                    "Live composer verification FAILED · $reason · Send not attempted · UUID=$commandId URL=${safeUrl(refreshed.url)}"
+                )
+                clearPendingSend(commandId)
+                publishStatus("Activation text was not present in the live composer. Retrying insertion; Send was not attempted.")
+                completion(false)
+                return@inspect
+            }
+            record("INSERT_VERIFY", "Activation text confirmed in the unique live composer; Send may proceed · UUID=$commandId")
+
             val sendCandidates = refreshed.controls.filter { control ->
                 control.enabled &&
                     (control.tag == "button" || control.role == "button") &&
