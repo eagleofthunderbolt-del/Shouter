@@ -11,16 +11,26 @@ class InternalBrowserPendingRetryTest {
     @Test
     fun parsesSuccessfulWebViewInsertionResult() {
         assertEquals(
-            BrowserAutomationEngine.TextEntryResult(true, "contenteditable_dom"),
-            BrowserAutomationEngine.parseTextEntryResult("\"ok:contenteditable_dom\"")
+            BrowserAutomationEngine.TextEntryResult(true, "contenteditable_dom", true),
+            BrowserAutomationEngine.parseTextEntryResult("\"ok:contenteditable_dom|stage=verified|focus=1\"")
         )
     }
 
     @Test
     fun parsesStructuredWebViewInsertionFailure() {
         assertEquals(
-            BrowserAutomationEngine.TextEntryResult(false, "ambiguous_live_composer"),
-            BrowserAutomationEngine.parseTextEntryResult("\"fail:ambiguous_live_composer\"")
+            BrowserAutomationEngine.TextEntryResult(false, "ambiguous_live_composer", false),
+            BrowserAutomationEngine.parseTextEntryResult("\"fail:ambiguous_live_composer|stage=target_resolution|focus=0\"")
+        )
+    }
+
+    @Test
+    fun parsesJavaScriptExceptionStageAndFocusState() {
+        assertEquals(
+            BrowserAutomationEngine.TextEntryResult(false, "javascript_exception_TypeError", false),
+            BrowserAutomationEngine.parseTextEntryResult(
+                "\"fail:javascript_exception_TypeError|stage=focus|focus=0\""
+            )
         )
     }
 
