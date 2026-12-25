@@ -724,11 +724,14 @@ internal class InternalBrowserCommandMonitor(
         ).orEmpty()
         val composerCandidates = resolveBrowserComposerCandidates(page.controls)
         val candidateSummary = composerCandidates.take(8).joinToString(" || ") { control ->
-            "tag=${control.tag} role=${control.role} label=${control.label.take(90)} placeholder=${control.placeholder.take(90)} enabled=${control.enabled} selector=${control.selector.take(140)}"
+            "tag=${control.tagName} role=${control.role} ariaLabel=${control.ariaLabel.take(90)} id=${control.id.take(80)} name=${control.name.take(80)} dataTestId=${control.dataTestId.take(90)} inputType=${control.inputType} contenteditable=${control.contenteditableAttribute} visible=${control.isVisible} enabled=${control.enabled} selector=${control.selector.take(140)}"
         }.ifBlank { "none" }
+        val selectedTarget = composerCandidates.singleOrNull()?.let { control ->
+            "tag=${control.tagName},role=${control.role},ariaLabel=${control.ariaLabel.take(90)},id=${control.id.take(80)},dataTestId=${control.dataTestId.take(90)}"
+        } ?: "none"
         record(
             "COMPOSER_PREFLIGHT",
-            "URL=${safeUrl(page.url)} · documentReady=${page.documentReadyState} · pageBusy=${page.pageBusy} · selectedCandidates=${composerCandidates.size} · selectorResolution=ChatGPT uses live semantic composer resolution; stable DOM roots are deduplicated by object identity; text verification is separate\n${candidateSummary}\n${page.composerAudit}".take(5200)
+            "buildVersion=${BuildConfig.VERSION_NAME} · buildCode=${BuildConfig.VERSION_CODE} · preferVisibleMatch=true · URL=${safeUrl(page.url)} · documentReady=${page.documentReadyState} · pageBusy=${page.pageBusy} · selectedCandidates=${composerCandidates.size} · selectedTarget=${selectedTarget} · selectorResolution=live semantic composer resolved by stable identity and object-root dedup; live text is excluded from identity\n${candidateSummary}\n${page.composerAudit}".take(5200)
         )
         if (composerCandidates.size != 1) {
             record("COMPOSER", "Expected one editable composer, found ${composerCandidates.size} · UUID=$commandId URL=${safeUrl(page.url)}")
@@ -744,7 +747,7 @@ internal class InternalBrowserCommandMonitor(
             preferVisibleMatch = true
         ) { result ->
             if (!result.inserted) {
-                record("INSERT", "Text insertion FAILED · reason=${result.reason} · UUID=$commandId URL=${safeUrl(page.url)}")
+                record("INSERT", "Text insertion FAILED · reason=${result.reason} · focusAcquired=${result.focusAcquired?.toString() ?: "unknown"} · preferVisibleMatch=true · UUID=$commandId URL=${safeUrl(page.url)}")
                 BrowserAutomationEngine.inspect(webView) { latest ->
                     if (latest == null) {
                         record("COMPOSER_FAILURE_AUDIT", "Fresh post-failure snapshot unavailable · reason=${result.reason} · UUID=$commandId · initialURL=${safeUrl(page.url)}")
@@ -764,7 +767,7 @@ internal class InternalBrowserCommandMonitor(
                 return@enterText
             }
             hideWebViewKeyboard()
-            record("INSERT", "Activation text inserted · method=${result.reason} · UUID=$commandId URL=${safeUrl(page.url)}")
+            record("INSERT", "Activation text inserted · method=${result.reason} · focusAcquired=${result.focusAcquired?.toString() ?: "unknown"} · preferVisibleMatch=true · UUID=$commandId URL=${safeUrl(page.url)}")
             publishStatus("Activation text inserted in the target AI. Preparing Send.")
             savePendingSend(
                 commandId,
