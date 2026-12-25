@@ -4,6 +4,7 @@ internal data class MaintenanceCallbackFence(
     val commandUuid: String,
     val profileId: String,
     val monitorGeneration: Long,
+    val monitorInstanceId: String,
     val origin: String,
     val conversationId: String,
     val documentIdentity: String,
@@ -13,6 +14,7 @@ internal data class MaintenanceCallbackFence(
 internal data class MaintenanceCallbackState(
     val active: Boolean,
     val monitorGeneration: Long,
+    val monitorInstanceId: String,
     val activeCommandUuid: String,
     val profileId: String,
     val pageOrigin: String,
@@ -30,6 +32,7 @@ internal fun maintenanceCallbackIsAuthorized(
 ): Boolean =
     state.active &&
         state.monitorGeneration == fence.monitorGeneration &&
+        state.monitorInstanceId == fence.monitorInstanceId &&
         state.activeCommandUuid == fence.commandUuid &&
         state.profileId == fence.profileId &&
         fence.origin.isNotBlank() &&
