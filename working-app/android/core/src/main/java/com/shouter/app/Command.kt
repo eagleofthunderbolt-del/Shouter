@@ -1,6 +1,6 @@
 package com.shouter.app
 
-enum class CommandType { IM_DEACTIVATING, NOTIFY_BUT_CONTINUE, NOTIFY_OWNER }
+enum class CommandType { IM_DEACTIVATING, NOTIFY_BUT_CONTINUE, NOTIFY_OWNER, MAINTENANCE_DIAGNOSTICS, MAINTENANCE_UPDATE_CHECK, MAINTENANCE_UPDATE_STAGE }
 
 data class ShouterCommand(
     val type: CommandType,
@@ -10,7 +10,7 @@ data class ShouterCommand(
 
 object CommandParser {
     private val pattern = Regex(
-        """^//Shouter-(ImDeactivating|NotifyButContinue|NotifyOwner)\s+id=([0-9a-fA-F-]{36})(?:\s+\((.*)\))?$"""
+        """^//Shouter-(ImDeactivating|NotifyButContinue|NotifyOwner|Diagnostics|UpdateCheck|UpdateStage)\s+id=([0-9a-fA-F-]{36})(?:\s+\((.*)\))?$"""
     )
     private val uuidV4 = Regex(
         """^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"""
@@ -24,10 +24,14 @@ object CommandParser {
             "ImDeactivating" -> CommandType.IM_DEACTIVATING
             "NotifyButContinue" -> CommandType.NOTIFY_BUT_CONTINUE
             "NotifyOwner" -> CommandType.NOTIFY_OWNER
+            "Diagnostics" -> CommandType.MAINTENANCE_DIAGNOSTICS
+            "UpdateCheck" -> CommandType.MAINTENANCE_UPDATE_CHECK
+            "UpdateStage" -> CommandType.MAINTENANCE_UPDATE_STAGE
             else -> return null
         }
-        if (type == CommandType.IM_DEACTIVATING && message.isNotEmpty()) return null
-        if (type != CommandType.IM_DEACTIVATING && message.isEmpty()) return null
+        val messageRequired = type == CommandType.NOTIFY_BUT_CONTINUE || type == CommandType.NOTIFY_OWNER
+        if (!messageRequired && message.isNotEmpty()) return null
+        if (messageRequired && message.isEmpty()) return null
         return ShouterCommand(type, rawId.lowercase(), message.ifEmpty { null })
     }
 
@@ -43,8 +47,9 @@ object CommandParser {
             "NotifyOwner" -> CommandType.NOTIFY_OWNER
             else -> return "rejected:type"
         }
-        if (type == CommandType.IM_DEACTIVATING && message.isNotEmpty()) return "rejected:unexpected_message"
-        if (type != CommandType.IM_DEACTIVATING && message.isEmpty()) return "rejected:missing_message"
+        val messageRequired = type == CommandType.NOTIFY_BUT_CONTINUE || type == CommandType.NOTIFY_OWNER
+        if (!messageRequired && message.isNotEmpty()) return "rejected:unexpected_message"
+        if (messageRequired && message.isEmpty()) return "rejected:missing_message"
         return "accepted:${type.name}:${rawId.lowercase()}"
     }
 }
