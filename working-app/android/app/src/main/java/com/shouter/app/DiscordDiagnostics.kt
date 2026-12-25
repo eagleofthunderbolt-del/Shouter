@@ -46,7 +46,12 @@ internal object DiscordDiagnostics {
         prefs.edit().putString(WEBHOOK, encrypt(value)).apply()
     }
 
-    fun send(context: Context, commandId: String, completion: (DiagnosticDelivery) -> Unit) {
+    fun send(
+        context: Context,
+        commandId: String,
+        onQueued: () -> Unit = {},
+        completion: (DiagnosticDelivery) -> Unit
+    ) {
         val appContext = context.applicationContext
         Thread {
             val report = runCatching { buildReport(appContext) }.getOrElse { error ->
@@ -64,6 +69,7 @@ internal object DiscordDiagnostics {
                     .putString(PENDING_COMMAND, commandId)
                     .commit()
             }
+            Handler(Looper.getMainLooper()).post { onQueued() }
             sendPending(appContext, completion)
         }.start()
     }
