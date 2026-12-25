@@ -115,7 +115,7 @@ internal object BrowserAutomationEngine {
               type: el.getAttribute('type') || '',
               selector: selectorFor(el),
               enabled: !el.disabled && el.getAttribute('aria-disabled') !== 'true',
-              editable: el.isContentEditable || el.tagName === 'INPUT' ||
+              editable: el.isContentEditable || el.getAttribute('contenteditable') === 'plaintext-only' || el.tagName === 'INPUT' ||
                 el.tagName === 'TEXTAREA' || el.getAttribute('role') === 'textbox',
               contentEditable: !!el.isContentEditable,
               href: el.href || '',
