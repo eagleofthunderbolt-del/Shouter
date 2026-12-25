@@ -8,12 +8,25 @@ import org.junit.Test
 
 class InternalBrowserPendingRetryTest {
     @Test
-    fun contextRecoveryWaitsUntilNewChatPageIsIdleAndHasOneComposer() {
-        assertFalse(internalBrowserContextRecoveryReady("complete", true, 1))
-        assertFalse(internalBrowserContextRecoveryReady("loading", false, 1))
-        assertFalse(internalBrowserContextRecoveryReady("complete", false, 0))
-        assertFalse(internalBrowserContextRecoveryReady("complete", false, 2))
-        assertTrue(internalBrowserContextRecoveryReady("complete", false, 1))
+    fun contextRecoveryStartsAsSoonAsExactlyOneVisibleComposerIsReady() {
+        assertTrue(internalBrowserContextRecoveryReady(1))
+        assertFalse(internalBrowserContextRecoveryReady(0))
+        assertFalse(internalBrowserContextRecoveryReady(2))
+    }
+
+    @Test
+    fun hiddenStaleComposersDoNotBlockTheVisibleNewChatComposer() {
+        val hidden = composerControl(
+            selector = "#old-composer",
+            ariaLabel = "Message",
+            visible = false
+        )
+        val active = composerControl(
+            selector = "#new-composer",
+            ariaLabel = "Message",
+            visible = true
+        )
+        assertSame(active, resolveChatGPTComposer(listOf(hidden, active)))
     }
 
     @Test
@@ -146,7 +159,8 @@ class InternalBrowserPendingRetryTest {
         type: String = "",
         contenteditable: String = "true",
         value: String = "Wake up and read",
-        submissionScope: String = ""
+        submissionScope: String = "",
+        visible: Boolean = true
     ) = BrowserControl(
         tag = tag,
         role = role,
@@ -170,7 +184,8 @@ class InternalBrowserPendingRetryTest {
         contenteditableAttribute = contenteditable,
         composerRootSelector = rootSelector,
         submissionScopeSelector = submissionScope,
-        isSendControl = false
+        isSendControl = false,
+        isVisible = visible
     )
 
     @Test
