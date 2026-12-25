@@ -29,7 +29,8 @@ internal data class BrowserControl(
     val contenteditableAttribute: String = "",
     val composerRootSelector: String = "",
     val submissionScopeSelector: String = "",
-    val isSendControl: Boolean = false
+    val isSendControl: Boolean = false,
+    val isVisible: Boolean = false
 )
 
 internal data class BrowserPageModel(
@@ -215,6 +216,7 @@ internal object BrowserAutomationEngine {
               type: identity.getAttribute('type') || '',
               selector: selectorFor(identity),
               enabled: !identity.disabled && identity.getAttribute('aria-disabled') !== 'true',
+              isVisible: visible(identity),
               editable: identity.isContentEditable || identity.getAttribute('contenteditable') === 'plaintext-only' ||
                 identity.tagName === 'INPUT' || identity.tagName === 'TEXTAREA' || identity.getAttribute('role') === 'textbox',
               contentEditable: identity.isContentEditable || identity.getAttribute('contenteditable') === 'plaintext-only',
@@ -596,6 +598,7 @@ internal object BrowserAutomationEngine {
                             composerRootSelector = item.optString("composerRootSelector"),
                             submissionScopeSelector = item.optString("submissionScopeSelector"),
                             isSendControl = item.optBoolean("isSendControl", false),
+                            isVisible = item.optBoolean("isVisible", false),
                             placeholder = item.optString("placeholder"),
                             value = item.optString("value"),
                             type = item.optString("type"),
