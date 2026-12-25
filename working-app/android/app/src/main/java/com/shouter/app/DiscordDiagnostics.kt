@@ -131,6 +131,13 @@ internal object DiscordDiagnostics {
             appendLine("Last command: " + prefs.getString(ShouterState.LAST_COMMAND, "None"))
             appendLine("Last action: " + prefs.getString(ShouterState.LAST_ACTION, "None"))
             appendLine()
+            appendLine("=== EXTERNAL APP UI INSPECTIONS ===")
+            listOf("com.openai.chatgpt", "com.android.chrome", "mark.via.gp").forEach { app ->
+                appendLine("--- $app ---")
+                appendLine(prefs.getString(ShouterState.UI_INSPECTION_PREFIX + app, null)
+                    ?.takeLast(12_000) ?: "No inspection captured.")
+            }
+            appendLine()
             appendLine("=== INTERNAL BROWSER DIAGNOSTICS ===")
             val profiles = BrowserProfileRepository.profiles(context)
             if (profiles.isEmpty()) appendLine("No internal browser profiles.")
@@ -153,12 +160,16 @@ internal object DiscordDiagnostics {
             val line = original.trimEnd()
             if (timestamp.containsMatchIn(line)) skippingDetailBlock = false
             if (skippingDetailBlock && !timestamp.containsMatchIn(line)) return@forEach
+            if (line.contains("CONTEXT_DOM", true)) {
+                output.appendLine("[Context DOM detail omitted]")
+                skippingDetailBlock = true
+                return@forEach
+            }
             if (line.contains("composerAudit", true) ||
                 line.contains("candidateSummary", true) ||
                 line.contains("selectorResolution=", true) ||
                 line.contains("COMPOSER_READINESS", true) ||
-                line.contains("COMPOSER_FAILURE_AUDIT", true) ||
-                line.contains("CONTEXT_DOM", true)) {
+                line.contains("COMPOSER_FAILURE_AUDIT", true)) {
                 val header = line.substringBefore("composerAudit")
                     .substringBefore("candidateSummary").trim()
                 if (header.isNotBlank()) output.appendLine(header + " [DOM detail omitted]")
