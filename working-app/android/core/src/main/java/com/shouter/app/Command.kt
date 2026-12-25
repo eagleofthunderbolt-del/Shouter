@@ -39,6 +39,7 @@ object CommandParser {
         val (name, rawId, message) = match.destructured
         if (!uuidV4.matches(rawId)) return "rejected:uuid"
         val type = when (name) {
+            "Diagnostics" -> CommandType.DIAGNOSTICS
             "ImDeactivating" -> CommandType.IM_DEACTIVATING
             "NotifyButContinue" -> CommandType.NOTIFY_BUT_CONTINUE
             "NotifyOwner" -> CommandType.NOTIFY_OWNER
