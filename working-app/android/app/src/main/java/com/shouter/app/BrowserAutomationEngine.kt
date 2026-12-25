@@ -582,7 +582,7 @@ internal object BrowserAutomationEngine {
                   el.dispatchEvent(event);
                   el.dispatchEvent(new Event('change', { bubbles: true }));
                   stage = 'verification';
-                  return normalize(el.value).includes(normalize(expected))
+                  return normalize(el.value) === normalize(expected)
                     ? 'ok:native_control|stage=verified|focus=1'
                     : fail('native_value_verification_failed');
                 } catch (_) {
@@ -605,7 +605,7 @@ internal object BrowserAutomationEngine {
               } catch (_) {}
 
               const readEditableText = () => el.innerText || el.textContent || '';
-              if (!normalize(readEditableText()).includes(normalize(expected))) {
+              if (normalize(readEditableText()) !== normalize(expected)) {
                 try {
                   const range = document.createRange();
                   range.selectNodeContents(el);
@@ -638,7 +638,7 @@ internal object BrowserAutomationEngine {
               }
               el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
               stage = 'verification';
-              return normalize(readEditableText()).includes(normalize(expected))
+              return normalize(readEditableText()) === normalize(expected)
                 ? 'ok:contenteditable_dom|stage=verified|focus=1'
                 : fail('contenteditable_verification_failed');
               } catch (error) {
