@@ -416,8 +416,13 @@ internal object BrowserAutomationEngine {
     data class TextEntryResult(val inserted: Boolean, val reason: String)
 
     internal fun parseTextEntryResult(raw: String?): TextEntryResult {
+        // evaluateJavascript returns a JSON-encoded string. Reject null, undefined,
+        // bare tokens, and malformed values before asking JSONTokener to decode.
+        val encoded = raw?.trim()?.takeIf {
+            it.length >= 2 && it.first() == '"' && it.last() == '"'
+        }
         val result = try {
-            JSONTokener(raw ?: "").nextValue() as? String
+            encoded?.let { JSONTokener(it).nextValue() as? String }
         } catch (_: Exception) { null }
         val status = result.orEmpty()
         return if (status.startsWith("ok:")) {
