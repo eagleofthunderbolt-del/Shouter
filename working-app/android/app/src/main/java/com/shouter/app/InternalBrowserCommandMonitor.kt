@@ -702,6 +702,17 @@ internal class InternalBrowserCommandMonitor(
         page: BrowserPageModel,
         kind: MaintenanceKind
     ) {
+        val maintenanceEnabled = prefs.getBoolean(ShouterState.AGENT_MAINTENANCE_ENABLED, false)
+        val host = try { android.net.Uri.parse(page.url).host.orEmpty().lowercase() } catch (_: Exception) { "" }
+        val trustedChatHost = host == "chatgpt.com" || host.endsWith(".chatgpt.com")
+        if (!maintenanceEnabled || !trustedChatHost) {
+            record(
+                "MAINTENANCE",
+                "UUID=${command.id} · kind=$kind · state=blocked · owner_enabled=$maintenanceEnabled · trusted_chat_host=$trustedChatHost"
+            )
+            finishAttempt(command.id, true)
+            return
+        }
         record("MAINTENANCE", "UUID=${command.id} · kind=$kind · state=started · profile=$browserId")
         if (kind == MaintenanceKind.DIAGNOSTICS) {
             val report = AgentMaintenanceCommands.buildDiagnostics(context, browserId)
