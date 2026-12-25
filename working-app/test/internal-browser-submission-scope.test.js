@@ -41,7 +41,7 @@ class FixtureNode {
 const node = (tag, attrs, parent, form) => new FixtureNode(tag, attrs, parent, form);
 
 test("ordinary app root cannot pair a composer with an unrelated Send", () => {
-  const app = node("div", { id: "app-root" }, body);
+  const app = node("div", { id: "chat-composer" }, body);
   const composer = node("textarea", { role: "textbox" }, app);
   const unrelatedSend = node("button", { "aria-label": "Send" }, app);
   const resolve = getResolver([composer], [unrelatedSend]);
@@ -50,7 +50,7 @@ test("ordinary app root cannot pair a composer with an unrelated Send", () => {
 });
 
 test("bounded composer container pairs its own unique composer and Send", () => {
-  const container = node("div", { id: "chat-composer" }, body);
+  const container = node("div", { role: "group", "aria-label": "Chat composer" }, body);
   const composer = node("div", { role: "textbox" }, container);
   const send = node("button", { "aria-label": "Send" }, container);
   const resolve = getResolver([composer], [send]);
