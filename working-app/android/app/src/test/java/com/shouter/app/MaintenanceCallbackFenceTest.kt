@@ -11,6 +11,10 @@ class MaintenanceCallbackFenceTest {
         val restarted = authorizedState().copy(monitorGeneration = fence.monitorGeneration + 1)
 
         assertFalse(maintenanceCallbackIsAuthorized(fence, restarted))
+        assertFalse(maintenanceCallbackIsAuthorized(
+            fence,
+            authorizedState().copy(monitorInstanceId = "replacement-monitor-instance")
+        ))
     }
 
     @Test
@@ -65,6 +69,7 @@ class MaintenanceCallbackFenceTest {
         commandUuid = "4f2b8a10-6d3c-4e91-9a72-8b5c1d0e3f64",
         profileId = "profile-123",
         monitorGeneration = 7L,
+        monitorInstanceId = "monitor-instance-1",
         origin = "https://chatgpt.com",
         conversationId = "conversation-abc",
         documentIdentity = "document-token-xyz",
@@ -74,6 +79,7 @@ class MaintenanceCallbackFenceTest {
     private fun authorizedState() = MaintenanceCallbackState(
         active = true,
         monitorGeneration = 7L,
+        monitorInstanceId = "monitor-instance-1",
         activeCommandUuid = "4f2b8a10-6d3c-4e91-9a72-8b5c1d0e3f64",
         profileId = "profile-123",
         pageOrigin = "https://chatgpt.com",
