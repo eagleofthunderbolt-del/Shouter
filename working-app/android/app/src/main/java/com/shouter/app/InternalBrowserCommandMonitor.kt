@@ -54,15 +54,22 @@ internal fun resolveBrowserComposerCandidates(controls: List<BrowserControl>): L
     val logicalCandidates = controls.filter { control ->
         if (!control.enabled || !control.editable) return@filter false
         val tag = control.tagName.ifBlank { control.tag }.uppercase()
+        val role = control.role.lowercase()
         val inputType = control.inputType.ifBlank { control.type }.lowercase()
-        if ((tag == "INPUT" && inputType == "search") || control.role.equals("searchbox", ignoreCase = true)) {
+        val contenteditable = control.contenteditableAttribute.lowercase()
+        val supportedEditable = contenteditable == "true" || contenteditable == "plaintext-only" ||
+            control.contentEditable || tag == "TEXTAREA" ||
+            (tag == "INPUT" && (inputType.isBlank() || inputType == "text")) ||
+            role == "textbox"
+        if (!supportedEditable) return@filter false
+        if ((tag == "INPUT" && inputType == "search") || role == "searchbox") {
             return@filter false
         }
         val identityFields = listOf(
             control.ariaLabel, control.placeholder, control.title,
             control.id, control.name, control.dataTestId
         ).filter(String::isNotBlank).joinToString(" ").lowercase()
-        if (identityFields.contains("search")) return@filter false
+        if (Regex("(^|[^a-z0-9])search([^a-z0-9]|$)").containsMatchIn(identityFields)) return@filter false
         val semanticIdentity = Regex("(^|[^a-z0-9])(message|prompt|reply|ask|chat)([^a-z0-9]|$)")
             .containsMatchIn(identityFields)
         val stableIdentifier = listOf(control.id, control.name, control.dataTestId)
