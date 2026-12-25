@@ -750,11 +750,11 @@ internal class InternalBrowserCommandMonitor(
                 record("INSERT", "Text insertion FAILED · reason=${result.reason} · focusAcquired=${result.focusAcquired?.toString() ?: "unknown"} · preferVisibleMatch=true · UUID=$commandId URL=${safeUrl(page.url)}")
                 BrowserAutomationEngine.inspect(webView) { latest ->
                     if (latest == null) {
-                        record("COMPOSER_FAILURE_AUDIT", "Fresh post-failure snapshot unavailable · reason=${result.reason} · UUID=$commandId · initialURL=${safeUrl(page.url)}")
+                        record("COMPOSER_FAILURE_AUDIT", "buildVersion=${BuildConfig.VERSION_NAME} · buildCode=${BuildConfig.VERSION_CODE} · preferVisibleMatch=true · reason=${result.reason} · focusAcquired=${result.focusAcquired?.toString() ?: "unknown"} · UUID=$commandId · initialURL=${safeUrl(page.url)}")
                     } else {
                         record(
                             "COMPOSER_FAILURE_AUDIT",
-                            "reason=${result.reason} · UUID=$commandId · initialURL=${safeUrl(page.url)} · currentURL=${safeUrl(latest.url)} · documentReady=${latest.documentReadyState} · pageBusy=${latest.pageBusy} · selectorResolution=ChatGPT resolves a fresh live semantic composer; other targets re-query the supplied selector; no DOM element reference is cached\n${latest.composerAudit}".take(4400)
+                            "buildVersion=${BuildConfig.VERSION_NAME} · buildCode=${BuildConfig.VERSION_CODE} · preferVisibleMatch=true · reason=${result.reason} · focusAcquired=${result.focusAcquired?.toString() ?: "unknown"} · UUID=$commandId · initialURL=${safeUrl(page.url)} · currentURL=${safeUrl(latest.url)} · documentReady=${latest.documentReadyState} · pageBusy=${latest.pageBusy} · selectorResolution=ChatGPT uses live semantic composer resolution; no snapshot CSS selector is reused\n${latest.composerAudit}".take(4400)
                         )
                     }
                 }
