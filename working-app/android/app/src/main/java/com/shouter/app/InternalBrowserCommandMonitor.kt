@@ -37,6 +37,29 @@ internal fun internalBrowserCommandRetryDue(
     nowMs: Long
 ): Boolean = !handled && !inFlight && retryAtMs <= nowMs
 
+internal fun internalBrowserActiveCommandRetryDue(
+    activeCommandId: String?,
+    commandVisible: Boolean,
+    handled: Boolean,
+    inFlight: Boolean,
+    retryAtMs: Long,
+    nowMs: Long
+): Boolean =
+    activeCommandId != null && commandVisible &&
+        internalBrowserCommandRetryDue(handled, inFlight, retryAtMs, nowMs)
+
+internal fun internalBrowserShouldSerializeBehindActiveCommand(
+    activeCommandId: String?,
+    candidateCommandId: String,
+    inFlight: Boolean,
+    hasPendingSend: Boolean,
+    contextRecoveryActive: Boolean,
+    retryAtMs: Long,
+    nowMs: Long
+): Boolean =
+    activeCommandId != null && activeCommandId != candidateCommandId &&
+        (inFlight || hasPendingSend || contextRecoveryActive || retryAtMs > nowMs)
+
 internal fun internalBrowserPendingSendRetryDue(
     hasPendingSend: Boolean,
     handled: Boolean,
@@ -496,7 +519,17 @@ internal class InternalBrowserCommandMonitor(
                                 nowMs = now
                             )
                         }
-                        val command = retryablePendingSend ?: queuedContextCommands.firstOrNull { candidate ->
+                        val retryableActiveCommand = activeCommand?.takeIf { candidate ->
+                            internalBrowserActiveCommandRetryDue(
+                                activeCommandId = candidate.id,
+                                commandVisible = parsed.any { it.id == candidate.id },
+                                handled = isHandled(candidate.id),
+                                inFlight = isInFlight(candidate.id),
+                                retryAtMs = retryAfter(candidate.id),
+                                nowMs = now
+                            )
+                        }
+                        val command = retryablePendingSend ?: retryableActiveCommand ?: queuedContextCommands.firstOrNull { candidate ->
                             internalBrowserCommandRetryDue(isHandled(candidate.id), isInFlight(candidate.id), retryAfter(candidate.id), now)
                         } ?: parsed.firstOrNull { candidate ->
                             internalBrowserCommandRetryDue(isHandled(candidate.id), isInFlight(candidate.id), retryAfter(candidate.id), now)
@@ -504,9 +537,15 @@ internal class InternalBrowserCommandMonitor(
                         if (command != null) {
                             lastDispatchWaitSignature = ""
                             if (activeCommand?.let { previous ->
-                                    previous.id != command.id &&
-                                        (isInFlight(previous.id) || pendingSendUrl(previous.id) != null ||
-                                            pendingContextCommand?.id == previous.id || contextRecoveryStartedAt != 0L)
+                                    internalBrowserShouldSerializeBehindActiveCommand(
+                                        activeCommandId = previous.id,
+                                        candidateCommandId = command.id,
+                                        inFlight = isInFlight(previous.id),
+                                        hasPendingSend = pendingSendUrl(previous.id) != null,
+                                        contextRecoveryActive = pendingContextCommand?.id == previous.id || contextRecoveryStartedAt != 0L,
+                                        retryAtMs = retryAfter(previous.id),
+                                        nowMs = now
+                                    )
                                 } == true) {
                                 record(
                                     "COMMAND_SERIALIZE_WAIT",
