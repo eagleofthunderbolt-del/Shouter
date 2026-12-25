@@ -251,4 +251,24 @@ class InternalBrowserPendingRetryTest {
         assertFalse(internalBrowserComposerTextVerified(listOfNotNull(resolved?.value), "Wake up and read"))
     }
 
+    @Test
+    fun generalComposerResolverUsesStableIdentityForNonChatGPTPages() {
+        val search = composerControl(
+            selector = "#search",
+            ariaLabel = "Search chats",
+            placeholder = "Search chats",
+            dataTestId = "search-chats",
+            tag = "input",
+            role = "",
+            type = "search",
+            contenteditable = ""
+        )
+        val composer = composerControl(
+            selector = "#composer",
+            ariaLabel = "Editor",
+            dataTestId = "composer-textarea"
+        )
+        assertEquals(listOf(composer), resolveBrowserComposerCandidates(listOf(search, composer)))
+    }
+
 }
