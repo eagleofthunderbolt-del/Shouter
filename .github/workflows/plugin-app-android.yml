@@ -73,7 +73,7 @@ jobs:
           printf '%s\n' "$SIGNATURES" | grep -F "Verified using v2 scheme (APK Signature Scheme v2): true"
           printf '%s\n' "$SIGNATURES" | grep -F "certificate SHA-256 digest: da869aedb5632adcc195b2f54f10106995a5830b2bb68d50e596bf0771a17abb"
           BADGING="$("$BUILD_TOOLS/aapt" dump badging "$APK")"
-          printf '%s\n' "$BADGING" | grep -F "package: name='com.shouter.app' versionCode='1000014' versionName='1.1.4'"
+          printf '%s\n' "$BADGING" | grep -F "package: name='com.shouter.app' versionCode='1000015' versionName='1.1.5'"
           if ! printf '%s\n' "$SIGNATURES" | grep -Fq "Verified using v1 scheme (JAR signing): true"; then
             echo "::warning::APK v1/JAR signing is not enabled or did not verify; v2 signing is verified."
           fi
