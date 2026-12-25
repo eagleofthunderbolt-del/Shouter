@@ -65,4 +65,27 @@ class InternalBrowserPendingRetryTest {
             )
         )
     }
+    @Test
+    fun refusesSendWhenLiveComposerDidNotReceiveText() {
+        assertFalse(internalBrowserComposerTextVerified(listOf(""), "Wake up and read"))
+        assertFalse(internalBrowserComposerTextVerified(emptyList(), "Wake up and read"))
+    }
+
+    @Test
+    fun verifiesExpectedTextInExactlyOneLiveComposer() {
+        assertTrue(internalBrowserComposerTextVerified(listOf("Wake up and read"), "Wake up and read"))
+        assertTrue(internalBrowserComposerTextVerified(listOf("  Wake   up and read  "), "Wake up and read"))
+        assertFalse(
+            internalBrowserComposerTextVerified(
+                listOf("Wake up and read", ""),
+                "Wake up and read"
+            )
+        )
+    }
+
+    @Test
+    fun rejectsBlankExpectedText() {
+        assertFalse(internalBrowserComposerTextVerified(listOf("anything"), "   "))
+    }
+
 }
