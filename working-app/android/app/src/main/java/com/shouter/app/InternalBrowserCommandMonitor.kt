@@ -84,6 +84,29 @@ internal fun resolveBrowserComposerCandidates(controls: List<BrowserControl>): L
 internal fun resolveChatGPTComposer(controls: List<BrowserControl>): BrowserControl? =
     resolveBrowserComposerCandidates(controls).singleOrNull()
 
+internal data class BrowserSubmissionPair(
+    val composer: BrowserControl,
+    val send: BrowserControl
+)
+
+/**
+ * The Send control must share a DOM submission scope with the unique logical composer.
+ * A page-global unique Send button is not enough to authorize a click.
+ */
+internal fun resolveBrowserSubmissionPair(controls: List<BrowserControl>): BrowserSubmissionPair? {
+    val composer = resolveBrowserComposerCandidates(controls).singleOrNull() ?: return null
+    val scope = composer.submissionScopeSelector.takeIf { it.isNotBlank() } ?: return null
+    val sends = controls.filter { control ->
+        control.enabled &&
+            (control.tag.equals("button", ignoreCase = true) || control.role.equals("button", ignoreCase = true)) &&
+            (control.label.trim().lowercase() in setOf("send", "send message", "send prompt", "submit") ||
+                (control.inputType.ifBlank { control.type }).trim().lowercase() == "submit") &&
+            control.submissionScopeSelector == scope
+    }
+    val send = sends.singleOrNull() ?: return null
+    return BrowserSubmissionPair(composer, send)
+}
+
 private fun isChatGPTUrl(url: String): Boolean = try {
     val host = android.net.Uri.parse(url).host.orEmpty()
     host.equals("chatgpt.com", ignoreCase = true) || host.endsWith(".chatgpt.com", ignoreCase = true)
@@ -788,12 +811,14 @@ internal class InternalBrowserCommandMonitor(
             // If a framework rejected the synthetic edit, retry insertion instead
             // of dispatching Send against an empty composer.
             val expectedComposerText = pendingSendText(commandId).orEmpty()
+            val submissionPair = resolveBrowserSubmissionPair(refreshed.controls)
             val liveComposerCandidates = resolveBrowserComposerCandidates(refreshed.controls)
-            val liveComposerValues = liveComposerCandidates.map { it.value }
+            val liveComposerValues = listOfNotNull(submissionPair?.composer?.value)
             if (!internalBrowserComposerTextVerified(liveComposerValues, expectedComposerText)) {
                 val reason = when {
                     liveComposerCandidates.isEmpty() -> "no stable-identity composer in refreshed page"
                     liveComposerCandidates.size > 1 -> "ambiguous logical composers (${liveComposerCandidates.size})"
+                    submissionPair == null -> "no unique Send control shares the composer's nearest unambiguous submission scope"
                     else -> "expected activation text absent from the identified composer"
                 }
                 record(
@@ -807,12 +832,7 @@ internal class InternalBrowserCommandMonitor(
             }
             record("INSERT_VERIFY", "Activation text confirmed in the unique live composer; Send may proceed · UUID=$commandId")
 
-            val sendCandidates = refreshed.controls.filter { control ->
-                control.enabled &&
-                    (control.tag == "button" || control.role == "button") &&
-                    (control.label.trim().lowercase() in SEND_LABELS ||
-                        control.type.trim().lowercase() == "submit")
-            }
+            val sendCandidates = listOfNotNull(submissionPair?.send)
             if (sendCandidates.size != 1) {
                 val isChatGPT = android.net.Uri.parse(refreshed.url).host
                     ?.equals("chatgpt.com", ignoreCase = true) == true
