@@ -56,6 +56,7 @@ internal object AgentMaintenanceCommands {
             appendLine("schema=1")
             appendLine("app_id=${context.packageName}")
             appendLine("version_name=${BuildConfig.VERSION_NAME}")
+            appendLine("source_commit=${BuildConfig.SOURCE_COMMIT}")
             appendLine("version_code=${packageInfo.longVersionCodeCompat()}")
             appendLine("android_sdk=${Build.VERSION.SDK_INT}")
             appendLine("android_release=${Build.VERSION.RELEASE.take(24)}")
@@ -76,14 +77,15 @@ internal object AgentMaintenanceCommands {
         val installed = installedVersionCode(context)
         return MaintenanceResult(buildString {
             appendLine("SHOUTER UPDATE CHECK")
-            appendLine("status=${if (release != null) "AVAILABLE_METADATA" else "NO_RELEASE"}")
+            val isNewer = release != null && compareVersion(release.versionName, BuildConfig.VERSION_NAME) > 0
+            appendLine("status=${if (release == null) "NO_RELEASE" else if (isNewer) "UPDATE_AVAILABLE" else "CURRENT_OR_NEWER"}")
             appendLine("installed_version=${BuildConfig.VERSION_NAME} ($installed)")
             if (release != null) {
                 appendLine("latest_tag=${release.tag.take(80)}")
                 appendLine("latest_version=${release.versionName.take(80)}")
                 appendLine("asset=Shouter.apk")
                 appendLine("asset_source=official_github_release")
-                appendLine("action=run UpdateStage to download and verify; Android will request install confirmation")
+                appendLine("action=${if (isNewer) "run UpdateStage to download and verify; Android will request install confirmation" else "no newer semantic version detected"}")
             }
         })
     }
@@ -217,6 +219,17 @@ internal object AgentMaintenanceCommands {
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun compareVersion(first: String, second: String): Int {
+        val left = first.substringBefore("-").split(".").map { it.toIntOrNull() ?: 0 }
+        val right = second.substringBefore("-").split(".").map { it.toIntOrNull() ?: 0 }
+        for (index in 0 until maxOf(left.size, right.size)) {
+            val a = left.getOrElse(index) { 0 }
+            val b = right.getOrElse(index) { 0 }
+            if (a != b) return a.compareTo(b)
+        }
+        return 0
     }
 
     private fun installedVersionCode(context: Context): Long =
