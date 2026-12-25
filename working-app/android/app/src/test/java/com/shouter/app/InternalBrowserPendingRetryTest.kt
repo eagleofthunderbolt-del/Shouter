@@ -170,7 +170,7 @@ class InternalBrowserPendingRetryTest {
         contenteditableAttribute = contenteditable,
         composerRootSelector = rootSelector,
         submissionScopeSelector = submissionScope,
-        isSendControl = true
+        isSendControl = false
     )
 
     @Test
@@ -316,7 +316,8 @@ class InternalBrowserPendingRetryTest {
         top = 0.0,
         inContextPanel = false,
         tagName = "BUTTON",
-        submissionScopeSelector = submissionScope
+        submissionScopeSelector = submissionScope,
+        isSendControl = true
     )
 
     @Test
