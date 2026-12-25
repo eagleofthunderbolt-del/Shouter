@@ -33,6 +33,7 @@ class ShouterAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         activeInstance = this
         status.edit().putBoolean(ShouterState.SERVICE_RUNNING, true).apply()
+        DiscordDiagnostics.retryPending(this)
         ShouterDiagnostics.record(this, "SERVICE", "Accessibility service connected")
         recordAction("Monitoring service connected")
     }
@@ -274,6 +275,7 @@ class ShouterAccessibilityService : AccessibilityService() {
 
     private fun recordDetected(command: ShouterCommand, packageName: String) {
         val label = when (command.type) {
+            CommandType.DIAGNOSTICS -> "Diagnostics"
             CommandType.IM_DEACTIVATING -> "ImDeactivating"
             CommandType.NOTIFY_BUT_CONTINUE -> "NotifyButContinue"
             CommandType.NOTIFY_OWNER -> "NotifyOwner"
@@ -302,6 +304,21 @@ class ShouterAccessibilityService : AccessibilityService() {
         handledIds.add(command.id)
 
         when (command.type) {
+            CommandType.DIAGNOSTICS -> {
+                DiscordDiagnostics.send(this, command.id) { result ->
+                    val sent = result == DiagnosticDelivery.SENT
+                    val message = if (sent) "Diagnostics sent to Discord." else
+                        "Diagnostics saved locally. Configure or check the Discord webhook in Shouter."
+                    ShouterDiagnostics.record(
+                        this,
+                        "DIAGNOSTICS",
+                        if (sent) "Report delivered to Discord · UUID ${command.id}"
+                        else "Report retained locally for retry · UUID ${command.id}"
+                    )
+                    recordAction(message)
+                    notifyOwner(command.id, message)
+                }
+            }
             CommandType.IM_DEACTIVATING -> attemptActivation(command, profile, windowId, originatingWindow)
             CommandType.NOTIFY_BUT_CONTINUE -> {
                 notifyOwner(command.id, command.message.orEmpty())
