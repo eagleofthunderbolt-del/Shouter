@@ -38,7 +38,7 @@ jobs:
         with:
           gradle-version: "8.9"
       - name: Run Android unit tests
-        run: gradle -p working-app/android :app:testDebugUnitTest
+        run: gradle -p working-app/android :core:testDebugUnitTest :app:testDebugUnitTest
       - name: Require permanent release-signing secrets
         env:
           SHOUTER_KEYSTORE_BASE64: ${{ secrets.SHOUTER_KEYSTORE_BASE64 }}
