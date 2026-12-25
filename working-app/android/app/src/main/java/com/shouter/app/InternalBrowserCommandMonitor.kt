@@ -822,14 +822,12 @@ internal class InternalBrowserCommandMonitor(
             // If a framework rejected the synthetic edit, retry insertion instead
             // of dispatching Send against an empty composer.
             val expectedComposerText = pendingSendText(commandId).orEmpty()
-            val submissionPair = resolveBrowserSubmissionPair(refreshed.controls)
             val liveComposerCandidates = resolveBrowserComposerCandidates(refreshed.controls)
-            val liveComposerValues = listOfNotNull(submissionPair?.composer?.value)
+            val liveComposerValues = liveComposerCandidates.map { it.value }
             if (!internalBrowserComposerTextVerified(liveComposerValues, expectedComposerText)) {
                 val reason = when {
                     liveComposerCandidates.isEmpty() -> "no stable-identity composer in refreshed page"
                     liveComposerCandidates.size > 1 -> "ambiguous logical composers (${liveComposerCandidates.size})"
-                    submissionPair == null -> "no unique Send control shares the composer's nearest unambiguous submission scope"
                     else -> "expected activation text absent from the identified composer"
                 }
                 record(
@@ -844,8 +842,8 @@ internal class InternalBrowserCommandMonitor(
             markPendingSendInsertionVerified(commandId)
             record("INSERT_VERIFY", "Activation text confirmed in the unique live composer; Send may proceed · UUID=$commandId")
 
-            val sendCandidates = listOfNotNull(submissionPair?.send)
-            if (sendCandidates.size != 1) {
+            val submissionPair = resolveBrowserSubmissionPair(refreshed.controls)
+            if (submissionPair == null) {
                 val isChatGPT = android.net.Uri.parse(refreshed.url).host
                     ?.equals("chatgpt.com", ignoreCase = true) == true
                 val generating = isChatGPT && refreshed.controls.any { control ->
@@ -854,20 +852,16 @@ internal class InternalBrowserCommandMonitor(
                         normalizeLabel(control.label) in setOf("stop", "stop generating")
                 }
                 if (generating) {
-                    record("SEND_WAIT", "ChatGPT is still generating (Stop control visible); pending text is retained and Stop will not be clicked. Waiting for Send to appear · UUID=" + commandId)
-                    publishStatus("ChatGPT is still generating. Shouter is waiting for Send and will not interrupt the response.")
-                    completion(false)
-                    return@inspect
+                    record("SEND_WAIT", "ChatGPT is still generating (Stop control visible); verified composer text is retained and Stop will not be clicked. Waiting for scoped Send · UUID=" + commandId)
+                    publishStatus("ChatGPT is still generating. Shouter is waiting for the composer-scoped Send control.")
+                } else {
+                    record("SEND_WAIT", "Composer text is verified, but no unique Send control exists in its bounded submission scope; retaining text and retrying detection · UUID=$commandId")
+                    publishStatus("Activation text is ready. Waiting for its associated Send control.")
                 }
-                val candidates = refreshed.controls
-                    .filter { it.tag == "button" || it.role == "button" }
-                    .take(20)
-                    .joinToString(" || ") { "label=${it.label.take(70)} type=${it.type} selector=${it.selector.take(100)}" }
-                record("SEND", "Expected one Send control, found ${sendCandidates.size} · visible buttons=$candidates · UUID=$commandId URL=${safeUrl(refreshed.url)}")
-                publishStatus("Text is ready, but a unique Send control was not identified. Will retry Send detection.")
                 completion(false)
                 return@inspect
             }
+            val sendCandidates = listOf(submissionPair.send)
             BrowserAutomationEngine.click(webView, sendCandidates.single().selector) { clicked ->
                 if (!clicked) {
                     record("SEND", "Send click FAILED · UUID=$commandId")
@@ -911,6 +905,12 @@ internal class InternalBrowserCommandMonitor(
                 val composerTextPresent = composer != null && normalize(composer.value) == expected
                 val composerHasUnexpectedText = composer != null && composer.value.isNotBlank() && !composerTextPresent
                 val composerCleared = composer != null && composer.value.isBlank()
+                if (!pendingSendInsertionVerified(commandId) && !submittedInTranscript && composerTextPresent) {
+                    clearPendingSendClicked(commandId)
+                    record("SEND_RECOVERY", "Legacy pending Send still has the exact activation text in its composer; retrying scoped Send without reinsertion · UUID=$commandId")
+                    attemptSend(commandId, page.url, completion, pendingSendContextRecovery(commandId))
+                    return@inspect
+                }
                 if (submittedInTranscript && composerCleared) {
                     rememberContextReplayText(commandId, expectedText)
                     clearPendingSend(commandId)
