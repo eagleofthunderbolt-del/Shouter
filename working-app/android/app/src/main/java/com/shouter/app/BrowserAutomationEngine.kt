@@ -63,7 +63,7 @@ internal object BrowserAutomationEngine {
             }
             return parts.join(' > ');
           };
-          const selectorList = 'button,[role="button"],[role="menuitem"],[role="link"],a,[tabindex]:not([tabindex="-1"]),[onclick],input,textarea,select,[contenteditable="true"],[role="textbox"],[aria-label*="new chat" i],[title*="new chat" i],[data-testid*="new-chat" i]';
+          const selectorList = 'button,[role="button"],[role="menuitem"],[role="link"],a,[tabindex]:not([tabindex="-1"]),[onclick],input,textarea,select,[contenteditable="true"],[contenteditable="plaintext-only"],[role="textbox"],[aria-label*="new chat" i],[title*="new chat" i],[data-testid*="new-chat" i]';
           const candidates = Array.from(document.querySelectorAll(selectorList)).filter(visible);
           const isNewChatCandidate = (el) => {
             const label = [
