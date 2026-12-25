@@ -24,10 +24,12 @@ It deliberately excludes page text, message contents, URLs, credentials, cookies
 
 ## Update flow
 
-- `UpdateCheck` reads the official GitHub latest-release metadata and looks for the fixed `Shouter.apk` asset.
-- `UpdateStage` downloads that asset over HTTPS, caps its size, verifies the APK package name, requires a strictly newer Android version code, and checks signing-certificate continuity against the installed app.
-- The result reports the staged APK SHA-256. The APK is staged in the app cache.
-- Only after the result is verified as sent does Shouter open Android's package installer flow. Android/device-owner confirmation remains required; this command does not silently install or bypass Android security controls.
+- `UpdateCheck` reads the official GitHub latest-release metadata and requires the fixed `Shouter.apk` asset plus GitHub's SHA-256 asset digest.
+- Release tags must use the exact format `v<versionName>+<versionCode>`, for example `v1.1.6+1000016`. The tag's version name and code must exactly match the APK manifest; both must be strictly newer than the installed app.
+- `UpdateStage` disables automatic redirects and manually follows at most five HTTPS redirects, allowing only `github.com`, `release-assets.githubusercontent.com`, and `objects.githubusercontent.com`. It rejects downgrade, user-info, unexpected ports, unknown hosts, and redirect overflow.
+- The downloaded bytes must match the release asset's SHA-256 digest before APK parsing or staging. Package name, exact version name/code, and signing-certificate continuity are checked against the installed app.
+- Immediately before opening Android's installer, Shouter re-hashes the staged file and re-checks its package name, version name/code, and signer continuity. Any mismatch fails closed.
+- Only after the result is verified as sent and the staged APK passes this second verification does Shouter open Android's package installer flow. Android/device-owner confirmation remains required; this command does not silently install or bypass Android security controls.
 
 ## Scope and limitations
 
