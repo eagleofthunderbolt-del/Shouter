@@ -1,0 +1,40 @@
+package com.shouter.app
+
+internal data class MaintenanceCallbackFence(
+    val commandUuid: String,
+    val profileId: String,
+    val monitorGeneration: Long,
+    val origin: String,
+    val conversationId: String,
+    val documentIdentity: String
+)
+
+internal data class MaintenanceCallbackState(
+    val active: Boolean,
+    val monitorGeneration: Long,
+    val activeCommandUuid: String,
+    val profileId: String,
+    val pageOrigin: String,
+    val webViewOrigin: String,
+    val pageConversationId: String,
+    val webViewConversationId: String,
+    val documentIdentity: String,
+    val ownerEnabled: Boolean
+)
+
+internal fun maintenanceCallbackIsAuthorized(
+    fence: MaintenanceCallbackFence,
+    state: MaintenanceCallbackState
+): Boolean =
+    state.active &&
+        state.monitorGeneration == fence.monitorGeneration &&
+        state.activeCommandUuid == fence.commandUuid &&
+        state.profileId == fence.profileId &&
+        fence.origin.isNotBlank() &&
+        state.pageOrigin == fence.origin &&
+        state.webViewOrigin == fence.origin &&
+        state.pageConversationId == fence.conversationId &&
+        state.webViewConversationId == fence.conversationId &&
+        fence.documentIdentity.isNotBlank() &&
+        state.documentIdentity == fence.documentIdentity &&
+        state.ownerEnabled
