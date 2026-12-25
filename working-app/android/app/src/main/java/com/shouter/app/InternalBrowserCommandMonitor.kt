@@ -713,10 +713,44 @@ internal class InternalBrowserCommandMonitor(
             finishAttempt(command.id, true)
             return
         }
-        val operationGeneration = when (val claim = MaintenanceOperationLedger.claim(
-            context, browserId, command.id, kind.name
-        )) {
-            is MaintenanceOperationClaim.Claimed -> claim.operation.generation
+        val claim = claimAndLaunchMaintenanceOperation(
+            claim = { MaintenanceOperationLedger.claim(context, browserId, command.id, kind.name) },
+            launch = { operation ->
+                val operationGeneration = operation.generation
+                record("MAINTENANCE", "UUID=${command.id} · kind=$kind · state=started · profile=$browserId · generation=$operationGeneration")
+                if (kind == MaintenanceKind.DIAGNOSTICS) {
+                    val report = AgentMaintenanceCommands.buildDiagnostics(context, browserId)
+                    sendMaintenanceResult(command, page, report, null, operationGeneration)
+                } else {
+                    Thread({
+                        val result = try {
+                            when (kind) {
+                                MaintenanceKind.UPDATE_CHECK -> AgentMaintenanceCommands.checkForUpdate(context)
+                                MaintenanceKind.UPDATE_STAGE -> AgentMaintenanceCommands.downloadAndStageUpdate(context)
+                                MaintenanceKind.DIAGNOSTICS -> error("Diagnostics must run on the monitor thread")
+                            }
+                        } catch (error: Exception) {
+                            AgentMaintenanceCommands.MaintenanceResult(
+                                "SHOUTER MAINTENANCE RESULT\\nstatus=ERROR\\ncode=${error.javaClass.simpleName}\\nNo install action was started."
+                            )
+                        }
+                        handler.post {
+                            if (!active) {
+                                MaintenanceOperationLedger.complete(
+                                    context, browserId, command.id, operationGeneration,
+                                    MaintenanceOperationState.QUARANTINED
+                                )
+                                record("MAINTENANCE", "UUID=${command.id} · state=result_ready_but_monitor_stopped · quarantined=true")
+                                return@post
+                            }
+                            sendMaintenanceResult(command, page, result.message, result.stagedApk, operationGeneration)
+                        }
+                    }, "Shouter-Maintenance-${command.id.take(8)}").start()
+                }
+            }
+        )
+        when (claim) {
+            is MaintenanceOperationClaim.Claimed -> Unit
             is MaintenanceOperationClaim.Existing -> {
                 record(
                     "MAINTENANCE",
@@ -726,44 +760,12 @@ internal class InternalBrowserCommandMonitor(
                     command.id,
                     claim.operation.state != MaintenanceOperationState.RUNNING
                 )
-                return
             }
             MaintenanceOperationClaim.Unavailable -> {
                 record("MAINTENANCE", "UUID=${command.id} · kind=$kind · state=ledger_unavailable · execution_blocked=true")
                 finishAttempt(command.id, false)
-                return
             }
         }
-        record("MAINTENANCE", "UUID=${command.id} · kind=$kind · state=started · profile=$browserId · generation=$operationGeneration")
-        if (kind == MaintenanceKind.DIAGNOSTICS) {
-            val report = AgentMaintenanceCommands.buildDiagnostics(context, browserId)
-            sendMaintenanceResult(command, page, report, null, operationGeneration)
-            return
-        }
-        Thread({
-            val result = try {
-                when (kind) {
-                    MaintenanceKind.UPDATE_CHECK -> AgentMaintenanceCommands.checkForUpdate(context)
-                    MaintenanceKind.UPDATE_STAGE -> AgentMaintenanceCommands.downloadAndStageUpdate(context)
-                    MaintenanceKind.DIAGNOSTICS -> error("Diagnostics must run on the monitor thread")
-                }
-            } catch (error: Exception) {
-                AgentMaintenanceCommands.MaintenanceResult(
-                    "SHOUTER MAINTENANCE RESULT\nstatus=ERROR\ncode=${error.javaClass.simpleName}\nNo install action was started."
-                )
-            }
-            handler.post {
-                if (!active) {
-                    MaintenanceOperationLedger.complete(
-                        context, browserId, command.id, operationGeneration,
-                        MaintenanceOperationState.QUARANTINED
-                    )
-                    record("MAINTENANCE", "UUID=${command.id} · state=result_ready_but_monitor_stopped · quarantined=true")
-                    return@post
-                }
-                sendMaintenanceResult(command, page, result.message, result.stagedApk, operationGeneration)
-            }
-        }, "Shouter-Maintenance-${command.id.take(8)}").start()
     }
 
     private fun sendMaintenanceResult(
