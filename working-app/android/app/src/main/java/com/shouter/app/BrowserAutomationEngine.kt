@@ -342,7 +342,10 @@ internal object BrowserAutomationEngine {
                 el.getAttribute('contenteditable') === 'plaintext-only' ||
                 el.getAttribute('role') === 'textbox';
               if (!isTextControl && !isEditable) return fail('unsupported_element');
-              el.focus();
+              el.focus({ preventScroll: true });
+              if (document.activeElement !== el && !el.contains(document.activeElement)) {
+                return fail('focus_not_acquired');
+              }
 
               if (isTextControl) {
                 try {
@@ -391,10 +394,21 @@ internal object BrowserAutomationEngine {
                 } catch (_) {
                   return fail('contenteditable_dom_insertion_failed');
                 }
-                el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+                const inputEvent = typeof InputEvent === 'function'
+                  ? new InputEvent('input', {
+                      bubbles: true, composed: true, inputType: 'insertText', data: expected
+                    })
+                  : new Event('input', { bubbles: true, composed: true });
+                el.dispatchEvent(inputEvent);
               } else {
-                // Some embedded editors listen at a shadow boundary.
-                el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+                // Some embedded editors listen at a shadow boundary. Preserve
+                // inputType/data so framework-managed editors can consume the edit.
+                const inputEvent = typeof InputEvent === 'function'
+                  ? new InputEvent('input', {
+                      bubbles: true, composed: true, inputType: 'insertText', data: expected
+                    })
+                  : new Event('input', { bubbles: true, composed: true });
+                el.dispatchEvent(inputEvent);
               }
               el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
               return normalize(readEditableText()).includes(normalize(expected))
