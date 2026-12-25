@@ -413,7 +413,11 @@ internal object BrowserAutomationEngine {
         webView.evaluateJavascript(script) { callback(it == "true") }
     }
 
-    data class TextEntryResult(val inserted: Boolean, val reason: String)
+    data class TextEntryResult(
+        val inserted: Boolean,
+        val reason: String,
+        val focusAcquired: Boolean? = null
+    )
 
     internal fun parseTextEntryResult(raw: String?): TextEntryResult {
         // evaluateJavascript returns a JSON-encoded string. Reject null, undefined,
@@ -434,10 +438,19 @@ internal object BrowserAutomationEngine {
             JSONTokener(encoded).nextValue() as? String
         } catch (_: Exception) { null }
         if (status == null) return TextEntryResult(false, "javascript_result_invalid_json")
-        return if (status.startsWith("ok:")) {
-            TextEntryResult(true, status.removePrefix("ok:"))
+        val fields = status.split('|')
+        val outcome = fields.firstOrNull().orEmpty()
+        val focusAcquired = fields.firstOrNull { it.startsWith("focus=") }
+            ?.substringAfter("=")
+            ?.let { it == "1" }
+        return if (outcome.startsWith("ok:")) {
+            TextEntryResult(true, outcome.removePrefix("ok:"), focusAcquired)
         } else {
-            TextEntryResult(false, status.removePrefix("fail:").ifBlank { "javascript_result_empty_status" })
+            TextEntryResult(
+                false,
+                outcome.removePrefix("fail:").ifBlank { "javascript_result_empty_status" },
+                focusAcquired
+            )
         }
     }
 
@@ -530,9 +543,12 @@ internal object BrowserAutomationEngine {
         }
         val script = """
             (function() {
-              const fail = (reason) => 'fail:' + reason;
+              let stage = 'target_resolution';
+              let focusAcquired = false;
+              const fail = (reason) => 'fail:' + reason + '|stage=' + stage + '|focus=' + (focusAcquired ? '1' : '0');
               try {
                 $targetResolution
+              stage = 'target_validation';
               if (!el) return fail('target_missing_or_stale');
               if (el.disabled || el.getAttribute('aria-disabled') === 'true') return fail('target_disabled');
               if (el.getClientRects().length === 0) return fail('target_not_visible');
@@ -545,12 +561,15 @@ internal object BrowserAutomationEngine {
                 el.getAttribute('contenteditable') === 'plaintext-only' ||
                 el.getAttribute('role') === 'textbox';
               if (!isTextControl && !isEditable) return fail('unsupported_element');
+              stage = 'focus';
               el.focus({ preventScroll: true });
               if (document.activeElement !== el && !el.contains(document.activeElement)) {
                 return fail('focus_not_acquired');
               }
+              focusAcquired = true;
 
               if (isTextControl) {
+                stage = 'insertion';
                 try {
                   const proto = el.tagName === 'TEXTAREA'
                     ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -562,12 +581,16 @@ internal object BrowserAutomationEngine {
                     : new Event('input', { bubbles: true });
                   el.dispatchEvent(event);
                   el.dispatchEvent(new Event('change', { bubbles: true }));
-                  return normalize(el.value).includes(normalize(expected)) ? 'ok:native_control' : fail('native_value_verification_failed');
+                  stage = 'verification';
+                  return normalize(el.value).includes(normalize(expected))
+                    ? 'ok:native_control|stage=verified|focus=1'
+                    : fail('native_value_verification_failed');
                 } catch (_) {
                   return fail('native_control_exception');
                 }
               }
 
+              stage = 'insertion';
               // Prefer the browser editing command so framework-managed editors
               // receive a real editing operation rather than only a DOM mutation.
               if (!el.isContentEditable) el.setAttribute('contenteditable', 'true');
@@ -614,8 +637,9 @@ internal object BrowserAutomationEngine {
                 el.dispatchEvent(inputEvent);
               }
               el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+              stage = 'verification';
               return normalize(readEditableText()).includes(normalize(expected))
-                ? 'ok:contenteditable_dom'
+                ? 'ok:contenteditable_dom|stage=verified|focus=1'
                 : fail('contenteditable_verification_failed');
               } catch (error) {
                 const name = error && error.name ? String(error.name).slice(0, 40) : 'Error';
