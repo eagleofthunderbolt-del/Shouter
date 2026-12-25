@@ -436,7 +436,7 @@ internal object BrowserAutomationEngine {
         val guardedScript = expectedDocumentIdentity?.let { expected ->
             script.replace(
                 "const matches = Array.from(document.querySelectorAll($quoted));",
-                "if (window.__shouterDocumentIdentity !== ${JSONObject.quote(expected)}) return false;\\nconst matches = Array.from(document.querySelectorAll($quoted));"
+                "if (window.__shouterDocumentIdentity !== ${JSONObject.quote(expected)}) return false;\nconst matches = Array.from(document.querySelectorAll($quoted));"
             )
         } ?: script
         webView.evaluateJavascript(guardedScript) { callback(it == "true") }
@@ -680,7 +680,7 @@ internal object BrowserAutomationEngine {
         val guardedScript = expectedDocumentIdentity?.let { expected ->
             script.replace(
                 "const expected = $quotedValue;",
-                "if (window.__shouterDocumentIdentity !== ${JSONObject.quote(expected)}) return fail('document_identity_mismatch');\\nconst expected = $quotedValue;"
+                "if (window.__shouterDocumentIdentity !== ${JSONObject.quote(expected)}) return fail('document_identity_mismatch');\nconst expected = $quotedValue;"
             )
         } ?: script
         webView.evaluateJavascript(guardedScript) { raw ->
