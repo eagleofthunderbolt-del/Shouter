@@ -14,7 +14,18 @@ assert.ok(markerAt >= 0 && quoteStart >= 3 && quoteEnd > quoteStart,
   "production ChatGPT target-resolution block must remain extractable");
 const targetResolution = source.slice(quoteStart, quoteEnd)
   .replaceAll("$quotedSelector", '"textarea"')
-  .replace(/^\s{12}/gm, "");
+  .replace(/^\\s{12}/gm, "");
+const scriptMarker = 'val script = """';
+const enterTextAt = source.indexOf("fun enterText(");
+const scriptAt = source.indexOf(scriptMarker, enterTextAt);
+const scriptStart = scriptAt + scriptMarker.length;
+const scriptEnd = source.indexOf('""".trimIndent()', scriptStart);
+assert.ok(scriptAt >= 0 && scriptEnd > scriptStart, "complete production enterText script must remain extractable");
+const completeScript = source.slice(scriptStart, scriptEnd)
+  .replace("$targetResolution", targetResolution)
+  .replaceAll("$quotedValue", JSON.stringify("wake up test"))
+  .replaceAll("$quotedSelector", '"textarea"')
+  .replace(/^\\s{12}/gm, "");
 
 class ElementFixture {
   constructor(tagName, attrs = {}, parent = null, visible = true) {
@@ -24,9 +35,15 @@ class ElementFixture {
     this.isConnected = true;
     this.disabled = false;
     this.value = "";
+    this.innerText = "";
+    this.textContent = "";
     this.visible = visible;
+    this.isContentEditable = attrs.contenteditable === "true";
+    this.throwOnFocus = false;
+    if (parent) (parent.children ||= []).push(this);
   }
   getAttribute(name) { return this.attrs[name] ?? null; }
+  setAttribute(name, value) { this.attrs[name] = value; }
   matches(selector) {
     return selector.split(",").some(part => {
       const normalized = part.trim();
@@ -36,7 +53,17 @@ class ElementFixture {
       return false;
     });
   }
+  contains(other) {
+    for (let current = other; current; current = current.parentElement) if (current === this) return true;
+    return false;
+  }
+  focus() {
+    if (this.throwOnFocus) throw new TypeError("fixture focus failure");
+    if (this.onFocus) this.onFocus();
+  }
+  getClientRects() { return this.visible ? [{ width: 240, height: 44 }] : []; }
   getBoundingClientRect() { return this.visible ? { width: 240, height: 44 } : { width: 0, height: 0 }; }
+  dispatchEvent() { return true; }
 }
 
 const body = new ElementFixture("body");
