@@ -23,7 +23,7 @@ android {
     }
 
     defaultConfig {
-        buildConfigField("String", "SOURCE_COMMIT", "\\\"$shouterSourceCommit\\\"")
+        buildConfigField("String", "SOURCE_COMMIT", "\"$shouterSourceCommit\"")
     }
 
     defaultConfig {
