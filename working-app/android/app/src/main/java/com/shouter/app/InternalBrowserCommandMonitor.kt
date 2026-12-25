@@ -731,7 +731,7 @@ internal class InternalBrowserCommandMonitor(
                             }
                         } catch (error: Exception) {
                             AgentMaintenanceCommands.MaintenanceResult(
-                                "SHOUTER MAINTENANCE RESULT\\nstatus=ERROR\\ncode=${error.javaClass.simpleName}\\nNo install action was started."
+                                "SHOUTER MAINTENANCE RESULT\nstatus=ERROR\ncode=${error.javaClass.simpleName}\\nNo install action was started."
                             )
                         }
                         handler.post {
