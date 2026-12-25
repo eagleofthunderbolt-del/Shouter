@@ -522,7 +522,7 @@ internal class InternalBrowserCommandMonitor(
                         val retryableActiveCommand = activeCommand?.takeIf { candidate ->
                             internalBrowserActiveCommandRetryDue(
                                 activeCommandId = candidate.id,
-                                commandVisible = parsed.any { it.id == candidate.id },
+                                commandVisible = parsed.any { it.id == candidate.id } || queuedContextCommands.any { it.id == candidate.id },
                                 handled = isHandled(candidate.id),
                                 inFlight = isInFlight(candidate.id),
                                 retryAtMs = retryAfter(candidate.id),
