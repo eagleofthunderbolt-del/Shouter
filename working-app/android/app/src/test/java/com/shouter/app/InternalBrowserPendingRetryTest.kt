@@ -114,4 +114,10 @@ class InternalBrowserPendingRetryTest {
         assertFalse(internalBrowserCommandRetryDue(handled = false, inFlight = true, retryAtMs = 0L, nowMs = 1L))
     }
 
+    @Test
+    fun rejectsComposerTextWithUnexpectedPrefixOrSuffix() {
+        assertFalse(internalBrowserComposerTextVerified(listOf("prefix Wake up and read"), "Wake up and read"))
+        assertFalse(internalBrowserComposerTextVerified(listOf("Wake up and read suffix"), "Wake up and read"))
+    }
+
 }
