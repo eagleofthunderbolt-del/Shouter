@@ -8,6 +8,15 @@ import org.junit.Test
 
 class InternalBrowserPendingRetryTest {
     @Test
+    fun contextRecoveryWaitsUntilNewChatPageIsIdleAndHasOneComposer() {
+        assertFalse(internalBrowserContextRecoveryReady("complete", true, 1))
+        assertFalse(internalBrowserContextRecoveryReady("loading", false, 1))
+        assertFalse(internalBrowserContextRecoveryReady("complete", false, 0))
+        assertFalse(internalBrowserContextRecoveryReady("complete", false, 2))
+        assertTrue(internalBrowserContextRecoveryReady("complete", false, 1))
+    }
+
+    @Test
     fun retriesSavedPendingSendAfterBackoffEvenWhenCommentIsGone() {
         assertTrue(
             internalBrowserPendingSendRetryDue(
