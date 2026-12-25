@@ -14,7 +14,8 @@ assert.ok(markerAt >= 0 && quoteStart >= 3 && quoteEnd > quoteStart,
   "production ChatGPT target-resolution block must remain extractable");
 const targetResolution = source.slice(quoteStart, quoteEnd)
   .replaceAll("$quotedSelector", '"textarea"')
-  .replace(/^\\s{12}/gm, "");
+  .replace(/^\\s{12}/gm, "")
+  .trim();
 const scriptMarker = 'val script = """';
 const enterTextAt = source.indexOf("fun enterText(");
 const scriptAt = source.indexOf(scriptMarker, enterTextAt);
