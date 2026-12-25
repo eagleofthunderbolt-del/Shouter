@@ -277,6 +277,24 @@ class MainActivity : Activity() {
                 startActivity(Intent(this@MainActivity, BrowserWorkspaceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
             }
         )
+        val agentMaintenanceSwitch = makeSwitch(
+            "Allow agent maintenance commands",
+            prefs.getBoolean(ShouterState.AGENT_MAINTENANCE_ENABLED, false)
+        ) { enabled ->
+            prefs.edit().putBoolean(ShouterState.AGENT_MAINTENANCE_ENABLED, enabled).apply()
+            Toast.makeText(
+                this@MainActivity,
+                if (enabled) "Agent diagnostics and update commands enabled for ChatGPT internal browsers."
+                else "Agent maintenance commands disabled.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+        toolsCard.addView(agentMaintenanceSwitch)
+        toolsCard.addView(makeText(
+            "When enabled, ChatGPT internal-browser commands can return privacy-bounded diagnostics and stage a signed Shouter update. Android still asks you to confirm installation.",
+            12f,
+            uiMutedColor
+        ))
         addAction(
             toolsCard,
             makeButton("Check for updates", true) { checkForUpdates() }
