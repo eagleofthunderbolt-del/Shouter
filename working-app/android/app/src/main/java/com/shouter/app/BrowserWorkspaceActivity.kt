@@ -391,7 +391,7 @@ class BrowserWorkspaceActivity : Activity() {
                 setPadding(0, dp(3), 0, dp(3))
             }
             row.addView(
-                text("${panel.profile.label}: ${message.replace(Regex("\\\\s+"), " ").take(110)}", 11f, textColor),
+                text("${panel.profile.label}: ${message.replace(Regex("\\s+"), " ").take(110)}", 11f, textColor),
                 LinearLayout.LayoutParams(0, -2, 1f)
             )
             row.addView(actionButton("Discard", false) {

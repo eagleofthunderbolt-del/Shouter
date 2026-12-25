@@ -907,8 +907,11 @@ internal class InternalBrowserCommandMonitor(
                     else -> "expected activation text absent from the identified composer"
                 }
                 val composer = liveComposerCandidates.singleOrNull()
-                val explicitlyEmptyAndReadable = liveComposerCandidates.size == 1 &&
-                    composer?.valueReadable == true && composer.value.isBlank()
+                val explicitlyEmptyAndReadable = internalBrowserCanRetryInsertionAfterVerificationFailure(
+                    composerCount = liveComposerCandidates.size,
+                    composerValueReadable = composer?.valueReadable == true,
+                    composerValue = composer?.value.orEmpty()
+                )
                 record(
                     "INSERT_VERIFY",
                     "Live composer verification FAILED · $reason · explicitlyEmptyAndReadable=$explicitlyEmptyAndReadable · Send not attempted · UUID=$commandId URL=${safeUrl(refreshed.url)}"
