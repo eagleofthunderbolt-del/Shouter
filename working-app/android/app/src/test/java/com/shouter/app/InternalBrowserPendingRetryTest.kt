@@ -428,4 +428,74 @@ class InternalBrowserPendingRetryTest {
         assertSame(send, resolveBrowserSubmissionPair(listOf(composer, send))?.send)
     }
 
+    @Test
+    fun legacyPendingSendReinsertsOnlyOnceWhenNoInsertionOrSubmissionIsVisible() {
+        assertTrue(
+            internalBrowserShouldReinsertLegacyPendingSend(
+                insertionVerified = false,
+                alreadyReinserted = false,
+                contextRecovery = false,
+                transcriptFound = false,
+                composerTextPresent = false,
+                composerHasUnexpectedText = false,
+                composerAmbiguous = false
+            )
+        )
+        assertFalse(
+            internalBrowserShouldReinsertLegacyPendingSend(
+                insertionVerified = true,
+                alreadyReinserted = false,
+                contextRecovery = false,
+                transcriptFound = false,
+                composerTextPresent = false,
+                composerHasUnexpectedText = false,
+                composerAmbiguous = false
+            )
+        )
+        assertFalse(
+            internalBrowserShouldReinsertLegacyPendingSend(
+                insertionVerified = false,
+                alreadyReinserted = true,
+                contextRecovery = false,
+                transcriptFound = false,
+                composerTextPresent = false,
+                composerHasUnexpectedText = false,
+                composerAmbiguous = false
+            )
+        )
+        assertFalse(
+            internalBrowserShouldReinsertLegacyPendingSend(
+                insertionVerified = false,
+                alreadyReinserted = false,
+                contextRecovery = true,
+                transcriptFound = false,
+                composerTextPresent = false,
+                composerHasUnexpectedText = false,
+                composerAmbiguous = false
+            )
+        )
+        assertFalse(
+            internalBrowserShouldReinsertLegacyPendingSend(
+                insertionVerified = false,
+                alreadyReinserted = false,
+                contextRecovery = false,
+                transcriptFound = false,
+                composerTextPresent = false,
+                composerHasUnexpectedText = true,
+                composerAmbiguous = false
+            )
+        )
+        assertFalse(
+            internalBrowserShouldReinsertLegacyPendingSend(
+                insertionVerified = false,
+                alreadyReinserted = false,
+                contextRecovery = false,
+                transcriptFound = false,
+                composerTextPresent = false,
+                composerHasUnexpectedText = false,
+                composerAmbiguous = true
+            )
+        )
+    }
+
 }
