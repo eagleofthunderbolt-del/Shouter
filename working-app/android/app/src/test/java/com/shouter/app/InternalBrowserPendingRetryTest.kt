@@ -151,6 +151,15 @@ class InternalBrowserPendingRetryTest {
     }
 
     @Test
+    fun onlyExplicitlyReadableEmptyComposerAllowsReinsertionAfterVerificationFailure() {
+        assertTrue(internalBrowserCanRetryInsertionAfterVerificationFailure(1, true, "  "))
+        assertFalse(internalBrowserCanRetryInsertionAfterVerificationFailure(0, false, ""))
+        assertFalse(internalBrowserCanRetryInsertionAfterVerificationFailure(2, true, ""))
+        assertFalse(internalBrowserCanRetryInsertionAfterVerificationFailure(1, false, ""))
+        assertFalse(internalBrowserCanRetryInsertionAfterVerificationFailure(1, true, "message already inserted"))
+    }
+
+    @Test
     fun redispatchesSameCommandAfterInsertionFailureBackoff() {
         assertTrue(
             internalBrowserCommandRetryDue(

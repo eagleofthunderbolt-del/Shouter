@@ -163,6 +163,13 @@ internal fun internalBrowserComposerTextVerified(composerValues: List<String>, e
         normalize(composerValues.single()) == expected
 }
 
+internal fun internalBrowserCanRetryInsertionAfterVerificationFailure(
+    composerCount: Int,
+    composerValueReadable: Boolean,
+    composerValue: String
+): Boolean = composerCount == 1 && composerValueReadable && composerValue.isBlank()
+
+
 internal class InternalBrowserCommandMonitor(
     private val context: Context,
     private val webView: WebView,
@@ -747,23 +754,46 @@ internal class InternalBrowserCommandMonitor(
             preferVisibleMatch = true
         ) { result ->
             if (!result.inserted) {
-                record("INSERT", "Text insertion FAILED · reason=${result.reason} · focusAcquired=${result.focusAcquired?.toString() ?: "unknown"} · preferVisibleMatch=true · UUID=$commandId URL=${safeUrl(page.url)}")
+                record("INSERT", "Text insertion callback reported failure · reason=${result.reason} · focusAcquired=${result.focusAcquired?.toString() ?: "unknown"} · preferVisibleMatch=true · UUID=$commandId URL=${safeUrl(page.url)}")
                 BrowserAutomationEngine.inspect(webView) { latest ->
                     if (latest == null) {
-                        record("COMPOSER_FAILURE_AUDIT", "buildVersion=${BuildConfig.VERSION_NAME} · buildCode=${BuildConfig.VERSION_CODE} · preferVisibleMatch=true · reason=${result.reason} · focusAcquired=${result.focusAcquired?.toString() ?: "unknown"} · UUID=$commandId · initialURL=${safeUrl(page.url)}")
+                        record("COMPOSER_FAILURE_AUDIT", "Insertion callback failed and fresh composer snapshot is unavailable · reason=${result.reason} · UUID=$commandId")
+                        publishStatus("Insertion result is ambiguous and the composer cannot be inspected. Retrying safely.")
+                        completion(false)
+                        return@inspect
+                    }
+                    val liveCandidates = resolveBrowserComposerCandidates(latest.controls)
+                    val liveComposer = liveCandidates.singleOrNull()
+                    val exactTextPresent = internalBrowserComposerTextVerified(liveCandidates.map { it.value }, activationText)
+                    val readableNonEmptyComposer = liveCandidates.size == 1 &&
+                        liveComposer?.valueReadable == true && liveComposer.value.isNotBlank()
+                    record("COMPOSER_FAILURE_AUDIT", "reason=${result.reason} · UUID=$commandId · currentURL=${safeUrl(latest.url)} · liveComposerCount=${liveCandidates.size} · exactExpectedTextPresent=$exactTextPresent · readableNonEmptyComposer=$readableNonEmptyComposer\\n${latest.composerAudit}".take(4400))
+                    if (exactTextPresent || readableNonEmptyComposer) {
+                        savePendingSend(commandId, latest.url, activationText, preferVisibleComposer)
+                        record("INSERT_RECOVERY", if (exactTextPresent)
+                            "Insertion callback failed, but fresh DOM confirms exact activation text; recovering without reinsertion · UUID=$commandId"
+                        else
+                            "Insertion callback failed while a readable non-empty composer exists; preserving pending state and refusing to overwrite it · UUID=$commandId")
+                        publishStatus(if (exactTextPresent)
+                            "Activation text is already in the composer. Continuing without reinserting."
+                        else
+                            "Composer contains text but it does not match exactly. Preserving it and pausing Send safely.")
+                        handler.postDelayed({
+                            if (!active) {
+                                completion(false)
+                                return@postDelayed
+                            }
+                            attemptSend(commandId, latest.url, completion, preferVisibleComposer)
+                        }, SEND_REFRESH_DELAY_MS)
                     } else {
-                        record(
-                            "COMPOSER_FAILURE_AUDIT",
-                            "buildVersion=${BuildConfig.VERSION_NAME} · buildCode=${BuildConfig.VERSION_CODE} · preferVisibleMatch=true · reason=${result.reason} · focusAcquired=${result.focusAcquired?.toString() ?: "unknown"} · UUID=$commandId · initialURL=${safeUrl(page.url)} · currentURL=${safeUrl(latest.url)} · documentReady=${latest.documentReadyState} · pageBusy=${latest.pageBusy} · selectorResolution=ChatGPT uses live semantic composer resolution; no snapshot CSS selector is reused\n${latest.composerAudit}".take(4400)
-                        )
+                        if (result.reason == "target_not_visible" || result.reason == "target_missing_or_stale") {
+                            scheduleRetry(commandId)
+                            record("RETRY", "Composer target was stale or not visible; same UUID paused before retry")
+                        }
+                        publishStatus("Text insertion failed (${result.reason}) and the composer is confirmed empty or unavailable. Will retry after a short pause.")
+                        completion(false)
                     }
                 }
-                if (result.reason == "target_not_visible" || result.reason == "target_missing_or_stale") {
-                    scheduleRetry(commandId)
-                    record("RETRY", "Composer target was stale or not visible; same UUID paused before retry")
-                }
-                publishStatus("Command detected, but text insertion failed (${result.reason}). Will retry after a short pause.")
-                completion(false)
                 return@enterText
             }
             hideWebViewKeyboard()
@@ -876,12 +906,24 @@ internal class InternalBrowserCommandMonitor(
                     liveComposerCandidates.size > 1 -> "ambiguous logical composers (${liveComposerCandidates.size})"
                     else -> "expected activation text absent from the identified composer"
                 }
+                val composer = liveComposerCandidates.singleOrNull()
+                val explicitlyEmptyAndReadable = internalBrowserCanRetryInsertionAfterVerificationFailure(
+                    composerCount = liveComposerCandidates.size,
+                    composerValueReadable = composer?.valueReadable == true,
+                    composerValue = composer?.value.orEmpty()
+                )
                 record(
                     "INSERT_VERIFY",
-                    "Live composer verification FAILED · $reason · Send not attempted · UUID=$commandId URL=${safeUrl(refreshed.url)}"
+                    "Live composer verification FAILED · $reason · explicitlyEmptyAndReadable=$explicitlyEmptyAndReadable · Send not attempted · UUID=$commandId URL=${safeUrl(refreshed.url)}"
                 )
-                clearPendingSendForRetry(commandId)
-                publishStatus("Activation text was not present in the live composer. Retrying insertion; Send was not attempted.")
+                if (explicitlyEmptyAndReadable) {
+                    clearPendingSendForRetry(commandId)
+                    record("INSERT_RECOVERY", "Composer is explicitly empty and readable; allowing a safe insertion retry · UUID=$commandId")
+                    publishStatus("Composer is confirmed empty. A safe insertion retry is scheduled; Send was not attempted.")
+                } else {
+                    record("INSERT_RECOVERY", "Composer is not positively empty; pending insertion retained to prevent duplicate text · UUID=$commandId")
+                    publishStatus("Composer is ambiguous or already contains text. Keeping the pending message and retrying verification without reinserting.")
+                }
                 completion(false)
                 return@inspect
             }
@@ -1168,6 +1210,22 @@ internal class InternalBrowserCommandMonitor(
                 record("CONTEXT_REPLAY", "Activation replay could not be confirmed after bounded retries · UUID=${command.id}")
             }
         }
+    }
+
+    fun discardQueuedActivationMessage(): Boolean {
+        val queuedText = queuedActivationMessage() ?: return false
+        val pendingIdsKey = internalBrowserProfileStateKey(PENDING_SEND_IDS_KEY, browserId)
+        readIds(pendingIdsKey).forEach { id ->
+            if (pendingSendText(id) == queuedText && !pendingSendClicked(id)) {
+                clearPendingSend(id)
+                clearRetry(id)
+                record("QUEUE_DISCARD", "Discarded queued text and its unsubmitted pending marker · UUID=$id · browser=$browserId")
+            }
+        }
+        prefs.edit().remove(QUEUED_MESSAGE_PREF_PREFIX + browserId).commit()
+        record("QUEUE_DISCARD", "Queued activation message discarded · browser=$browserId")
+        publishStatus("Queued activation message discarded.")
+        return true
     }
 
     private fun queuedActivationMessage(): String? =

@@ -65,6 +65,7 @@ class BrowserWorkspaceActivity : Activity() {
     private var globalQueueTargetsContainer: LinearLayout? = null
     private var globalQueueAllCheck: CheckBox? = null
     private var globalQueueStatus: TextView? = null
+    private var globalQueueEntriesContainer: LinearLayout? = null
     private val globalQueueTargets = linkedMapOf<String, CheckBox>()
 
     private inner class Panel(var profile: BrowserProfile) {
@@ -307,7 +308,13 @@ class BrowserWorkspaceActivity : Activity() {
         queueCard.addView(actionButton("Send to queue", true) { enqueueGlobalMessage() }, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(6) })
         globalQueueStatus = text("Select one or more browsers.", 11f, mutedColor)
         queueCard.addView(globalQueueStatus, matchWrap().apply { topMargin = dp(4) })
+        queueCard.addView(text("Queued messages", 13f, textColor, true), matchWrap().apply { topMargin = dp(10) })
+        globalQueueEntriesContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        queueCard.addView(globalQueueEntriesContainer, matchWrap().apply { topMargin = dp(3) })
+        queueCard.addView(actionButton("Clear all queued messages", false) { confirmClearAllQueuedMessages() },
+            LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(6) })
         workspaceTopBar.addView(queueCard, matchWrap().apply { bottomMargin = dp(8) })
+        refreshQueuedMessages()
     }
 
     private fun setAllGlobalQueueTargets(checked: Boolean) {
@@ -335,6 +342,7 @@ class BrowserWorkspaceActivity : Activity() {
             container.addView(check, matchWrap())
         }
         updateGlobalQueueSelection()
+        refreshQueuedMessages()
     }
 
     private fun updateGlobalQueueSelection() {
@@ -363,8 +371,72 @@ class BrowserWorkspaceActivity : Activity() {
         editor.apply()
         globalQueueInput?.text?.clear()
         globalQueueStatus?.text = "Queued for " + selectedIds.mapNotNull { panels[it]?.profile?.label }.joinToString(", ") + "."
+        refreshQueuedMessages()
         Toast.makeText(this, "Message added to ${selectedIds.size} browser queue(s).", Toast.LENGTH_LONG).show()
     }
+    private fun refreshQueuedMessages() {
+        val container = globalQueueEntriesContainer ?: return
+        container.removeAllViews()
+        val queuedProfiles = panels.values.mapNotNull { panel ->
+            queuedMessageForProfile(panel.profile.id)?.let { message -> panel to message }
+        }
+        if (queuedProfiles.isEmpty()) {
+            container.addView(text("No queued messages.", 11f, mutedColor), matchWrap())
+            return
+        }
+        queuedProfiles.forEach { (panel, message) ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(3), 0, dp(3))
+            }
+            row.addView(
+                text("${panel.profile.label}: ${message.replace(Regex("\\s+"), " ").take(110)}", 11f, textColor),
+                LinearLayout.LayoutParams(0, -2, 1f)
+            )
+            row.addView(actionButton("Discard", false) {
+                AlertDialog.Builder(this)
+                    .setTitle("Discard queued message?")
+                    .setMessage("Remove the queued message for ${panel.profile.label}? Any matching insertion that has not been sent will also be cancelled.")
+                    .setNegativeButton("Keep", null)
+                    .setPositiveButton("Discard") { _, _ ->
+                        val discarded = panel.monitor?.discardQueuedActivationMessage() ?: run {
+                            getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE)
+                                .edit().remove(queuedMessageKey(panel.profile.id)).commit()
+                            true
+                        }
+                        if (discarded) {
+                            refreshQueuedMessages()
+                            Toast.makeText(this, "Queued message discarded for ${panel.profile.label}.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    .show()
+            }, LinearLayout.LayoutParams(dp(88), dp(36)).apply { leftMargin = dp(6) })
+            container.addView(row, matchWrap())
+        }
+    }
+
+    private fun confirmClearAllQueuedMessages() {
+        val queuedCount = panels.values.count { queuedMessageForProfile(it.profile.id) != null }
+        if (queuedCount == 0) {
+            Toast.makeText(this, "There are no queued messages to clear.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Clear all queued messages?")
+            .setMessage("Discard queued activation messages for all $queuedCount browser(s). Messages already sent cannot be recalled.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Clear all") { _, _ ->
+                panels.values.forEach { panel ->
+                    panel.monitor?.discardQueuedActivationMessage() ?: getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE)
+                        .edit().remove(queuedMessageKey(panel.profile.id)).commit()
+                }
+                refreshQueuedMessages()
+                Toast.makeText(this, "All queued messages cleared.", Toast.LENGTH_LONG).show()
+            }
+            .show()
+    }
+
     private fun queuedMessageKey(profileId: String): String = "workspace_queued_message_$profileId"
 
     private fun queuedMessageForProfile(profileId: String): String? =
@@ -1314,6 +1386,7 @@ class BrowserWorkspaceActivity : Activity() {
             }
         }
         refreshGlobalQueueTargets()
+        refreshQueuedMessages()
         currentProfiles.forEach { profile ->
             val existing = panels[profile.id]
             if (existing == null) {
