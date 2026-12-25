@@ -7,7 +7,7 @@ package com.shouter.app
  * A normally returning callback allows iteration to continue; an exception
  * propagates unchanged and stops the traversal, matching Kotlin's forEach.
  */
-internal fun <T> dispatchPendingCommandsInOrder(
+internal inline fun <T> dispatchPendingCommandsInOrder(
     pending: List<T>,
     dispatch: (T) -> Unit
 ) {
