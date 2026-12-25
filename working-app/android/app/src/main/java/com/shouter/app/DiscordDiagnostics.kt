@@ -156,6 +156,8 @@ internal object DiscordDiagnostics {
             if (line.contains("composerAudit", true) ||
                 line.contains("candidateSummary", true) ||
                 line.contains("selectorResolution=", true) ||
+                line.contains("COMPOSER_READINESS", true) ||
+                line.contains("COMPOSER_FAILURE_AUDIT", true) ||
                 line.contains("CONTEXT_DOM", true)) {
                 val header = line.substringBefore("composerAudit")
                     .substringBefore("candidateSummary").trim()
@@ -165,11 +167,11 @@ internal object DiscordDiagnostics {
             }
             var safe = line.replace(
                 Regex("(?i)(visible banner text:)\\s*.*"),
-                "$1 [redacted]"
+                "\\$1 [redacted]"
             )
             safe = safe.replace(
                 Regex("(?i)(previous|current)=([a-f0-9-]{16,})"),
-                "$1=[conversation-id-redacted]"
+                "\\$1=[conversation-id-redacted]"
             )
             safe = safe.replace(Regex("https?://[^\\s|]+")) { match ->
                 runCatching {
