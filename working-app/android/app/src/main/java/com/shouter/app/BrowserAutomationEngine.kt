@@ -28,7 +28,8 @@ internal data class BrowserControl(
     val inputType: String = type,
     val contenteditableAttribute: String = "",
     val composerRootSelector: String = "",
-    val submissionScopeSelector: String = ""
+    val submissionScopeSelector: String = "",
+    val isSendControl: Boolean = false
 )
 
 internal data class BrowserPageModel(
@@ -141,8 +142,18 @@ internal object BrowserAutomationEngine {
             visible(root) && stableComposerIdentity(root) && roots.indexOf(root) === index);
           const sendControls = Array.from(document.querySelectorAll('button,[role="button"]')).filter(button => {
             if (!visible(button) || button.disabled || button.getAttribute('aria-disabled') === 'true') return false;
-            const label = normalizedControlLabel(button);
-            return ['send', 'send message', 'send prompt', 'submit'].includes(label) ||
+            const accessibleSignals = [
+              button.getAttribute('aria-label'), button.getAttribute('title'),
+              button.innerText, button.textContent
+            ].filter(Boolean).map(value => value.trim().toLowerCase());
+            const stableSignals = [
+              button.id, button.getAttribute('name'), button.getAttribute('data-testid')
+            ].filter(Boolean).map(value => value.trim().toLowerCase());
+            const isSendLabel = accessibleSignals.some(value =>
+              ['send', 'send message', 'send prompt', 'submit'].includes(value));
+            const hasSendIdentity = stableSignals.some(value =>
+              /(^|[^a-z0-9])(send|submit)([^a-z0-9]|$)/.test(value));
+            return isSendLabel || hasSendIdentity ||
               (button.getAttribute('type') || '').toLowerCase() === 'submit';
           });
           // Associate a composer and its Send control only when their nearest
@@ -190,6 +201,7 @@ internal object BrowserAutomationEngine {
               contenteditableAttribute: identity.getAttribute('contenteditable') || '',
               composerRootSelector: editable ? selectorFor(composerRoot) : '',
               submissionScopeSelector: submissionScopeFor(identity),
+              isSendControl: sendControls.includes(el),
               // Human-facing label is retained for diagnostics and button matching only.
               label: [el.getAttribute('aria-label'), el.getAttribute('title'),
                 el.innerText, el.value, el.textContent, el.getAttribute('data-testid')]
@@ -568,6 +580,7 @@ internal object BrowserAutomationEngine {
                             contenteditableAttribute = item.optString("contenteditableAttribute"),
                             composerRootSelector = item.optString("composerRootSelector"),
                             submissionScopeSelector = item.optString("submissionScopeSelector"),
+                            isSendControl = item.optBoolean("isSendControl", false),
                             placeholder = item.optString("placeholder"),
                             value = item.optString("value"),
                             type = item.optString("type"),
