@@ -6,7 +6,8 @@ internal data class MaintenanceCallbackFence(
     val monitorGeneration: Long,
     val origin: String,
     val conversationId: String,
-    val documentIdentity: String
+    val documentIdentity: String,
+    val ownerAuthorizationGeneration: Long
 )
 
 internal data class MaintenanceCallbackState(
@@ -19,7 +20,8 @@ internal data class MaintenanceCallbackState(
     val pageConversationId: String,
     val webViewConversationId: String,
     val documentIdentity: String,
-    val ownerEnabled: Boolean
+    val ownerEnabled: Boolean,
+    val ownerAuthorizationGeneration: Long
 )
 
 internal fun maintenanceCallbackIsAuthorized(
@@ -37,4 +39,5 @@ internal fun maintenanceCallbackIsAuthorized(
         state.webViewConversationId == fence.conversationId &&
         fence.documentIdentity.isNotBlank() &&
         state.documentIdentity == fence.documentIdentity &&
-        state.ownerEnabled
+        state.ownerEnabled &&
+        state.ownerAuthorizationGeneration == fence.ownerAuthorizationGeneration
