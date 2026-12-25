@@ -715,7 +715,8 @@ internal class InternalBrowserCommandMonitor(
             completion(false)
             return
         }
-        val activationText = activationTextOverride?.takeIf { it.isNotBlank() } ?: queuedMessage ?: prefs.getString(
+        val legacyPendingText = if (pendingSendLegacyReinserted(commandId)) pendingSendText(commandId) else null
+        val activationText = activationTextOverride?.takeIf { it.isNotBlank() } ?: legacyPendingText?.takeIf { it.isNotBlank() } ?: queuedMessage ?: prefs.getString(
             ShouterState.ACTIVATION_TEXT,
             ShouterState.DEFAULT_ACTIVATION_TEXT
         ).orEmpty()
@@ -972,7 +973,7 @@ internal class InternalBrowserCommandMonitor(
                 )
                 if (reinsertLegacy) {
                     markPendingSendLegacyReinserted(commandId)
-                    clearPendingSend(commandId, preserveLegacyReinserted = true)
+                    clearPendingSend(commandId, preserveLegacyReinserted = true, preserveLegacyText = true)
                     record("SEND_RECOVERY", "Legacy pending Send had no verified insertion or transcript; requeueing same UUID for one bounded reinsertion · UUID=$commandId")
                     publishStatus("An older unverified Send is being retried once because its activation text was never confirmed in the composer.")
                 } else {
@@ -1213,16 +1214,22 @@ internal class InternalBrowserCommandMonitor(
             .apply()
     }
 
-    private fun clearPendingSend(id: String, preserveLegacyReinserted: Boolean = false) = synchronized(HANDLED_LOCK) {
+    private fun clearPendingSend(
+        id: String,
+        preserveLegacyReinserted: Boolean = false,
+        preserveLegacyText: Boolean = false
+    ) = synchronized(HANDLED_LOCK) {
         val ids = readIds(internalBrowserProfileStateKey(PENDING_SEND_IDS_KEY, browserId)).filterNot { it == id }
         prefs.edit()
             .putString(internalBrowserProfileStateKey(PENDING_SEND_IDS_KEY, browserId), ids.joinToString("\n"))
             .remove(internalBrowserProfileStateKey(PENDING_SEND_URL_PREFIX, browserId) + id)
-            .remove(internalBrowserProfileStateKey(PENDING_SEND_TEXT_PREFIX, browserId) + id)
             .remove(internalBrowserProfileStateKey(PENDING_SEND_CONTEXT_RECOVERY_PREFIX, browserId) + id)
             .remove(internalBrowserProfileStateKey(PENDING_SEND_CLICKED_PREFIX, browserId) + id)
             .remove(internalBrowserProfileStateKey(PENDING_SEND_INSERTION_VERIFIED_PREFIX, browserId) + id)
             .apply()
+        if (!preserveLegacyText) {
+            prefs.edit().remove(internalBrowserProfileStateKey(PENDING_SEND_TEXT_PREFIX, browserId) + id).apply()
+        }
         if (!preserveLegacyReinserted) {
             prefs.edit().remove(internalBrowserProfileStateKey(PENDING_SEND_LEGACY_REINSERTED_PREFIX, browserId) + id).apply()
         }
