@@ -166,24 +166,41 @@ internal object BrowserAutomationEngine {
           // common ancestor contains exactly one of each. Page-wide uniqueness
           // and vertical proximity are deliberately insufficient.
           const submissionScopeFor = (target) => {
+            const resolveForm = (form) => {
+              if (!form || form === document.body || form.tagName !== 'FORM') return null;
+              const composers = composerRoots.filter(root => form.contains(root) || root.form === form);
+              const sends = sendControls.filter(button => form.contains(button) || button.form === form);
+              if (composers.length === 1 && sends.length === 1) {
+                return { selector: selectorFor(form), kind: 'form' };
+              }
+              return null;
+            };
+            // Form-associated controls can live outside the form subtree.
+            // Respect their actual .form owner instead of common ancestry.
+            const associatedForm = target.form || (target.closest ? target.closest('form') : null);
+            const ownedFormScope = resolveForm(associatedForm);
+            if (ownedFormScope) return ownedFormScope;
+
             let node = target;
             while (node && node !== document.body) {
-              const composers = composerRoots.filter(root => node.contains(root));
-              const sends = sendControls.filter(button => node.contains(button));
+              if (node.tagName === 'FORM') {
+                const formScope = resolveForm(node);
+                if (formScope) return formScope;
+              }
               const stableIdentity = [
                 node.id, node.getAttribute('name'), node.getAttribute('data-testid')
               ].filter(Boolean).join(' ').toLowerCase();
               const ariaLabel = (node.getAttribute('aria-label') || '').toLowerCase();
-              const isForm = node.tagName === 'FORM';
               const isComposerContainer =
                 /(^|[-_])(composer|prompt-input|message-input)([-_]|$)/.test(stableIdentity) ||
-                /(?:message|chat)\s+composer|composer/.test(ariaLabel) ||
+                /(?:message|chat)\\s+composer|composer/.test(ariaLabel) ||
                 (node.getAttribute('role') === 'group' && /composer|message/.test(stableIdentity + ' ' + ariaLabel));
-              if ((isForm || isComposerContainer) && composers.length === 1 && sends.length === 1) {
-                return {
-                  selector: selectorFor(node),
-                  kind: isForm ? 'form' : 'composer-container'
-                };
+              if (isComposerContainer) {
+                const composers = composerRoots.filter(root => node.contains(root));
+                const sends = sendControls.filter(button => node.contains(button));
+                if (composers.length === 1 && sends.length === 1) {
+                  return { selector: selectorFor(node), kind: 'composer-container' };
+                }
               }
               node = node.parentElement;
             }
