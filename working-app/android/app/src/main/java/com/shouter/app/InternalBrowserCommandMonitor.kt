@@ -428,8 +428,7 @@ internal class InternalBrowserCommandMonitor(
                         val command = retryablePendingSend ?: queuedContextCommands.firstOrNull { candidate ->
                             internalBrowserCommandRetryDue(isHandled(candidate.id), isInFlight(candidate.id), retryAfter(candidate.id), now)
                         } ?: parsed.firstOrNull { candidate ->
-                            !isHandledOrInFlight(candidate.id) &&
-                                retryAfter(candidate.id) <= now
+                            internalBrowserCommandRetryDue(isHandled(candidate.id), isInFlight(candidate.id), retryAfter(candidate.id), now)
                         }
                         if (command != null) {
                             lastDispatchWaitSignature = ""
