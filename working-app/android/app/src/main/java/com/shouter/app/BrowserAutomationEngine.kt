@@ -43,7 +43,8 @@ internal data class BrowserPageModel(
     val contextDebug: String,
     val documentReadyState: String,
     val pageBusy: Boolean,
-    val composerAudit: String
+    val composerAudit: String,
+    val documentIdentity: String = ""
 )
 
 /**
@@ -56,6 +57,22 @@ internal data class BrowserPageModel(
 internal object BrowserAutomationEngine {
     private val snapshotScript = """
         (function() {
+          const documentIdentity = (() => {
+            const key = '__shouterDocumentIdentity';
+            if (!Object.prototype.hasOwnProperty.call(window, key)) {
+              const bytes = new Uint8Array(16);
+              if (window.crypto && window.crypto.getRandomValues) {
+                window.crypto.getRandomValues(bytes);
+              } else {
+                for (let index = 0; index < bytes.length; index++) bytes[index] = Math.floor(Math.random() * 256);
+              }
+              Object.defineProperty(window, key, {
+                value: Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join(''),
+                configurable: false, enumerable: false, writable: false
+              });
+            }
+            return window[key];
+          })();
           const visible = (el) => {
             if (!el || !el.isConnected) return false;
             const style = window.getComputedStyle(el);
@@ -363,7 +380,8 @@ internal object BrowserAutomationEngine {
             contextDebug: contextDebug,
             documentReadyState: documentReadyState,
             pageBusy: pageBusy,
-            composerAudit: composerAudit
+            composerAudit: composerAudit,
+            documentIdentity: documentIdentity
           });
         })()
     """.trimIndent()
@@ -392,10 +410,18 @@ internal object BrowserAutomationEngine {
         }
     }
 
-    fun click(webView: WebView, selector: String, callback: (Boolean) -> Unit) {
+    fun click(
+        webView: WebView,
+        selector: String,
+        expectedDocumentIdentity: String? = null,
+        callback: (Boolean) -> Unit
+    ) {
         val quoted = JSONObject.quote(selector)
+        val quotedDocumentIdentity = expectedDocumentIdentity?.let(JSONObject::quote) ?: "null"
         val script = """
             (function() {
+              if ($quotedDocumentIdentity !== null &&
+                  window.__shouterDocumentIdentity !== $quotedDocumentIdentity) return false;
               const matches = Array.from(document.querySelectorAll($quoted));
               const el = matches.find(candidate => {
                 if (!candidate.isConnected || candidate.disabled ||
@@ -459,10 +485,12 @@ internal object BrowserAutomationEngine {
         selector: String,
         value: String,
         preferVisibleMatch: Boolean = false,
+        expectedDocumentIdentity: String? = null,
         callback: (TextEntryResult) -> Unit
     ) {
         val quotedSelector = JSONObject.quote(selector)
         val quotedValue = JSONObject.quote(value)
+        val quotedDocumentIdentity = expectedDocumentIdentity?.let(JSONObject::quote) ?: "null"
         val targetResolution = if (preferVisibleMatch) {
             """
               // The selector came from a previous snapshot and can resolve to
@@ -547,6 +575,10 @@ internal object BrowserAutomationEngine {
               let focusAcquired = false;
               const fail = (reason) => 'fail:' + reason + '|stage=' + stage + '|focus=' + (focusAcquired ? '1' : '0');
               try {
+                if ($quotedDocumentIdentity !== null &&
+                    window.__shouterDocumentIdentity !== $quotedDocumentIdentity) {
+                  return fail('document_identity_mismatch');
+                }
                 $targetResolution
               stage = 'target_validation';
               if (!el) return fail('target_missing_or_stale');
@@ -707,7 +739,8 @@ internal object BrowserAutomationEngine {
                 contextDebug = root.optString("contextDebug"),
                 documentReadyState = root.optString("documentReadyState", "unknown"),
                 pageBusy = root.optBoolean("pageBusy", false),
-                composerAudit = root.optString("composerAudit")
+                composerAudit = root.optString("composerAudit"),
+                documentIdentity = root.optString("documentIdentity")
             )
         } catch (_: Exception) {
             null
