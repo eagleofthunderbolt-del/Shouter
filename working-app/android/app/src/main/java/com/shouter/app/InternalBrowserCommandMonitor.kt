@@ -30,6 +30,36 @@ internal fun internalBrowserPollIntervalMs(idlePollStreak: Int, backgrounded: Bo
  * longer present in the page snapshot. Do not retry while another attempt is
  * active, after confirmation, or before its backoff expires.
  */
+internal fun internalBrowserCommandRetryDue(
+    handled: Boolean,
+    inFlight: Boolean,
+    retryAtMs: Long,
+    nowMs: Long
+): Boolean = !handled && !inFlight && retryAtMs <= nowMs
+
+internal fun internalBrowserActiveCommandRetryDue(
+    activeCommandId: String?,
+    commandVisible: Boolean,
+    handled: Boolean,
+    inFlight: Boolean,
+    retryAtMs: Long,
+    nowMs: Long
+): Boolean =
+    activeCommandId != null && commandVisible &&
+        internalBrowserCommandRetryDue(handled, inFlight, retryAtMs, nowMs)
+
+internal fun internalBrowserShouldSerializeBehindActiveCommand(
+    activeCommandId: String?,
+    candidateCommandId: String,
+    inFlight: Boolean,
+    hasPendingSend: Boolean,
+    contextRecoveryActive: Boolean,
+    retryAtMs: Long,
+    nowMs: Long
+): Boolean =
+    activeCommandId != null && activeCommandId != candidateCommandId &&
+        (inFlight || hasPendingSend || contextRecoveryActive || retryAtMs > nowMs)
+
 internal fun internalBrowserPendingSendRetryDue(
     hasPendingSend: Boolean,
     handled: Boolean,
@@ -38,11 +68,101 @@ internal fun internalBrowserPendingSendRetryDue(
     nowMs: Long
 ): Boolean = hasPendingSend && !handled && !inFlight && retryAtMs <= nowMs
 
+internal fun internalBrowserShouldReinsertLegacyPendingSend(
+    insertionVerified: Boolean,
+    alreadyReinserted: Boolean,
+    contextRecovery: Boolean,
+    transcriptFound: Boolean,
+    composerTextPresent: Boolean,
+    composerHasUnexpectedText: Boolean,
+    composerAmbiguous: Boolean,
+    sameConversation: Boolean,
+    composerExplicitlyEmpty: Boolean,
+    composerValueReadable: Boolean
+): Boolean =
+    !insertionVerified && !alreadyReinserted && !contextRecovery && sameConversation &&
+        !transcriptFound && composerExplicitlyEmpty && composerValueReadable && !composerTextPresent &&
+        !composerHasUnexpectedText && !composerAmbiguous
+
+/**
+ * Resolves one logical ChatGPT composer using stable DOM identity only.
+ * Diagnostic labels and live text/value are deliberately excluded from identity.
+ * Nested editable descendants collapse to their recorded logical root; ambiguity fails closed.
+ */
+internal fun resolveBrowserComposerCandidates(controls: List<BrowserControl>): List<BrowserControl> {
+    val logicalCandidates = controls.filter { control ->
+        if (!control.enabled || !control.isVisible || !control.editable) return@filter false
+        val tag = control.tagName.ifBlank { control.tag }.uppercase()
+        val role = control.role.lowercase()
+        val inputType = control.inputType.ifBlank { control.type }.lowercase()
+        val contenteditable = control.contenteditableAttribute.lowercase()
+        val supportedEditable = contenteditable == "true" || contenteditable == "plaintext-only" ||
+            control.contentEditable || tag == "TEXTAREA" ||
+            (tag == "INPUT" && (inputType.isBlank() || inputType == "text")) ||
+            role == "textbox"
+        if (!supportedEditable) return@filter false
+        if ((tag == "INPUT" && inputType == "search") || role == "searchbox") {
+            return@filter false
+        }
+        val identityFields = listOf(
+            control.ariaLabel, control.placeholder, control.title,
+            control.id, control.name, control.dataTestId
+        ).filter(String::isNotBlank).joinToString(" ").lowercase()
+        if (Regex("(^|[^a-z0-9])search([^a-z0-9]|$)").containsMatchIn(identityFields)) return@filter false
+        val semanticIdentity = Regex("(^|[^a-z0-9])(message|prompt|reply|ask|chat)([^a-z0-9]|$)")
+            .containsMatchIn(identityFields)
+        val stableIdentifier = listOf(control.id, control.name, control.dataTestId)
+            .filter(String::isNotBlank).joinToString(" ").lowercase()
+        val hostIdentity = Regex("(^|[-_])(composer|chat-input|message-input|prompt-input)([-_]|$)")
+            .containsMatchIn(stableIdentifier)
+        semanticIdentity || hostIdentity
+    }
+    return logicalCandidates.distinctBy { it.composerRootSelector.ifBlank { it.selector } }
+}
+
+internal fun resolveChatGPTComposer(controls: List<BrowserControl>): BrowserControl? =
+    resolveBrowserComposerCandidates(controls).singleOrNull()
+
+internal data class BrowserSubmissionPair(
+    val composer: BrowserControl,
+    val send: BrowserControl
+)
+
+/**
+ * The Send control must share a DOM submission scope with the unique logical composer.
+ * A page-global unique Send button is not enough to authorize a click.
+ */
+internal fun resolveBrowserSubmissionPair(controls: List<BrowserControl>): BrowserSubmissionPair? {
+    val composer = resolveBrowserComposerCandidates(controls).singleOrNull() ?: return null
+    val scope = composer.submissionScopeSelector.takeIf { it.isNotBlank() } ?: return null
+    val scopeKind = composer.submissionScopeKind
+    if (scopeKind !in setOf("form", "composer-container")) return null
+    val sends = controls.filter { control ->
+        control.enabled && control.isVisible && control.isSendControl &&
+            control.submissionScopeSelector == scope && control.submissionScopeKind == scopeKind
+    }
+    val send = sends.singleOrNull() ?: return null
+    return BrowserSubmissionPair(composer, send)
+}
+
+private fun isChatGPTUrl(url: String): Boolean = try {
+    val host = android.net.Uri.parse(url).host.orEmpty()
+    host.equals("chatgpt.com", ignoreCase = true) || host.endsWith(".chatgpt.com", ignoreCase = true)
+} catch (_: Exception) { false }
+
 /**
  * Watches the page DOM, not Android accessibility events, for Shouter commands.
  * UUIDs are reserved while an action is running and committed only after success,
  * so a failed composer/send attempt can be retried by a later poll.
  */
+internal fun internalBrowserComposerTextVerified(composerValues: List<String>, expectedText: String): Boolean {
+    val normalize = { value: String -> value.lowercase().replace(Regex("\\s+"), " ").trim() }
+    val expected = normalize(expectedText)
+    return expected.isNotEmpty() &&
+        composerValues.size == 1 &&
+        normalize(composerValues.single()) == expected
+}
+
 internal class InternalBrowserCommandMonitor(
     private val context: Context,
     private val webView: WebView,
@@ -175,8 +295,7 @@ internal class InternalBrowserCommandMonitor(
                         contextRecoveryStableUrlChecks = 0
                     }
                     val stableNewConversation = continuationUrlDetected &&
-                        contextRecoveryStableUrlChecks >= 2 &&
-                        page.documentReadyState == "complete"
+                        contextRecoveryStableUrlChecks >= 2
                     if (contextRecoveryStartedAt != 0L && stableNewConversation) {
                         if (!contextRecoveryBannerConfirmed) {
                             record(
@@ -325,15 +444,8 @@ internal class InternalBrowserCommandMonitor(
                                 contextRecoveryOriginUrl = ""
                                 lastRecoveryReadinessLogged = ""
                             } else {
-                                val composerCount = page.controls.count { control ->
-                                    control.enabled && control.editable &&
-                                        (control.label + " " + control.placeholder).lowercase().let { description ->
-                                            description.contains("message") || description.contains("prompt") ||
-                                                description.contains("chat") || description.contains("reply") ||
-                                                description.contains("ask")
-                                        }
-                                }
-                                val readiness = "documentReady=${page.documentReadyState} pageBusy=${page.pageBusy} visibleComposerCandidates=$composerCount"
+                                val composerCount = resolveBrowserComposerCandidates(page.controls).size
+                                val readiness = "documentReady=${page.documentReadyState} pageBusy=${page.pageBusy} visibleComposerCandidates=$composerCount ready=${composerCount == 1}"
                                 when {
                                     isHandled(pending.id) && contextReplayStarted(pending.id) -> {
                                         record("CONTEXT", "UUID=${pending.id} already used its one context-recovery replay; refusing another replay")
@@ -350,12 +462,12 @@ internal class InternalBrowserCommandMonitor(
                                         }
                                         publishStatus("New Chat continued. Waiting for the existing command attempt to finish.")
                                     }
-                                    page.documentReadyState != "complete" || composerCount != 1 -> {
+                                    composerCount != 1 -> {
                                         if (readiness != lastRecoveryReadinessLogged) {
                                             record("COMPOSER_READINESS_WAIT", "New Chat confirmed; waiting for one visible composer · $readiness\n${page.composerAudit}".take(4200))
                                             lastRecoveryReadinessLogged = readiness
                                         }
-                                        publishStatus("New Chat continued. Waiting for the page and composer to become ready.")
+                                        publishStatus("New Chat continued. Waiting for one active visible composer.")
                                     }
                                     else -> {
                                         record(
@@ -410,18 +522,33 @@ internal class InternalBrowserCommandMonitor(
                                 nowMs = now
                             )
                         }
-                        val command = retryablePendingSend ?: queuedContextCommands.firstOrNull { candidate ->
-                            !isHandledOrInFlight(candidate.id) && retryAfter(candidate.id) <= now
+                        val retryableActiveCommand = activeCommand?.takeIf { candidate ->
+                            internalBrowserActiveCommandRetryDue(
+                                activeCommandId = candidate.id,
+                                commandVisible = parsed.any { it.id == candidate.id } || queuedContextCommands.any { it.id == candidate.id },
+                                handled = isHandled(candidate.id),
+                                inFlight = isInFlight(candidate.id),
+                                retryAtMs = retryAfter(candidate.id),
+                                nowMs = now
+                            )
+                        }
+                        val command = retryablePendingSend ?: retryableActiveCommand ?: queuedContextCommands.firstOrNull { candidate ->
+                            internalBrowserCommandRetryDue(isHandled(candidate.id), isInFlight(candidate.id), retryAfter(candidate.id), now)
                         } ?: parsed.firstOrNull { candidate ->
-                            !isHandledOrInFlight(candidate.id) &&
-                                retryAfter(candidate.id) <= now
+                            internalBrowserCommandRetryDue(isHandled(candidate.id), isInFlight(candidate.id), retryAfter(candidate.id), now)
                         }
                         if (command != null) {
                             lastDispatchWaitSignature = ""
                             if (activeCommand?.let { previous ->
-                                    previous.id != command.id &&
-                                        (isInFlight(previous.id) || pendingSendUrl(previous.id) != null ||
-                                            pendingContextCommand?.id == previous.id || contextRecoveryStartedAt != 0L)
+                                    internalBrowserShouldSerializeBehindActiveCommand(
+                                        activeCommandId = previous.id,
+                                        candidateCommandId = command.id,
+                                        inFlight = isInFlight(previous.id),
+                                        hasPendingSend = pendingSendUrl(previous.id) != null,
+                                        contextRecoveryActive = pendingContextCommand?.id == previous.id || contextRecoveryStartedAt != 0L,
+                                        retryAtMs = retryAfter(previous.id),
+                                        nowMs = now
+                                    )
                                 } == true) {
                                 record(
                                     "COMMAND_SERIALIZE_WAIT",
@@ -577,7 +704,7 @@ internal class InternalBrowserCommandMonitor(
             attemptSend(commandId, page.url, completion, pendingSendContextRecovery(commandId))
             return
         }
-        if (pendingUrl != null) clearPendingSend(commandId)
+        if (pendingUrl != null) clearPendingSendForRetry(commandId)
 
         val queuedMessage = queuedActivationMessage()
         if (queuedMessage != null && page.controls.any { control ->
@@ -590,23 +717,21 @@ internal class InternalBrowserCommandMonitor(
             completion(false)
             return
         }
-        val activationText = activationTextOverride?.takeIf { it.isNotBlank() } ?: queuedMessage ?: prefs.getString(
+        val legacyPendingText = if (pendingSendLegacyReinserted(commandId)) pendingSendText(commandId) else null
+        val activationText = activationTextOverride?.takeIf { it.isNotBlank() } ?: legacyPendingText?.takeIf { it.isNotBlank() } ?: queuedMessage ?: prefs.getString(
             ShouterState.ACTIVATION_TEXT,
             ShouterState.DEFAULT_ACTIVATION_TEXT
         ).orEmpty()
-        val composerCandidates = page.controls.filter { control ->
-            if (!control.enabled || !control.editable) return@filter false
-            val description = (control.label + " " + control.placeholder).lowercase()
-            description.contains("message") || description.contains("prompt") ||
-                description.contains("chat") || description.contains("reply") ||
-                description.contains("ask")
-        }
+        val composerCandidates = resolveBrowserComposerCandidates(page.controls)
         val candidateSummary = composerCandidates.take(8).joinToString(" || ") { control ->
-            "tag=${control.tag} role=${control.role} label=${control.label.take(90)} placeholder=${control.placeholder.take(90)} enabled=${control.enabled} selector=${control.selector.take(140)}"
+            "tag=${control.tagName} role=${control.role} ariaLabel=${control.ariaLabel.take(90)} id=${control.id.take(80)} name=${control.name.take(80)} dataTestId=${control.dataTestId.take(90)} inputType=${control.inputType} contenteditable=${control.contenteditableAttribute} visible=${control.isVisible} enabled=${control.enabled} selector=${control.selector.take(140)}"
         }.ifBlank { "none" }
+        val selectedTarget = composerCandidates.singleOrNull()?.let { control ->
+            "tag=${control.tagName},role=${control.role},ariaLabel=${control.ariaLabel.take(90)},id=${control.id.take(80)},dataTestId=${control.dataTestId.take(90)}"
+        } ?: "none"
         record(
             "COMPOSER_PREFLIGHT",
-            "URL=${safeUrl(page.url)} · documentReady=${page.documentReadyState} · pageBusy=${page.pageBusy} · selectedCandidates=${composerCandidates.size} · selectorResolution=first visible matching element at insertion time\n${candidateSummary}\n${page.composerAudit}".take(5200)
+            "buildVersion=${BuildConfig.VERSION_NAME} · buildCode=${BuildConfig.VERSION_CODE} · preferVisibleMatch=true · URL=${safeUrl(page.url)} · documentReady=${page.documentReadyState} · pageBusy=${page.pageBusy} · selectedCandidates=${composerCandidates.size} · selectedTarget=${selectedTarget} · selectorResolution=live semantic composer resolved by stable identity and object-root dedup; live text is excluded from identity\n${candidateSummary}\n${page.composerAudit}".take(5200)
         )
         if (composerCandidates.size != 1) {
             record("COMPOSER", "Expected one editable composer, found ${composerCandidates.size} · UUID=$commandId URL=${safeUrl(page.url)}")
@@ -622,14 +747,14 @@ internal class InternalBrowserCommandMonitor(
             preferVisibleMatch = true
         ) { result ->
             if (!result.inserted) {
-                record("INSERT", "Text insertion FAILED · reason=${result.reason} · UUID=$commandId URL=${safeUrl(page.url)}")
+                record("INSERT", "Text insertion FAILED · reason=${result.reason} · focusAcquired=${result.focusAcquired?.toString() ?: "unknown"} · preferVisibleMatch=true · UUID=$commandId URL=${safeUrl(page.url)}")
                 BrowserAutomationEngine.inspect(webView) { latest ->
                     if (latest == null) {
-                        record("COMPOSER_FAILURE_AUDIT", "Fresh post-failure snapshot unavailable · reason=${result.reason} · UUID=$commandId · initialURL=${safeUrl(page.url)}")
+                        record("COMPOSER_FAILURE_AUDIT", "buildVersion=${BuildConfig.VERSION_NAME} · buildCode=${BuildConfig.VERSION_CODE} · preferVisibleMatch=true · reason=${result.reason} · focusAcquired=${result.focusAcquired?.toString() ?: "unknown"} · UUID=$commandId · initialURL=${safeUrl(page.url)}")
                     } else {
                         record(
                             "COMPOSER_FAILURE_AUDIT",
-                            "reason=${result.reason} · UUID=$commandId · initialURL=${safeUrl(page.url)} · currentURL=${safeUrl(latest.url)} · documentReady=${latest.documentReadyState} · pageBusy=${latest.pageBusy} · selectorResolution=selector was queried again by enterText; no DOM element reference was cached\n${latest.composerAudit}".take(4400)
+                            "buildVersion=${BuildConfig.VERSION_NAME} · buildCode=${BuildConfig.VERSION_CODE} · preferVisibleMatch=true · reason=${result.reason} · focusAcquired=${result.focusAcquired?.toString() ?: "unknown"} · UUID=$commandId · initialURL=${safeUrl(page.url)} · currentURL=${safeUrl(latest.url)} · documentReady=${latest.documentReadyState} · pageBusy=${latest.pageBusy} · selectorResolution=ChatGPT uses live semantic composer resolution; no snapshot CSS selector is reused\n${latest.composerAudit}".take(4400)
                         )
                     }
                 }
@@ -642,7 +767,7 @@ internal class InternalBrowserCommandMonitor(
                 return@enterText
             }
             hideWebViewKeyboard()
-            record("INSERT", "Activation text inserted · method=${result.reason} · UUID=$commandId URL=${safeUrl(page.url)}")
+            record("INSERT", "Activation text inserted · method=${result.reason} · focusAcquired=${result.focusAcquired?.toString() ?: "unknown"} · preferVisibleMatch=true · UUID=$commandId URL=${safeUrl(page.url)}")
             publishStatus("Activation text inserted in the target AI. Preparing Send.")
             savePendingSend(
                 commandId,
@@ -715,15 +840,9 @@ internal class InternalBrowserCommandMonitor(
                     isChatGPTContinuationUrlTransition(expectedUrl, refreshed.url)) {
                     val expectedText = pendingSendText(commandId).orEmpty()
                     val normalizeText = { value: String -> value.lowercase().replace(Regex("\\s+"), " ").trim() }
-                    val composerCandidates = refreshed.controls.filter { control ->
-                        control.enabled && control.editable &&
-                            (control.label + " " + control.placeholder).lowercase().let { description ->
-                                description.contains("message") || description.contains("prompt") ||
-                                    description.contains("chat") || description.contains("reply") || description.contains("ask")
-                            }
-                    }
-                    val textStillInComposer = composerCandidates.size == 1 &&
-                        normalizeText(composerCandidates.single().value).contains(normalizeText(expectedText))
+                    val composer = resolveBrowserComposerCandidates(refreshed.controls).singleOrNull()
+                    val textStillInComposer = composer != null &&
+                        normalizeText(composer.value) == normalizeText(expectedText)
                     if (textStillInComposer) {
                         updatePendingSendUrl(commandId, refreshed.url)
                         record("NAVIGATION", "ChatGPT continuation URL assigned after reinsertion; text remains in the unique composer. Waiting for URL to settle · UUID=" + commandId + " · URL=" + safeUrl(refreshed.url))
@@ -733,24 +852,44 @@ internal class InternalBrowserCommandMonitor(
                         return@inspect
                     }
                     record("NAVIGATION", "ChatGPT continuation URL changed, but pending text was not verified in exactly one composer; Send blocked · UUID=" + commandId)
-                    clearPendingSend(commandId)
+                    clearPendingSendForRetry(commandId)
                     publishStatus("ChatGPT changed conversations and the pending text could not be verified. No Send was attempted.")
                     completion(false)
                     return@inspect
                 }
                 record("NAVIGATION", "Page URL changed before Send and no recognized ChatGPT continuation transition was confirmed · UUID=" + commandId)
-                clearPendingSend(commandId)
+                clearPendingSendForRetry(commandId)
                 publishStatus("Page changed before Send could be confirmed. Will retry.")
                 completion(false)
                 return@inspect
             }
-            val sendCandidates = refreshed.controls.filter { control ->
-                control.enabled &&
-                    (control.tag == "button" || control.role == "button") &&
-                    (control.label.trim().lowercase() in SEND_LABELS ||
-                        control.type.trim().lowercase() == "submit")
+            // A successful DOM mutation is not enough: confirm the text is still
+            // present in the live, unique composer snapshot before activating Send.
+            // If a framework rejected the synthetic edit, retry insertion instead
+            // of dispatching Send against an empty composer.
+            val expectedComposerText = pendingSendText(commandId).orEmpty()
+            val liveComposerCandidates = resolveBrowserComposerCandidates(refreshed.controls)
+            val liveComposerValues = liveComposerCandidates.map { it.value }
+            if (!internalBrowserComposerTextVerified(liveComposerValues, expectedComposerText)) {
+                val reason = when {
+                    liveComposerCandidates.isEmpty() -> "no stable-identity composer in refreshed page"
+                    liveComposerCandidates.size > 1 -> "ambiguous logical composers (${liveComposerCandidates.size})"
+                    else -> "expected activation text absent from the identified composer"
+                }
+                record(
+                    "INSERT_VERIFY",
+                    "Live composer verification FAILED · $reason · Send not attempted · UUID=$commandId URL=${safeUrl(refreshed.url)}"
+                )
+                clearPendingSendForRetry(commandId)
+                publishStatus("Activation text was not present in the live composer. Retrying insertion; Send was not attempted.")
+                completion(false)
+                return@inspect
             }
-            if (sendCandidates.size != 1) {
+            markPendingSendInsertionVerified(commandId)
+            record("INSERT_VERIFY", "Activation text confirmed in the unique live composer; Send may proceed · UUID=$commandId")
+
+            val submissionPair = resolveBrowserSubmissionPair(refreshed.controls)
+            if (submissionPair == null) {
                 val isChatGPT = android.net.Uri.parse(refreshed.url).host
                     ?.equals("chatgpt.com", ignoreCase = true) == true
                 val generating = isChatGPT && refreshed.controls.any { control ->
@@ -759,20 +898,16 @@ internal class InternalBrowserCommandMonitor(
                         normalizeLabel(control.label) in setOf("stop", "stop generating")
                 }
                 if (generating) {
-                    record("SEND_WAIT", "ChatGPT is still generating (Stop control visible); pending text is retained and Stop will not be clicked. Waiting for Send to appear · UUID=" + commandId)
-                    publishStatus("ChatGPT is still generating. Shouter is waiting for Send and will not interrupt the response.")
-                    completion(false)
-                    return@inspect
+                    record("SEND_WAIT", "ChatGPT is still generating (Stop control visible); verified composer text is retained and Stop will not be clicked. Waiting for scoped Send · UUID=" + commandId)
+                    publishStatus("ChatGPT is still generating. Shouter is waiting for the composer-scoped Send control.")
+                } else {
+                    record("SEND_WAIT", "Composer text is verified, but no unique Send control exists in its bounded submission scope; retaining text and retrying detection · UUID=$commandId")
+                    publishStatus("Activation text is ready. Waiting for its associated Send control.")
                 }
-                val candidates = refreshed.controls
-                    .filter { it.tag == "button" || it.role == "button" }
-                    .take(20)
-                    .joinToString(" || ") { "label=${it.label.take(70)} type=${it.type} selector=${it.selector.take(100)}" }
-                record("SEND", "Expected one Send control, found ${sendCandidates.size} · visible buttons=$candidates · UUID=$commandId URL=${safeUrl(refreshed.url)}")
-                publishStatus("Text is ready, but a unique Send control was not identified. Will retry Send detection.")
                 completion(false)
                 return@inspect
             }
+            val sendCandidates = listOf(submissionPair.send)
             BrowserAutomationEngine.click(webView, sendCandidates.single().selector) { clicked ->
                 if (!clicked) {
                     record("SEND", "Send click FAILED · UUID=$commandId")
@@ -799,9 +934,61 @@ internal class InternalBrowserCommandMonitor(
     ) {
         if (!active) { completion(false); return }
         if (attempt >= SEND_VERIFY_ATTEMPTS) {
-            record("SEND", "Submission not confirmed; preserving pending state to avoid duplicate Send · UUID=$commandId")
-            publishStatus("Send was activated, but submission could not be confirmed. Shouter will verify again without sending a duplicate.")
-            completion(false)
+            BrowserAutomationEngine.inspect(webView) { page ->
+                if (!active) { completion(false); return@inspect }
+                val expectedHost = android.net.Uri.parse(expectedUrl).host
+                val currentHost = page?.url?.let { android.net.Uri.parse(it).host }
+                if (page == null || expectedHost.isNullOrBlank() || currentHost != expectedHost) {
+                    record("SEND", "Submission remains unconfirmed and final page snapshot is unavailable; preserving pending state · UUID=$commandId")
+                    completion(false)
+                    return@inspect
+                }
+                val normalize = { value: String -> value.lowercase().replace(Regex("\\s+"), " ").trim() }
+                val expected = normalize(expectedText)
+                val submittedInTranscript = normalize(page.visibleText).contains(expected)
+                val composerCandidates = resolveBrowserComposerCandidates(page.controls)
+                val composer = composerCandidates.singleOrNull()
+                val composerTextPresent = composer != null && normalize(composer.value) == expected
+                val composerHasUnexpectedText = composer != null && composer.value.isNotBlank() && !composerTextPresent
+                val composerCleared = composer != null && composer.value.isBlank()
+                if (!pendingSendInsertionVerified(commandId) && !submittedInTranscript && composerTextPresent) {
+                    clearPendingSendClicked(commandId)
+                    record("SEND_RECOVERY", "Legacy pending Send still has the exact activation text in its composer; retrying scoped Send without reinsertion · UUID=$commandId")
+                    attemptSend(commandId, page.url, completion, pendingSendContextRecovery(commandId))
+                    return@inspect
+                }
+                if (submittedInTranscript && composerCleared) {
+                    rememberContextReplayText(commandId, expectedText)
+                    clearPendingSend(commandId)
+                    consumeQueuedActivationMessage(expectedText)
+                    record("SEND", "Message visible in conversation and composer cleared; submission confirmed on final check · UUID=$commandId")
+                    publishStatus("Message submitted and confirmed in the conversation.")
+                    completion(true)
+                    return@inspect
+                }
+                val reinsertLegacy = internalBrowserShouldReinsertLegacyPendingSend(
+                    insertionVerified = pendingSendInsertionVerified(commandId),
+                    alreadyReinserted = pendingSendLegacyReinserted(commandId),
+                    contextRecovery = pendingSendContextRecovery(commandId),
+                    transcriptFound = submittedInTranscript,
+                    composerTextPresent = composerTextPresent,
+                    composerHasUnexpectedText = composerHasUnexpectedText,
+                    composerAmbiguous = composerCandidates.size > 1,
+                    sameConversation = page.url == expectedUrl,
+                    composerExplicitlyEmpty = composerCandidates.size == 1 && composer?.value?.isBlank() == true,
+                    composerValueReadable = composerCandidates.size == 1 && composer?.valueReadable == true
+                )
+                if (reinsertLegacy) {
+                    markPendingSendLegacyReinserted(commandId)
+                    clearPendingSend(commandId, preserveLegacyReinserted = true, preserveLegacyText = true)
+                    record("SEND_RECOVERY", "Legacy pending Send had no verified insertion or transcript; requeueing same UUID for one bounded reinsertion · UUID=$commandId")
+                    publishStatus("An older unverified Send is being retried once because its activation text was never confirmed in the composer.")
+                } else {
+                    record("SEND", "Submission not confirmed; preserving pending state to avoid duplicate Send · UUID=$commandId")
+                    publishStatus("Send was activated, but submission could not be confirmed. Shouter will verify again without sending a duplicate.")
+                }
+                completion(false)
+            }
             return
         }
         BrowserAutomationEngine.inspect(webView) { page ->
@@ -813,15 +1000,12 @@ internal class InternalBrowserCommandMonitor(
                 return@inspect
             }
             val normalize = { value: String -> value.lowercase().replace(Regex("\\s+"), " ").trim() }
-            val submittedInTranscript = normalize(page.visibleText).contains(normalize(expectedText))
-            val composerCandidates = page.controls.filter { control ->
-                control.enabled && control.editable &&
-                    (control.label + " " + control.placeholder).lowercase().let { description ->
-                        description.contains("message") || description.contains("prompt") ||
-                            description.contains("chat") || description.contains("reply") || description.contains("ask")
-                    }
-            }
-            val composerCleared = composerCandidates.size == 1 && composerCandidates.single().value.isBlank()
+            val expected = normalize(expectedText)
+            val submittedInTranscript = normalize(page.visibleText).contains(expected)
+            val composerCandidates = resolveBrowserComposerCandidates(page.controls)
+            val composer = composerCandidates.singleOrNull()
+            val composerCleared = composer != null && composer.value.isBlank()
+            val composerTextPresent = composer != null && normalize(composer.value) == expected
             if (submittedInTranscript && composerCleared) {
                 rememberContextReplayText(commandId, expectedText)
                 clearPendingSend(commandId)
@@ -829,6 +1013,10 @@ internal class InternalBrowserCommandMonitor(
                 record("SEND", "Message visible in conversation and composer cleared; submission confirmed · UUID=$commandId")
                 publishStatus("Message submitted and confirmed in the conversation.")
                 completion(true)
+            } else if (!pendingSendInsertionVerified(commandId) && !submittedInTranscript && composerTextPresent) {
+                clearPendingSendClicked(commandId)
+                record("SEND_RECOVERY", "Legacy pending Send still has the exact activation text in its composer; retrying scoped Send without reinsertion · UUID=$commandId")
+                attemptSend(commandId, page.url, completion, pendingSendContextRecovery(commandId))
             } else {
                 handler.postDelayed({ verifySendSubmission(commandId, expectedUrl, expectedText, attempt + 1, completion) }, SEND_VERIFY_DELAY_MS)
             }
@@ -997,6 +1185,19 @@ internal class InternalBrowserCommandMonitor(
     private fun pendingSendClicked(id: String): Boolean = prefs.getBoolean(internalBrowserProfileStateKey(PENDING_SEND_CLICKED_PREFIX, browserId) + id, false)
     private fun pendingSendContextRecovery(id: String): Boolean =
         prefs.getBoolean(internalBrowserProfileStateKey(PENDING_SEND_CONTEXT_RECOVERY_PREFIX, browserId) + id, false)
+    private fun pendingSendInsertionVerified(id: String): Boolean =
+        prefs.getBoolean(internalBrowserProfileStateKey(PENDING_SEND_INSERTION_VERIFIED_PREFIX, browserId) + id, false)
+    private fun pendingSendLegacyReinserted(id: String): Boolean =
+        prefs.getBoolean(internalBrowserProfileStateKey(PENDING_SEND_LEGACY_REINSERTED_PREFIX, browserId) + id, false)
+    private fun markPendingSendInsertionVerified(id: String) {
+        prefs.edit().putBoolean(internalBrowserProfileStateKey(PENDING_SEND_INSERTION_VERIFIED_PREFIX, browserId) + id, true).apply()
+    }
+    private fun markPendingSendLegacyReinserted(id: String) {
+        prefs.edit().putBoolean(internalBrowserProfileStateKey(PENDING_SEND_LEGACY_REINSERTED_PREFIX, browserId) + id, true).apply()
+    }
+    private fun clearPendingSendClicked(id: String) {
+        prefs.edit().remove(internalBrowserProfileStateKey(PENDING_SEND_CLICKED_PREFIX, browserId) + id).apply()
+    }
     private fun markPendingSendClicked(id: String) { prefs.edit().putBoolean(internalBrowserProfileStateKey(PENDING_SEND_CLICKED_PREFIX, browserId) + id, true).apply() }
 
     private fun updatePendingSendUrl(id: String, url: String) {
@@ -1016,18 +1217,38 @@ internal class InternalBrowserCommandMonitor(
             .putString(internalBrowserProfileStateKey(PENDING_SEND_TEXT_PREFIX, browserId) + id, text)
             .putBoolean(internalBrowserProfileStateKey(PENDING_SEND_CONTEXT_RECOVERY_PREFIX, browserId) + id, allowChatGPTContinuationTransition)
             .remove(internalBrowserProfileStateKey(PENDING_SEND_CLICKED_PREFIX, browserId) + id)
+            .remove(internalBrowserProfileStateKey(PENDING_SEND_INSERTION_VERIFIED_PREFIX, browserId) + id)
             .apply()
     }
 
-    private fun clearPendingSend(id: String) = synchronized(HANDLED_LOCK) {
+    private fun clearPendingSend(
+        id: String,
+        preserveLegacyReinserted: Boolean = false,
+        preserveLegacyText: Boolean = false
+    ) = synchronized(HANDLED_LOCK) {
         val ids = readIds(internalBrowserProfileStateKey(PENDING_SEND_IDS_KEY, browserId)).filterNot { it == id }
         prefs.edit()
             .putString(internalBrowserProfileStateKey(PENDING_SEND_IDS_KEY, browserId), ids.joinToString("\n"))
             .remove(internalBrowserProfileStateKey(PENDING_SEND_URL_PREFIX, browserId) + id)
-            .remove(internalBrowserProfileStateKey(PENDING_SEND_TEXT_PREFIX, browserId) + id)
             .remove(internalBrowserProfileStateKey(PENDING_SEND_CONTEXT_RECOVERY_PREFIX, browserId) + id)
             .remove(internalBrowserProfileStateKey(PENDING_SEND_CLICKED_PREFIX, browserId) + id)
+            .remove(internalBrowserProfileStateKey(PENDING_SEND_INSERTION_VERIFIED_PREFIX, browserId) + id)
             .apply()
+        if (!preserveLegacyText) {
+            prefs.edit().remove(internalBrowserProfileStateKey(PENDING_SEND_TEXT_PREFIX, browserId) + id).apply()
+        }
+        if (!preserveLegacyReinserted) {
+            prefs.edit().remove(internalBrowserProfileStateKey(PENDING_SEND_LEGACY_REINSERTED_PREFIX, browserId) + id).apply()
+        }
+    }
+
+    private fun clearPendingSendForRetry(id: String) {
+        val preserveLegacyState = pendingSendLegacyReinserted(id)
+        clearPendingSend(
+            id,
+            preserveLegacyReinserted = preserveLegacyState,
+            preserveLegacyText = preserveLegacyState
+        )
     }
 
     private fun retryAfter(id: String): Long = maxOf(
@@ -1161,6 +1382,8 @@ internal class InternalBrowserCommandMonitor(
             PENDING_SEND_TEXT_PREFIX,
             PENDING_SEND_CONTEXT_RECOVERY_PREFIX,
             PENDING_SEND_CLICKED_PREFIX,
+            PENDING_SEND_INSERTION_VERIFIED_PREFIX,
+            PENDING_SEND_LEGACY_REINSERTED_PREFIX,
             CONTEXT_REPLAY_STARTED_PREFIX,
             CONTEXT_REPLAY_TEXT_PREFIX
         ).map { internalBrowserProfileStateKey(it, browserId) }
@@ -1284,6 +1507,8 @@ internal class InternalBrowserCommandMonitor(
         const val PENDING_SEND_TEXT_PREFIX = "internal_browser_pending_send_text_"
         const val PENDING_SEND_CONTEXT_RECOVERY_PREFIX = "internal_browser_pending_send_context_recovery_"
         const val PENDING_SEND_CLICKED_PREFIX = "internal_browser_pending_send_clicked_"
+        const val PENDING_SEND_INSERTION_VERIFIED_PREFIX = "internal_browser_pending_send_insertion_verified_"
+        const val PENDING_SEND_LEGACY_REINSERTED_PREFIX = "internal_browser_pending_send_legacy_reinserted_"
         const val SEND_VERIFY_DELAY_MS = 600L
         const val SEND_VERIFY_ATTEMPTS = 10
         const val RETRY_AFTER_PREFIX = "internal_browser_retry_after_"
