@@ -47,20 +47,25 @@ internal object DiscordDiagnostics {
     }
 
     fun send(context: Context, commandId: String, completion: (DiagnosticDelivery) -> Unit) {
-        val report = buildReport(context)
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        synchronized(lock) {
-            val previous = prefs.getString(PENDING_REPORT, "").orEmpty()
-            val combined = if (previous.isBlank()) report else {
-                (previous + "\n\n===== LATEST DIAGNOSTIC REQUEST $commandId =====\n" + report)
-                    .takeLast(MAX_REPORT_CHARS)
+        val appContext = context.applicationContext
+        Thread {
+            val report = runCatching { buildReport(appContext) }.getOrElse { error ->
+                "SHOUTER DIAGNOSTICS\\nReport generation failed: ${error.javaClass.simpleName}\\n"
             }
-            prefs.edit()
-                .putString(PENDING_REPORT, combined)
-                .putString(PENDING_COMMAND, commandId)
-                .commit()
-        }
-        sendPending(context, completion)
+            val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            synchronized(lock) {
+                val previous = prefs.getString(PENDING_REPORT, "").orEmpty()
+                val combined = if (previous.isBlank()) report else {
+                    (previous + "\\n\\n===== LATEST DIAGNOSTIC REQUEST $commandId =====\\n" + report)
+                        .takeLast(MAX_REPORT_CHARS)
+                }
+                prefs.edit()
+                    .putString(PENDING_REPORT, combined)
+                    .putString(PENDING_COMMAND, commandId)
+                    .commit()
+            }
+            sendPending(appContext, completion)
+        }.start()
     }
 
     fun retryPending(context: Context) = sendPending(context, null)
