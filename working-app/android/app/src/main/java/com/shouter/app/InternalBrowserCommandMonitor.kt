@@ -55,7 +55,7 @@ internal fun internalBrowserComposerTextVerified(composerValues: List<String>, e
     val expected = normalize(expectedText)
     return expected.isNotEmpty() &&
         composerValues.size == 1 &&
-        normalize(composerValues.single()).contains(expected)
+        normalize(composerValues.single()) == expected
 }
 
 internal class InternalBrowserCommandMonitor(
@@ -737,7 +737,7 @@ internal class InternalBrowserCommandMonitor(
                             }
                     }
                     val textStillInComposer = composerCandidates.size == 1 &&
-                        normalizeText(composerCandidates.single().value).contains(normalizeText(expectedText))
+                        normalizeText(composerCandidates.single().value) == normalizeText(expectedText)
                     if (textStillInComposer) {
                         updatePendingSendUrl(commandId, refreshed.url)
                         record("NAVIGATION", "ChatGPT continuation URL assigned after reinsertion; text remains in the unique composer. Waiting for URL to settle · UUID=" + commandId + " · URL=" + safeUrl(refreshed.url))
