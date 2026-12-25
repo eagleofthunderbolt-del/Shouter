@@ -713,10 +713,31 @@ internal class InternalBrowserCommandMonitor(
             finishAttempt(command.id, true)
             return
         }
-        record("MAINTENANCE", "UUID=${command.id} · kind=$kind · state=started · profile=$browserId")
+        val operationGeneration = when (val claim = MaintenanceOperationLedger.claim(
+            context, browserId, command.id, kind.name
+        )) {
+            is MaintenanceOperationClaim.Claimed -> claim.operation.generation
+            is MaintenanceOperationClaim.Existing -> {
+                record(
+                    "MAINTENANCE",
+                    "UUID=${command.id} · kind=$kind · state=duplicate_blocked · existing_state=${claim.operation.state}"
+                )
+                finishAttempt(
+                    command.id,
+                    claim.operation.state != MaintenanceOperationState.RUNNING
+                )
+                return
+            }
+            MaintenanceOperationClaim.Unavailable -> {
+                record("MAINTENANCE", "UUID=${command.id} · kind=$kind · state=ledger_unavailable · execution_blocked=true")
+                finishAttempt(command.id, false)
+                return
+            }
+        }
+        record("MAINTENANCE", "UUID=${command.id} · kind=$kind · state=started · profile=$browserId · generation=$operationGeneration")
         if (kind == MaintenanceKind.DIAGNOSTICS) {
             val report = AgentMaintenanceCommands.buildDiagnostics(context, browserId)
-            sendMaintenanceResult(command, page, report, null)
+            sendMaintenanceResult(command, page, report, null, operationGeneration)
             return
         }
         Thread({
@@ -733,10 +754,14 @@ internal class InternalBrowserCommandMonitor(
             }
             handler.post {
                 if (!active) {
-                    record("MAINTENANCE", "UUID=${command.id} · state=result_ready_but_monitor_stopped")
+                    MaintenanceOperationLedger.complete(
+                        context, browserId, command.id, operationGeneration,
+                        MaintenanceOperationState.QUARANTINED
+                    )
+                    record("MAINTENANCE", "UUID=${command.id} · state=result_ready_but_monitor_stopped · quarantined=true")
                     return@post
                 }
-                sendMaintenanceResult(command, page, result.message, result.stagedApk)
+                sendMaintenanceResult(command, page, result.message, result.stagedApk, operationGeneration)
             }
         }, "Shouter-Maintenance-${command.id.take(8)}").start()
     }
@@ -745,26 +770,31 @@ internal class InternalBrowserCommandMonitor(
         command: ShouterCommand,
         page: BrowserPageModel,
         message: String,
-        stagedApk: java.io.File?
+        stagedApk: java.io.File?,
+        operationGeneration: String
     ) {
         activateComposer(
             commandId = command.id,
             page = page,
             activationTextOverride = message
         ) { succeeded ->
-            finishAttempt(command.id, succeeded)
-            if (succeeded && stagedApk != null) {
-                val installerResult = AgentMaintenanceCommands.openInstaller(context, stagedApk)
-                record(
-                    "MAINTENANCE",
-                    "UUID=${command.id} · state=installer_flow_requested · result=$installerResult"
-                )
+            val installerResult = if (succeeded && stagedApk != null) {
+                AgentMaintenanceCommands.openInstaller(context, stagedApk)
             } else {
-                record(
-                    "MAINTENANCE",
-                    "UUID=${command.id} · state=result_send_${if (succeeded) "confirmed" else "not_confirmed"} · installer_started=false"
-                )
+                null
             }
+            val ledgerCompleted = MaintenanceOperationLedger.complete(
+                context,
+                browserId,
+                command.id,
+                operationGeneration,
+                if (succeeded) MaintenanceOperationState.COMPLETED else MaintenanceOperationState.FAILED
+            )
+            finishAttempt(command.id, succeeded && ledgerCompleted)
+            record(
+                "MAINTENANCE",
+                "UUID=${command.id} · state=result_send_${if (succeeded) "confirmed" else "not_confirmed"} · ledger_completed=$ledgerCompleted · installer_result=${installerResult ?: "not_started"}"
+            )
         }
     }
 
