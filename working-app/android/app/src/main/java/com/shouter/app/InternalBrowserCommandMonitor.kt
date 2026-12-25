@@ -61,7 +61,7 @@ internal fun internalBrowserContextRecoveryReady(
  */
 internal fun resolveBrowserComposerCandidates(controls: List<BrowserControl>): List<BrowserControl> {
     val logicalCandidates = controls.filter { control ->
-        if (!control.enabled || !control.editable) return@filter false
+        if (!control.enabled || !control.isVisible || !control.editable) return@filter false
         val tag = control.tagName.ifBlank { control.tag }.uppercase()
         val role = control.role.lowercase()
         val inputType = control.inputType.ifBlank { control.type }.lowercase()
@@ -106,7 +106,7 @@ internal fun resolveBrowserSubmissionPair(controls: List<BrowserControl>): Brows
     val composer = resolveBrowserComposerCandidates(controls).singleOrNull() ?: return null
     val scope = composer.submissionScopeSelector.takeIf { it.isNotBlank() } ?: return null
     val sends = controls.filter { control ->
-        control.enabled && control.isSendControl && control.submissionScopeSelector == scope
+        control.enabled && control.isVisible && control.isSendControl && control.submissionScopeSelector == scope
     }
     val send = sends.singleOrNull() ?: return null
     return BrowserSubmissionPair(composer, send)
