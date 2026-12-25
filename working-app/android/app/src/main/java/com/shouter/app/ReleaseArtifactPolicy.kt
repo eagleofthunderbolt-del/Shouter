@@ -1,6 +1,7 @@
 package com.shouter.app
 
 import java.net.URI
+import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -29,6 +30,26 @@ internal object ReleaseArtifactPolicy {
         val code = match.groupValues[4].toLongOrNull() ?: return null
         if (code <= 0L || code > Int.MAX_VALUE.toLong()) return null
         return ReleaseVersion(versionName, code)
+    }
+
+    fun releaseMetadataMatchesApk(
+        releaseVersionName: String,
+        releaseVersionCode: Long,
+        apkVersionName: String,
+        apkVersionCode: Long
+    ): Boolean = parseVersionName(releaseVersionName) != null &&
+        releaseVersionName == apkVersionName &&
+        releaseVersionCode > 0L &&
+        releaseVersionCode == apkVersionCode
+
+    fun resolveRedirect(currentUrl: String, location: String, redirectCount: Int, maxRedirects: Int): String? {
+        if (redirectCount >= maxRedirects) return null
+        return try {
+            val next = URL(URL(currentUrl), location)
+            next.toExternalForm().takeIf { isAllowedHttpsUrl(it) }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun compareVersionNames(first: String, second: String): Int? {
