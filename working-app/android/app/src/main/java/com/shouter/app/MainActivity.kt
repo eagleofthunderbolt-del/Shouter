@@ -281,7 +281,13 @@ class MainActivity : Activity() {
             "Allow agent maintenance commands",
             prefs.getBoolean(ShouterState.AGENT_MAINTENANCE_ENABLED, false)
         ) { enabled ->
-            prefs.edit().putBoolean(ShouterState.AGENT_MAINTENANCE_ENABLED, enabled).apply()
+            prefs.edit()
+                .putBoolean(ShouterState.AGENT_MAINTENANCE_ENABLED, enabled)
+                .putLong(
+                    ShouterState.AGENT_MAINTENANCE_GENERATION,
+                    prefs.getLong(ShouterState.AGENT_MAINTENANCE_GENERATION, 0L) + 1L
+                )
+                .commit()
             Toast.makeText(
                 this@MainActivity,
                 if (enabled) "Agent diagnostics and update commands enabled for ChatGPT internal browsers."
