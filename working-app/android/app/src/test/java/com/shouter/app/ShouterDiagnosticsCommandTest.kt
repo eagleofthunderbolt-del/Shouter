@@ -14,6 +14,12 @@ class ShouterDiagnosticsCommandTest {
     }
 
     @Test
+    fun diagnosticsAuditRecognizesTheNewCommand() {
+        val audit = CommandParser.diagnostic("//Shouter-Diagnostics id=550e8400-e29b-41d4-a716-446655440000")
+        assertTrue(audit.startsWith("accepted:DIAGNOSTICS:"))
+    }
+
+    @Test
     fun rejectsDiagnosticsCommandWithMessage() {
         assertNull(CommandParser.parse("//Shouter-Diagnostics id=550e8400-e29b-41d4-a716-446655440000 (include chat text)"))
     }
