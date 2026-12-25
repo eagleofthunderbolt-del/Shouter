@@ -113,19 +113,19 @@ class AccessibilityRootOwnershipTest {
 
     @Test fun sendActivationSentReleasesCallerRoot() {
         val node = FakeNode("target")
-        assertEquals("sent", withOwnedRoot(node, { it.releases++ }) { "sent" })
+        assertSame(ActivationResult.SENT, withOwnedRoot(node, { it.releases++ }) { ActivationResult.SENT })
         assertEquals(1, node.releases)
     }
 
     @Test fun sendActivationFailedReleasesCallerRoot() {
         val node = FakeNode("target")
-        assertEquals("failed", withOwnedRoot(node, { it.releases++ }) { "failed" })
+        assertSame(ActivationResult.FAILED, withOwnedRoot(node, { it.releases++ }) { ActivationResult.FAILED })
         assertEquals(1, node.releases)
     }
 
     @Test fun sendActivationPendingReleasesCallerRoot() {
         val node = FakeNode("target")
-        assertEquals("pending", withOwnedRoot(node, { it.releases++ }) { "pending" })
+        assertSame(ActivationResult.PENDING, withOwnedRoot(node, { it.releases++ }) { ActivationResult.PENDING })
         assertEquals(1, node.releases)
     }
 
