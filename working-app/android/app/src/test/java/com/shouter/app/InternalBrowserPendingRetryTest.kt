@@ -26,9 +26,16 @@ class InternalBrowserPendingRetryTest {
 
     @Test
     fun unreadableWebViewResultRemainsAnExplicitFailure() {
-        for (raw in listOf(null, "null", "undefined", "not-json")) {
+        val cases = listOf(
+            null to "javascript_callback_null",
+            "" to "javascript_callback_blank",
+            "null" to "javascript_returned_null",
+            "undefined" to "javascript_returned_undefined",
+            "not-json" to "javascript_result_not_json_string"
+        )
+        cases.forEach { (raw, expectedReason) ->
             assertEquals(
-                BrowserAutomationEngine.TextEntryResult(false, "javascript_result_unreadable"),
+                BrowserAutomationEngine.TextEntryResult(false, expectedReason),
                 BrowserAutomationEngine.parseTextEntryResult(raw)
             )
         }
