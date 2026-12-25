@@ -187,14 +187,13 @@ internal object BrowserAutomationEngine {
                 const formScope = resolveForm(node);
                 if (formScope) return formScope;
               }
-              const stableIdentity = [
-                node.id, node.getAttribute('name'), node.getAttribute('data-testid')
-              ].filter(Boolean).join(' ').toLowerCase();
               const ariaLabel = (node.getAttribute('aria-label') || '').toLowerCase();
+              // A matching id/testid alone can describe a broad wrapper that
+              // also contains an unrelated sibling Send button. Require an
+              // explicit accessible group relationship for non-form scopes.
               const isComposerContainer =
-                /(^|[-_])(composer|prompt-input|message-input)([-_]|$)/.test(stableIdentity) ||
-                /(?:message|chat)\\s+composer|composer/.test(ariaLabel) ||
-                (node.getAttribute('role') === 'group' && /composer|message/.test(stableIdentity + ' ' + ariaLabel));
+                node.getAttribute('role') === 'group' &&
+                /(?:message|chat)\\s+composer|composer/.test(ariaLabel);
               if (isComposerContainer) {
                 const composers = composerRoots.filter(root => node.contains(root));
                 const sends = sendControls.filter(button => node.contains(button));
