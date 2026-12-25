@@ -121,7 +121,7 @@ internal object AgentMaintenanceCommands {
             } finally {
                 connection.disconnect()
             }
-            val flags = PackageManager.GET_SIGNING_CERTIFICATES
+            val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
             val archive = context.packageManager.getPackageArchiveInfo(temporary.absolutePath, flags)
                 ?: throw IllegalStateException("download_not_valid_apk")
             if (archive.packageName != context.packageName) {
