@@ -420,15 +420,24 @@ internal object BrowserAutomationEngine {
         // bare tokens, and malformed values before asking JSONTokener to decode.
         val encoded = raw?.trim()?.takeIf {
             it.length >= 2 && it.first() == '"' && it.last() == '"'
-        }
-        val result = try {
-            encoded?.let { JSONTokener(it).nextValue() as? String }
+        } ?: return TextEntryResult(
+            false,
+            when (raw?.trim()) {
+                null -> "javascript_callback_null"
+                "" -> "javascript_callback_blank"
+                "null" -> "javascript_returned_null"
+                "undefined" -> "javascript_returned_undefined"
+                else -> "javascript_result_not_json_string"
+            }
+        )
+        val status = try {
+            JSONTokener(encoded).nextValue() as? String
         } catch (_: Exception) { null }
-        val status = result.orEmpty()
+        if (status == null) return TextEntryResult(false, "javascript_result_invalid_json")
         return if (status.startsWith("ok:")) {
             TextEntryResult(true, status.removePrefix("ok:"))
         } else {
-            TextEntryResult(false, status.removePrefix("fail:").ifBlank { "javascript_result_unreadable" })
+            TextEntryResult(false, status.removePrefix("fail:").ifBlank { "javascript_result_empty_status" })
         }
     }
 
@@ -522,7 +531,8 @@ internal object BrowserAutomationEngine {
         val script = """
             (function() {
               const fail = (reason) => 'fail:' + reason;
-              $targetResolution
+              try {
+                $targetResolution
               if (!el) return fail('target_missing_or_stale');
               if (el.disabled || el.getAttribute('aria-disabled') === 'true') return fail('target_disabled');
               if (el.getClientRects().length === 0) return fail('target_not_visible');
@@ -607,6 +617,10 @@ internal object BrowserAutomationEngine {
               return normalize(readEditableText()).includes(normalize(expected))
                 ? 'ok:contenteditable_dom'
                 : fail('contenteditable_verification_failed');
+              } catch (error) {
+                const name = error && error.name ? String(error.name).slice(0, 40) : 'Error';
+                return fail('javascript_exception_' + name);
+              }
             })()
         """.trimIndent()
         webView.evaluateJavascript(script) { raw ->
