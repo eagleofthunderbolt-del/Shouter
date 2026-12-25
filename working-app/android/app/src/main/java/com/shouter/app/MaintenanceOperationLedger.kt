@@ -152,6 +152,19 @@ internal class MaintenanceOperationLedgerCore(
     }
 }
 
+/**
+ * Shared launch seam used by production dispatch and deterministic idempotency tests.
+ * Existing, quarantined, and unavailable claims must never invoke the worker launcher.
+ */
+internal fun claimAndLaunchMaintenanceOperation(
+    claim: () -> MaintenanceOperationClaim,
+    launch: (MaintenanceOperation) -> Unit
+): MaintenanceOperationClaim {
+    val result = claim()
+    if (result is MaintenanceOperationClaim.Claimed) launch(result.operation)
+    return result
+}
+
 /** Process-wide ledger instance. Its first construction quarantines orphan RUNNING entries. */
 internal object MaintenanceOperationLedger {
     private const val PREFS_NAME = "shouter_maintenance_operations"
