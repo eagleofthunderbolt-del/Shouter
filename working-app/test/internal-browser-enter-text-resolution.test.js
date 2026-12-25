@@ -90,7 +90,7 @@ const runResolution = elements => {
   return runner(document, window, location);
 };
 
-const runCompleteInsertion = (composer, elements) => {
+const runCompleteInsertion = (composer, elements, options = {}) => {
   const document = {
     body,
     activeElement: body,
@@ -103,6 +103,7 @@ const runCompleteInsertion = (composer, elements) => {
     }),
     createTextNode: text => ({ textContent: text }),
     execCommand: (_command, _showUi, text) => {
+      if (options.execCommandBehavior) return options.execCommandBehavior(composer, text);
       composer.innerText = text;
       composer.textContent = text;
       return true;
@@ -121,11 +122,24 @@ const runCompleteInsertion = (composer, elements) => {
   const location = { hostname: "chatgpt.com" };
   const InputEvent = class { constructor(type, init) { this.type = type; this.init = init; } };
   const Event = class { constructor(type, init) { this.type = type; this.init = init; } };
+  const textareaPrototype = {};
+  const inputPrototype = {};
+  const nativeSetter = options.nativeValueSetter || (value => value);
+  Object.defineProperty(textareaPrototype, "value", {
+    set(value) { composer.value = nativeSetter(value); }
+  });
+  Object.defineProperty(inputPrototype, "value", {
+    set(value) { composer.value = nativeSetter(value); }
+  });
   const runner = new Function(
     "document", "window", "location", "HTMLTextAreaElement", "HTMLInputElement", "InputEvent", "Event",
     "return " + completeScript + ";"
   );
-  return runner(document, window, location, { prototype: {} }, { prototype: {} }, InputEvent, Event);
+  return runner(
+    document, window, location,
+    { prototype: textareaPrototype }, { prototype: inputPrototype },
+    InputEvent, Event
+  );
 };
 
 test("one visible Ask ChatGPT composer ignores hidden attachment inputs and returns structured result", () => {
@@ -188,4 +202,30 @@ test("complete production insertion script converts thrown focus errors into str
   const result = runCompleteInsertion(composer, [composer]);
   assert.equal(result, "fail:javascript_exception_TypeError|stage=focus|focus=0");
   assert.equal(JSON.parse(JSON.stringify(result)), result);
+});
+
+
+test("contenteditable text with an expected substring plus extra prefix or suffix is rejected", () => {
+  const composer = new ElementFixture("div", {
+    role: "textbox",
+    contenteditable: "true",
+    "aria-label": "Ask ChatGPT"
+  }, body, true);
+  composer.innerText = "prefix wake up test suffix";
+  composer.textContent = composer.innerText;
+  const result = runCompleteInsertion(composer, [composer], {
+    execCommandBehavior: () => true
+  });
+  assert.equal(result, "fail:contenteditable_verification_failed|stage=verification|focus=1");
+});
+
+test("native text control with an expected substring plus extra prefix or suffix is rejected", () => {
+  const composer = new ElementFixture("textarea", {
+    role: "textbox",
+    placeholder: "Message"
+  }, body, true);
+  const result = runCompleteInsertion(composer, [composer], {
+    nativeValueSetter: value => "prefix " + value + " suffix"
+  });
+  assert.equal(result, "fail:native_value_verification_failed|stage=verification|focus=1");
 });
