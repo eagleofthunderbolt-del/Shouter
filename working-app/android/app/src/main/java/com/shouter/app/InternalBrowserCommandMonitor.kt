@@ -774,7 +774,7 @@ internal class InternalBrowserCommandMonitor(
         command: ShouterCommand,
         page: BrowserPageModel,
         message: String,
-        stagedApk: java.io.File?,
+        stagedApk: AgentMaintenanceCommands.StagedApk?,
         operationGeneration: String,
         fence: MaintenanceCallbackFence
     ) {
