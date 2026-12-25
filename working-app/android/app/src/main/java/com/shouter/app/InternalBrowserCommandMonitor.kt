@@ -702,7 +702,7 @@ internal class InternalBrowserCommandMonitor(
             attemptSend(commandId, page.url, completion, pendingSendContextRecovery(commandId))
             return
         }
-        if (pendingUrl != null) clearPendingSend(commandId)
+        if (pendingUrl != null) clearPendingSendForRetry(commandId)
 
         val queuedMessage = queuedActivationMessage()
         if (queuedMessage != null && page.controls.any { control ->
@@ -847,13 +847,13 @@ internal class InternalBrowserCommandMonitor(
                         return@inspect
                     }
                     record("NAVIGATION", "ChatGPT continuation URL changed, but pending text was not verified in exactly one composer; Send blocked · UUID=" + commandId)
-                    clearPendingSend(commandId)
+                    clearPendingSendForRetry(commandId)
                     publishStatus("ChatGPT changed conversations and the pending text could not be verified. No Send was attempted.")
                     completion(false)
                     return@inspect
                 }
                 record("NAVIGATION", "Page URL changed before Send and no recognized ChatGPT continuation transition was confirmed · UUID=" + commandId)
-                clearPendingSend(commandId)
+                clearPendingSendForRetry(commandId)
                 publishStatus("Page changed before Send could be confirmed. Will retry.")
                 completion(false)
                 return@inspect
@@ -875,7 +875,7 @@ internal class InternalBrowserCommandMonitor(
                     "INSERT_VERIFY",
                     "Live composer verification FAILED · $reason · Send not attempted · UUID=$commandId URL=${safeUrl(refreshed.url)}"
                 )
-                clearPendingSend(commandId)
+                clearPendingSendForRetry(commandId)
                 publishStatus("Activation text was not present in the live composer. Retrying insertion; Send was not attempted.")
                 completion(false)
                 return@inspect
@@ -1233,6 +1233,15 @@ internal class InternalBrowserCommandMonitor(
         if (!preserveLegacyReinserted) {
             prefs.edit().remove(internalBrowserProfileStateKey(PENDING_SEND_LEGACY_REINSERTED_PREFIX, browserId) + id).apply()
         }
+    }
+
+    private fun clearPendingSendForRetry(id: String) {
+        val preserveLegacyState = pendingSendLegacyReinserted(id)
+        clearPendingSend(
+            id,
+            preserveLegacyReinserted = preserveLegacyState,
+            preserveLegacyText = preserveLegacyState
+        )
     }
 
     private fun retryAfter(id: String): Long = maxOf(
