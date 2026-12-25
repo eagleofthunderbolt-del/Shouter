@@ -76,10 +76,11 @@ internal fun internalBrowserShouldReinsertLegacyPendingSend(
     composerTextPresent: Boolean,
     composerHasUnexpectedText: Boolean,
     composerAmbiguous: Boolean,
-    sameConversation: Boolean
+    sameConversation: Boolean,
+    composerExplicitlyEmpty: Boolean
 ): Boolean =
     !insertionVerified && !alreadyReinserted && !contextRecovery && sameConversation &&
-        !transcriptFound && !composerTextPresent &&
+        !transcriptFound && composerExplicitlyEmpty && !composerTextPresent &&
         !composerHasUnexpectedText && !composerAmbiguous
 
 /**
@@ -969,7 +970,8 @@ internal class InternalBrowserCommandMonitor(
                     composerTextPresent = composerTextPresent,
                     composerHasUnexpectedText = composerHasUnexpectedText,
                     composerAmbiguous = composerCandidates.size > 1,
-                    sameConversation = page.url == expectedUrl
+                    sameConversation = page.url == expectedUrl,
+                    composerExplicitlyEmpty = composerCandidates.size == 1 && composer?.value?.isBlank() == true
                 )
                 if (reinsertLegacy) {
                     markPendingSendLegacyReinserted(commandId)
