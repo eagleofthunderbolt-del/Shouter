@@ -676,12 +676,83 @@ internal class InternalBrowserCommandMonitor(
                 notifyOwnerOnce(command.id, command.message.orEmpty())
                 activateComposer(commandId = command.id, page = page) { succeeded -> finishAttempt(command.id, succeeded) }
             }
+            CommandType.MAINTENANCE_DIAGNOSTICS -> executeMaintenanceCommand(command, page, MaintenanceKind.DIAGNOSTICS)
+            CommandType.MAINTENANCE_UPDATE_CHECK -> executeMaintenanceCommand(command, page, MaintenanceKind.UPDATE_CHECK)
+            CommandType.MAINTENANCE_UPDATE_STAGE -> executeMaintenanceCommand(command, page, MaintenanceKind.UPDATE_STAGE)
             CommandType.NOTIFY_OWNER -> {
                 notifyOwnerOnce(command.id, command.message.orEmpty())
                 prefs.edit().putBoolean(ShouterState.SHOUTER_ENABLED, false).apply()
                 finishAttempt(command.id, true)
                 publishStatus("Owner notified. Shouter automation is OFF.")
                 stop()
+            }
+        }
+    }
+
+
+    private enum class MaintenanceKind { DIAGNOSTICS, UPDATE_CHECK, UPDATE_STAGE }
+
+    /**
+     * Maintenance work is deliberately isolated from ordinary activation commands.
+     * Network work runs off the WebView thread; its bounded result is sent back through
+     * the same verified composer/send path used by normal commands.
+     */
+    private fun executeMaintenanceCommand(
+        command: ShouterCommand,
+        page: BrowserPageModel,
+        kind: MaintenanceKind
+    ) {
+        record("MAINTENANCE", "UUID=${command.id} · kind=$kind · state=started · profile=$browserId")
+        if (kind == MaintenanceKind.DIAGNOSTICS) {
+            val report = AgentMaintenanceCommands.buildDiagnostics(context, browserId)
+            sendMaintenanceResult(command, page, report, null)
+            return
+        }
+        Thread({
+            val result = try {
+                when (kind) {
+                    MaintenanceKind.UPDATE_CHECK -> AgentMaintenanceCommands.checkForUpdate(context)
+                    MaintenanceKind.UPDATE_STAGE -> AgentMaintenanceCommands.downloadAndStageUpdate(context)
+                    MaintenanceKind.DIAGNOSTICS -> error("Diagnostics must run on the monitor thread")
+                }
+            } catch (error: Exception) {
+                AgentMaintenanceCommands.MaintenanceResult(
+                    "SHOUTER MAINTENANCE RESULT\nstatus=ERROR\ncode=${error.javaClass.simpleName}\nNo install action was started."
+                )
+            }
+            handler.post {
+                if (!active) {
+                    record("MAINTENANCE", "UUID=${command.id} · state=result_ready_but_monitor_stopped")
+                    return@post
+                }
+                sendMaintenanceResult(command, page, result.message, result.stagedApk)
+            }
+        }, "Shouter-Maintenance-${command.id.take(8)}").start()
+    }
+
+    private fun sendMaintenanceResult(
+        command: ShouterCommand,
+        page: BrowserPageModel,
+        message: String,
+        stagedApk: java.io.File?
+    ) {
+        activateComposer(
+            commandId = command.id,
+            page = page,
+            activationTextOverride = message
+        ) { succeeded ->
+            finishAttempt(command.id, succeeded)
+            if (succeeded && stagedApk != null) {
+                val installerResult = AgentMaintenanceCommands.openInstaller(context, stagedApk)
+                record(
+                    "MAINTENANCE",
+                    "UUID=${command.id} · state=installer_flow_requested · result=$installerResult"
+                )
+            } else {
+                record(
+                    "MAINTENANCE",
+                    "UUID=${command.id} · state=result_send_${if (succeeded) "confirmed" else "not_confirmed"} · installer_started=false"
+                )
             }
         }
     }
