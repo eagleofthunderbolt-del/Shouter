@@ -305,7 +305,7 @@ class ShouterAccessibilityService : AccessibilityService() {
 
         when (command.type) {
             CommandType.DIAGNOSTICS -> {
-                DiscordDiagnostics.send(this, command.id) { result ->
+                DiscordDiagnostics.send(this, command.id, onQueued = {}) { result ->
                     val sent = result == DiagnosticDelivery.SENT
                     val message = if (sent) "Diagnostics sent to Discord." else
                         "Diagnostics saved locally. Configure or check the Discord webhook in Shouter."
