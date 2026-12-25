@@ -27,7 +27,8 @@ internal data class BrowserControl(
     val tagName: String = tag,
     val inputType: String = type,
     val contenteditableAttribute: String = "",
-    val composerRootSelector: String = ""
+    val composerRootSelector: String = "",
+    val submissionScopeSelector: String = ""
 )
 
 internal data class BrowserPageModel(
@@ -106,6 +107,57 @@ internal object BrowserAutomationEngine {
             }
             return false;
           };
+          const logicalComposerRoot = (candidate) => {
+            if (candidate.tagName === 'INPUT' || candidate.tagName === 'TEXTAREA') return candidate;
+            let root = candidate;
+            let ancestor = candidate.parentElement;
+            while (ancestor && ancestor !== document.body) {
+              if (ancestor.matches('[contenteditable="true"],[contenteditable="plaintext-only"],[role="textbox"]')) root = ancestor;
+              ancestor = ancestor.parentElement;
+            }
+            return root;
+          };
+          const stableComposerIdentity = (candidate) => {
+            const fields = [candidate.getAttribute('aria-label'), candidate.getAttribute('placeholder'),
+              candidate.getAttribute('title'), candidate.id, candidate.getAttribute('name'),
+              candidate.getAttribute('data-testid')].filter(Boolean).join(' ').toLowerCase();
+            const identifiers = [candidate.id, candidate.getAttribute('name'), candidate.getAttribute('data-testid')]
+              .filter(Boolean).join(' ').toLowerCase();
+            const tag = candidate.tagName;
+            const inputType = (candidate.getAttribute('type') || '').toLowerCase();
+            const contenteditable = (candidate.getAttribute('contenteditable') || '').toLowerCase();
+            const role = (candidate.getAttribute('role') || '').toLowerCase();
+            const supportedEditable = contenteditable === 'true' || contenteditable === 'plaintext-only' ||
+              candidate.isContentEditable || role === 'textbox' || tag === 'TEXTAREA' ||
+              (tag === 'INPUT' && (!inputType || inputType === 'text'));
+            if (!supportedEditable || role === 'searchbox' || (tag === 'INPUT' && inputType === 'search')) return false;
+            if (/(^|[^a-z0-9])search([^a-z0-9]|$)/.test(fields)) return false;
+            return /(^|[^a-z0-9])(message|prompt|reply|ask|chat)([^a-z0-9]|$)/.test(fields) ||
+              /(^|[-_])(composer|chat-input|message-input|prompt-input)([-_]|$)/.test(identifiers);
+          };
+          const composerRoots = Array.from(document.querySelectorAll(
+            'textarea,input,[contenteditable="true"],[contenteditable="plaintext-only"],[role="textbox"]'
+          )).map(logicalComposerRoot).filter((root, index, roots) =>
+            visible(root) && stableComposerIdentity(root) && roots.indexOf(root) === index);
+          const sendControls = Array.from(document.querySelectorAll('button,[role="button"]')).filter(button => {
+            if (!visible(button) || button.disabled || button.getAttribute('aria-disabled') === 'true') return false;
+            const label = normalizedControlLabel(button);
+            return ['send', 'send message', 'send prompt', 'submit'].includes(label) ||
+              (button.getAttribute('type') || '').toLowerCase() === 'submit';
+          });
+          // Associate a composer and its Send control only when their nearest
+          // common ancestor contains exactly one of each. Page-wide uniqueness
+          // and vertical proximity are deliberately insufficient.
+          const submissionScopeFor = (target) => {
+            let node = target;
+            while (node && node !== document.body) {
+              const composers = composerRoots.filter(root => node.contains(root));
+              const sends = sendControls.filter(button => node.contains(button));
+              if (composers.length === 1 && sends.length === 1) return selectorFor(node);
+              node = node.parentElement;
+            }
+            return '';
+          };
           const prioritized = candidates.filter(isNewChatCandidate);
           const prioritizedSet = new Set(prioritized);
           const ordered = prioritized.concat(candidates.filter(el => !prioritizedSet.has(el)));
@@ -137,6 +189,7 @@ internal object BrowserAutomationEngine {
               inputType: identity.getAttribute('type') || '',
               contenteditableAttribute: identity.getAttribute('contenteditable') || '',
               composerRootSelector: editable ? selectorFor(composerRoot) : '',
+              submissionScopeSelector: submissionScopeFor(identity),
               // Human-facing label is retained for diagnostics and button matching only.
               label: [el.getAttribute('aria-label'), el.getAttribute('title'),
                 el.innerText, el.value, el.textContent, el.getAttribute('data-testid')]
@@ -514,6 +567,7 @@ internal object BrowserAutomationEngine {
                             inputType = item.optString("inputType", item.optString("type")),
                             contenteditableAttribute = item.optString("contenteditableAttribute"),
                             composerRootSelector = item.optString("composerRootSelector"),
+                            submissionScopeSelector = item.optString("submissionScopeSelector"),
                             placeholder = item.optString("placeholder"),
                             value = item.optString("value"),
                             type = item.optString("type"),
