@@ -43,7 +43,8 @@ internal data class BrowserPageModel(
     val contextDebug: String,
     val documentReadyState: String,
     val pageBusy: Boolean,
-    val composerAudit: String
+    val composerAudit: String,
+    val documentIdentity: String = ""
 )
 
 /**
@@ -56,6 +57,22 @@ internal data class BrowserPageModel(
 internal object BrowserAutomationEngine {
     private val snapshotScript = """
         (function() {
+          const documentIdentity = (() => {
+            const key = '__shouterDocumentIdentity';
+            if (!Object.prototype.hasOwnProperty.call(window, key)) {
+              const bytes = new Uint8Array(16);
+              if (window.crypto && window.crypto.getRandomValues) {
+                window.crypto.getRandomValues(bytes);
+              } else {
+                for (let index = 0; index < bytes.length; index++) bytes[index] = Math.floor(Math.random() * 256);
+              }
+              Object.defineProperty(window, key, {
+                value: Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join(''),
+                configurable: false, enumerable: false, writable: false
+              });
+            }
+            return window[key];
+          })();
           const visible = (el) => {
             if (!el || !el.isConnected) return false;
             const style = window.getComputedStyle(el);
@@ -363,7 +380,8 @@ internal object BrowserAutomationEngine {
             contextDebug: contextDebug,
             documentReadyState: documentReadyState,
             pageBusy: pageBusy,
-            composerAudit: composerAudit
+            composerAudit: composerAudit,
+            documentIdentity: documentIdentity
           });
         })()
     """.trimIndent()
@@ -388,11 +406,16 @@ internal object BrowserAutomationEngine {
             }
             val contextAction = contextActions.singleOrNull()
             if (contextAction == null) callback(false)
-            else click(webView, contextAction.selector, callback)
+            else click(webView, contextAction.selector, callback = callback)
         }
     }
 
-    fun click(webView: WebView, selector: String, callback: (Boolean) -> Unit) {
+    fun click(
+        webView: WebView,
+        selector: String,
+        expectedDocumentIdentity: String? = null,
+        callback: (Boolean) -> Unit
+    ) {
         val quoted = JSONObject.quote(selector)
         val script = """
             (function() {
@@ -410,7 +433,13 @@ internal object BrowserAutomationEngine {
               return true;
             })()
         """.trimIndent()
-        webView.evaluateJavascript(script) { callback(it == "true") }
+        val guardedScript = expectedDocumentIdentity?.let { expected ->
+            script.replace(
+                "const matches = Array.from(document.querySelectorAll($quoted));",
+                "if (window.__shouterDocumentIdentity !== ${JSONObject.quote(expected)}) return false;\nconst matches = Array.from(document.querySelectorAll($quoted));"
+            )
+        } ?: script
+        webView.evaluateJavascript(guardedScript) { callback(it == "true") }
     }
 
     data class TextEntryResult(
@@ -459,6 +488,7 @@ internal object BrowserAutomationEngine {
         selector: String,
         value: String,
         preferVisibleMatch: Boolean = false,
+        expectedDocumentIdentity: String? = null,
         callback: (TextEntryResult) -> Unit
     ) {
         val quotedSelector = JSONObject.quote(selector)
@@ -647,7 +677,13 @@ internal object BrowserAutomationEngine {
               }
             })()
         """.trimIndent()
-        webView.evaluateJavascript(script) { raw ->
+        val guardedScript = expectedDocumentIdentity?.let { expected ->
+            script.replace(
+                "const expected = $quotedValue;",
+                "if (window.__shouterDocumentIdentity !== ${JSONObject.quote(expected)}) return fail('document_identity_mismatch');\nconst expected = $quotedValue;"
+            )
+        } ?: script
+        webView.evaluateJavascript(guardedScript) { raw ->
             callback(parseTextEntryResult(raw))
         }
     }
@@ -707,7 +743,8 @@ internal object BrowserAutomationEngine {
                 contextDebug = root.optString("contextDebug"),
                 documentReadyState = root.optString("documentReadyState", "unknown"),
                 pageBusy = root.optBoolean("pageBusy", false),
-                composerAudit = root.optString("composerAudit")
+                composerAudit = root.optString("composerAudit"),
+                documentIdentity = root.optString("documentIdentity")
             )
         } catch (_: Exception) {
             null

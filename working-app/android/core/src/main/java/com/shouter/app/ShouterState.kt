@@ -18,4 +18,6 @@ object ShouterState {
     const val COMMAND_COUNT = "command_count"
     const val LAST_ACTION = "last_action"
     const val UI_INSPECTION_PREFIX = "ui_inspection_"
+    const val AGENT_MAINTENANCE_ENABLED = "agent_maintenance_enabled"
+    const val AGENT_MAINTENANCE_GENERATION = "agent_maintenance_generation"
 }

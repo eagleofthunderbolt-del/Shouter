@@ -6,8 +6,9 @@ plugins {
 val releaseStoreFile = System.getenv("SHOUTER_KEYSTORE_FILE")
 val releaseStorePassword = System.getenv("SHOUTER_KEYSTORE_PASSWORD")
 val releaseKeyAlias = System.getenv("SHOUTER_KEY_ALIAS")
-val shouterVersionName = System.getenv("SHOUTER_VERSION_NAME") ?: "1.1.4"
-val shouterVersionCode = System.getenv("SHOUTER_VERSION_CODE")?.toIntOrNull() ?: 1000014
+val shouterVersionName = System.getenv("SHOUTER_VERSION_NAME") ?: "1.1.5"
+val shouterVersionCode = System.getenv("SHOUTER_VERSION_CODE")?.toIntOrNull() ?: 1000015
+val shouterSourceCommit = System.getenv("GITHUB_SHA") ?: "local"
 
 val releaseKeyPassword = System.getenv("SHOUTER_KEY_PASSWORD")
     ?.takeIf { it.isNotBlank() }
@@ -19,6 +20,10 @@ android {
 
     buildFeatures {
         buildConfig = true
+    }
+
+    defaultConfig {
+        buildConfigField("String", "SOURCE_COMMIT", "\"$shouterSourceCommit\"")
     }
 
     defaultConfig {
