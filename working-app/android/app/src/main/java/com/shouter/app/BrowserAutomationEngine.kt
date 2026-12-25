@@ -242,17 +242,6 @@ internal object BrowserAutomationEngine {
               inContextPanel: contextPanelFor(el)
             };
           });
-          // Ignore unrelated busy regions (for example, hidden stale conversation
-          // panes). Recovery waits only when the active visible composer or one of
-          // its containing/contained regions is marked busy.
-          const busyComposerRoots = composerRoots.filter(root => {
-            let node = root;
-            while (node && node !== document.body) {
-              if (node.getAttribute('aria-busy') === 'true' && visible(node)) return true;
-              node = node.parentElement;
-            }
-            return Array.from(root.querySelectorAll('[aria-busy="true"]')).some(visible);
-          });
           // Capture composer candidates independently of the visible-control list.
           // Hidden and zero-sized candidates matter when a conversation is still rendering.
           const composerAudit = (() => {
@@ -280,11 +269,12 @@ internal object BrowserAutomationEngine {
               'document_visibility=' + document.visibilityState,
               'aria_busy_count=' + document.querySelectorAll('[aria-busy="true"]').length,
               'visible_aria_busy_count=' + Array.from(document.querySelectorAll('[aria-busy="true"]')).filter(visible).length,
-              'composer_busy_count=' + busyComposerRoots.length,
               ...rows].join('\n').slice(0, 3600);
           })();
           const documentReadyState = document.readyState || 'unknown';
-          const pageBusy = document.readyState !== 'complete' || busyComposerRoots.length > 0;
+          // Diagnostic only. Composer readiness, not page-wide activity, gates insertion.
+          const pageBusy = document.readyState !== 'complete' ||
+            document.querySelectorAll('[aria-busy="true"]').length > 0;
           // Capture evidence around the actual context-limit notice. This is
           // diagnostic-only: it never clicks or changes page elements.
           const fullBodyText = document.body && document.body.innerText || '';
