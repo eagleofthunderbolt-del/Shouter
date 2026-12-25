@@ -271,6 +271,43 @@ class MainActivity : Activity() {
             "Quick tools",
             "Useful actions for testing and keeping Shouter up to date."
         )
+        toolsCard.addView(makeText("Discord diagnostics destination", 16f, uiTextColor, true))
+        addSpace(toolsCard, 4)
+        toolsCard.addView(makeText(
+            "Paste a Discord channel webhook once. Shouter stores it encrypted and only uploads diagnostics after an explicit command.",
+            14f,
+            uiMutedColor
+        ))
+        addSpace(toolsCard, 8)
+        val discordWebhookInput = EditText(this).apply {
+            hint = "https://discord.com/api/webhooks/…"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+            textSize = 14f
+            setTextColor(uiTextColor)
+            setHintTextColor(uiMutedColor)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = roundedDrawable(uiInputColor, 14f, uiBorderColor)
+        }
+        toolsCard.addView(
+            discordWebhookInput,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        addAction(toolsCard, makeButton("Save Discord webhook", true) {
+            try {
+                DiscordDiagnostics.saveWebhookUrl(this@MainActivity, discordWebhookInput.text.toString())
+                discordWebhookInput.text.clear()
+                Toast.makeText(this@MainActivity, "Discord webhook saved encrypted on this device.", Toast.LENGTH_LONG).show()
+                DiscordDiagnostics.retryPending(this@MainActivity)
+            } catch (error: Exception) {
+                Toast.makeText(this@MainActivity, error.message ?: "Invalid Discord webhook.", Toast.LENGTH_LONG).show()
+            }
+        })
+        addSpace(toolsCard, 8)
         addAction(
             toolsCard,
             makeButton("Open browser workspace", true) {
@@ -713,6 +750,7 @@ class MainActivity : Activity() {
         super.onResume()
         ShouterKeepAliveService.sync(this)
         renderStatus()
+        DiscordDiagnostics.retryPending(this)
         handler.removeCallbacks(refresh)
         handler.post(refresh)
     }
