@@ -71,7 +71,7 @@ test("nested composer boundary cannot borrow an outer sibling Send", () => {
 });
 
 test("nearest composer boundary without its own Send does not climb to broad wrapper", () => {
-  const outer = node("div", { role: "group", "aria-label": "Chat composer" }, body);
+  const outer = node("div", { id: "outer-composer", role: "group", "aria-label": "Chat composer" }, body);
   const inner = node("div", { role: "group", "aria-label": "Message composer" }, outer);
   const composer = node("textarea", {}, inner);
   const outerSend = node("button", { "aria-label": "Send" }, outer);
