@@ -438,7 +438,8 @@ class InternalBrowserPendingRetryTest {
                 transcriptFound = false,
                 composerTextPresent = false,
                 composerHasUnexpectedText = false,
-                composerAmbiguous = false
+                composerAmbiguous = false,
+                sameConversation = true
             )
         )
         assertFalse(
@@ -449,7 +450,8 @@ class InternalBrowserPendingRetryTest {
                 transcriptFound = false,
                 composerTextPresent = false,
                 composerHasUnexpectedText = false,
-                composerAmbiguous = false
+                composerAmbiguous = false,
+                sameConversation = true
             )
         )
         assertFalse(
@@ -460,7 +462,8 @@ class InternalBrowserPendingRetryTest {
                 transcriptFound = false,
                 composerTextPresent = false,
                 composerHasUnexpectedText = false,
-                composerAmbiguous = false
+                composerAmbiguous = false,
+                sameConversation = true
             )
         )
         assertFalse(
@@ -471,7 +474,8 @@ class InternalBrowserPendingRetryTest {
                 transcriptFound = false,
                 composerTextPresent = false,
                 composerHasUnexpectedText = false,
-                composerAmbiguous = false
+                composerAmbiguous = false,
+                sameConversation = true
             )
         )
         assertFalse(
@@ -482,7 +486,8 @@ class InternalBrowserPendingRetryTest {
                 transcriptFound = true,
                 composerTextPresent = false,
                 composerHasUnexpectedText = false,
-                composerAmbiguous = false
+                composerAmbiguous = false,
+                sameConversation = true
             )
         )
         assertFalse(
@@ -493,7 +498,8 @@ class InternalBrowserPendingRetryTest {
                 transcriptFound = false,
                 composerTextPresent = true,
                 composerHasUnexpectedText = false,
-                composerAmbiguous = false
+                composerAmbiguous = false,
+                sameConversation = true
             )
         )
         assertFalse(
