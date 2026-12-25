@@ -28,6 +28,12 @@ class MaintenanceCallbackFenceTest {
         assertFalse(maintenanceCallbackIsAuthorized(fence, authorizedState().copy(
             documentIdentity = "replacement-document"
         )))
+        assertFalse(maintenanceCallbackIsAuthorized(fence, authorizedState().copy(
+            activeCommandUuid = "different-command"
+        )))
+        assertFalse(maintenanceCallbackIsAuthorized(fence, authorizedState().copy(
+            profileId = "different-profile"
+        )))
     }
 
     @Test
@@ -46,7 +52,10 @@ class MaintenanceCallbackFenceTest {
     fun revocationBetweenResultSubmissionAndInstallerCheckBlocksInstaller() {
         val fence = expectedFence()
         val beforeResultSubmission = authorizedState()
-        val afterResultSubmissionButBeforeInstaller = authorizedState().copy(ownerEnabled = false)
+        val afterResultSubmissionButBeforeInstaller = authorizedState().copy(
+            ownerEnabled = false,
+            ownerAuthorizationGeneration = fence.ownerAuthorizationGeneration + 1L
+        )
 
         assertTrue(maintenanceCallbackIsAuthorized(fence, beforeResultSubmission))
         assertFalse(maintenanceCallbackIsAuthorized(fence, afterResultSubmissionButBeforeInstaller))
