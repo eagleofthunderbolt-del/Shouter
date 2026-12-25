@@ -136,7 +136,8 @@ class InternalBrowserPendingRetryTest {
         role: String = "textbox",
         type: String = "",
         contenteditable: String = "true",
-        value: String = "Wake up and read"
+        value: String = "Wake up and read",
+        submissionScope: String = ""
     ) = BrowserControl(
         tag = tag,
         role = role,
@@ -158,7 +159,8 @@ class InternalBrowserPendingRetryTest {
         tagName = tag,
         inputType = type,
         contenteditableAttribute = contenteditable,
-        composerRootSelector = rootSelector
+        composerRootSelector = rootSelector,
+        submissionScopeSelector = submissionScope
     )
 
     @Test
@@ -282,6 +284,78 @@ class InternalBrowserPendingRetryTest {
             contenteditable = ""
         )
         assertEquals(null, resolveChatGPTComposer(listOf(submit)))
+    }
+
+    private fun sendControl(
+        selector: String,
+        submissionScope: String,
+        label: String = "Send",
+        enabled: Boolean = true
+    ) = BrowserControl(
+        tag = "button",
+        role = "button",
+        label = label,
+        placeholder = "",
+        value = "",
+        type = "",
+        selector = selector,
+        enabled = enabled,
+        editable = false,
+        contentEditable = false,
+        href = "",
+        top = 0.0,
+        inContextPanel = false,
+        tagName = "BUTTON",
+        submissionScopeSelector = submissionScope
+    )
+
+    @Test
+    fun pairsSendOnlyWithUniqueComposerInSameSubmissionScope() {
+        val composer = composerControl(
+            selector = "#composer",
+            ariaLabel = "Message",
+            submissionScope = "#composer-form"
+        )
+        val send = sendControl("#send", "#composer-form")
+        val pair = resolveBrowserSubmissionPair(listOf(composer, send))
+        assertSame(composer, pair?.composer)
+        assertSame(send, pair?.send)
+    }
+
+    @Test
+    fun rejectsPageGlobalSendWithoutComposerSubmissionScope() {
+        val composer = composerControl(selector = "#composer", ariaLabel = "Message", submissionScope = "#form")
+        val globalSend = sendControl("#global-send", "")
+        assertEquals(null, resolveBrowserSubmissionPair(listOf(composer, globalSend)))
+    }
+
+    @Test
+    fun rejectsMultipleSendControlsInSameSubmissionScope() {
+        val composer = composerControl(selector = "#composer", ariaLabel = "Message", submissionScope = "#form")
+        val first = sendControl("#send-one", "#form")
+        val second = sendControl("#send-two", "#form")
+        assertEquals(null, resolveBrowserSubmissionPair(listOf(composer, first, second)))
+    }
+
+    @Test
+    fun rejectsMultipleComposersInOneSubmissionScope() {
+        val firstComposer = composerControl(
+            selector = "#composer-one", ariaLabel = "Message",
+            dataTestId = "composer-one", submissionScope = "#form"
+        )
+        val secondComposer = composerControl(
+            selector = "#composer-two", ariaLabel = "Message",
+            dataTestId = "composer-two", submissionScope = "#form"
+        )
+        val send = sendControl("#send", "#form")
+        assertEquals(null, resolveBrowserSubmissionPair(listOf(firstComposer, secondComposer, send)))
+    }
+
+    @Test
+    fun rejectsDisabledSendControl() {
+        val composer = composerControl(selector = "#composer", ariaLabel = "Message", submissionScope = "#form")
+        val send = sendControl("#send", "#form", enabled = false)
+        assertEquals(null, resolveBrowserSubmissionPair(listOf(composer, send)))
     }
 
 }
