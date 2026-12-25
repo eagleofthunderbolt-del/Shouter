@@ -50,7 +50,7 @@ internal fun internalBrowserPendingSendRetryDue(
  * Diagnostic labels and live text/value are deliberately excluded from identity.
  * Nested editable descendants collapse to their recorded logical root; ambiguity fails closed.
  */
-internal fun resolveChatGPTComposer(controls: List<BrowserControl>): BrowserControl? {
+internal fun resolveBrowserComposerCandidates(controls: List<BrowserControl>): List<BrowserControl> {
     val logicalCandidates = controls.filter { control ->
         if (!control.enabled || !control.editable) return@filter false
         val tag = control.tagName.ifBlank { control.tag }.uppercase()
@@ -63,7 +63,7 @@ internal fun resolveChatGPTComposer(controls: List<BrowserControl>): BrowserCont
             control.id, control.name, control.dataTestId
         ).filter(String::isNotBlank).joinToString(" ").lowercase()
         if (identityFields.contains("search")) return@filter false
-        val semanticIdentity = Regex("(^|[^a-z0-9])(message|prompt|reply|ask)([^a-z0-9]|$)")
+        val semanticIdentity = Regex("(^|[^a-z0-9])(message|prompt|reply|ask|chat)([^a-z0-9]|$)")
             .containsMatchIn(identityFields)
         val stableIdentifier = listOf(control.id, control.name, control.dataTestId)
             .filter(String::isNotBlank).joinToString(" ").lowercase()
@@ -71,10 +71,11 @@ internal fun resolveChatGPTComposer(controls: List<BrowserControl>): BrowserCont
             .containsMatchIn(stableIdentifier)
         semanticIdentity || hostIdentity
     }
-    return logicalCandidates
-        .distinctBy { it.composerRootSelector.ifBlank { it.selector } }
-        .singleOrNull()
+    return logicalCandidates.distinctBy { it.composerRootSelector.ifBlank { it.selector } }
 }
+
+internal fun resolveChatGPTComposer(controls: List<BrowserControl>): BrowserControl? =
+    resolveBrowserComposerCandidates(controls).singleOrNull()
 
 private fun isChatGPTUrl(url: String): Boolean = try {
     val host = android.net.Uri.parse(url).host.orEmpty()
@@ -376,14 +377,7 @@ internal class InternalBrowserCommandMonitor(
                                 contextRecoveryOriginUrl = ""
                                 lastRecoveryReadinessLogged = ""
                             } else {
-                                val composerCount = page.controls.count { control ->
-                                    control.enabled && control.editable &&
-                                        (control.label + " " + control.placeholder).lowercase().let { description ->
-                                            description.contains("message") || description.contains("prompt") ||
-                                                description.contains("chat") || description.contains("reply") ||
-                                                description.contains("ask")
-                                        }
-                                }
+                                val composerCount = resolveBrowserComposerCandidates(page.controls).size
                                 val readiness = "documentReady=${page.documentReadyState} pageBusy=${page.pageBusy} visibleComposerCandidates=$composerCount"
                                 when {
                                     isHandled(pending.id) && contextReplayStarted(pending.id) -> {
@@ -644,16 +638,7 @@ internal class InternalBrowserCommandMonitor(
             ShouterState.ACTIVATION_TEXT,
             ShouterState.DEFAULT_ACTIVATION_TEXT
         ).orEmpty()
-        val composerCandidates = if (isChatGPTUrl(page.url)) {
-            listOfNotNull(resolveChatGPTComposer(page.controls))
-        } else {
-            page.controls.filter { control ->
-                if (!control.enabled || !control.editable) return@filter false
-                val description = (control.label + " " + control.placeholder).lowercase()
-                description.contains("message") || description.contains("prompt") ||
-                    description.contains("chat") || description.contains("reply") || description.contains("ask")
-            }
-        }
+        val composerCandidates = resolveBrowserComposerCandidates(page.controls)
         val candidateSummary = composerCandidates.take(8).joinToString(" || ") { control ->
             "tag=${control.tag} role=${control.role} label=${control.label.take(90)} placeholder=${control.placeholder.take(90)} enabled=${control.enabled} selector=${control.selector.take(140)}"
         }.ifBlank { "none" }
@@ -768,7 +753,7 @@ internal class InternalBrowserCommandMonitor(
                     isChatGPTContinuationUrlTransition(expectedUrl, refreshed.url)) {
                     val expectedText = pendingSendText(commandId).orEmpty()
                     val normalizeText = { value: String -> value.lowercase().replace(Regex("\\s+"), " ").trim() }
-                    val composer = resolveChatGPTComposer(refreshed.controls)
+                    val composer = resolveBrowserComposerCandidates(refreshed.controls).singleOrNull()
                     val textStillInComposer = composer != null &&
                         normalizeText(composer.value) == normalizeText(expectedText)
                     if (textStillInComposer) {
@@ -796,21 +781,13 @@ internal class InternalBrowserCommandMonitor(
             // If a framework rejected the synthetic edit, retry insertion instead
             // of dispatching Send against an empty composer.
             val expectedComposerText = pendingSendText(commandId).orEmpty()
-            val liveComposerValues = if (isChatGPTUrl(refreshed.url)) {
-                listOfNotNull(resolveChatGPTComposer(refreshed.controls)?.value)
-            } else {
-                refreshed.controls.filter { control ->
-                    if (!control.enabled || !control.editable) return@filter false
-                    val description = (control.label + " " + control.placeholder).lowercase()
-                    description.contains("message") || description.contains("prompt") ||
-                        description.contains("chat") || description.contains("reply") || description.contains("ask")
-                }.map { it.value }
-            }
+            val liveComposerCandidates = resolveBrowserComposerCandidates(refreshed.controls)
+            val liveComposerValues = liveComposerCandidates.map { it.value }
             if (!internalBrowserComposerTextVerified(liveComposerValues, expectedComposerText)) {
                 val reason = when {
-                    liveComposerValues.isEmpty() -> "no editable composer in refreshed page"
-                    liveComposerValues.size > 1 -> "ambiguous editable composers (${liveComposerValues.size})"
-                    else -> "expected activation text absent from live composer"
+                    liveComposerCandidates.isEmpty() -> "no stable-identity composer in refreshed page"
+                    liveComposerCandidates.size > 1 -> "ambiguous logical composers (${liveComposerCandidates.size})"
+                    else -> "expected activation text absent from the identified composer"
                 }
                 record(
                     "INSERT_VERIFY",
@@ -893,13 +870,7 @@ internal class InternalBrowserCommandMonitor(
             }
             val normalize = { value: String -> value.lowercase().replace(Regex("\\s+"), " ").trim() }
             val submittedInTranscript = normalize(page.visibleText).contains(normalize(expectedText))
-            val composerCandidates = page.controls.filter { control ->
-                control.enabled && control.editable &&
-                    (control.label + " " + control.placeholder).lowercase().let { description ->
-                        description.contains("message") || description.contains("prompt") ||
-                            description.contains("chat") || description.contains("reply") || description.contains("ask")
-                    }
-            }
+            val composerCandidates = resolveBrowserComposerCandidates(page.controls)
             val composerCleared = composerCandidates.size == 1 && composerCandidates.single().value.isBlank()
             if (submittedInTranscript && composerCleared) {
                 rememberContextReplayText(commandId, expectedText)
