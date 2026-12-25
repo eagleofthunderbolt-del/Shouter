@@ -359,4 +359,11 @@ class InternalBrowserPendingRetryTest {
         assertEquals(null, resolveBrowserSubmissionPair(listOf(composer, send)))
     }
 
+    @Test
+    fun rejectsStopControlEvenIfItSharesSendIdentityAndScope() {
+        val composer = composerControl(selector = "#composer", ariaLabel = "Message", submissionScope = "#form")
+        val stop = sendControl("#send", "#form", label = "Stop generating").copy(isSendControl = false)
+        assertEquals(null, resolveBrowserSubmissionPair(listOf(composer, stop)))
+    }
+
 }
