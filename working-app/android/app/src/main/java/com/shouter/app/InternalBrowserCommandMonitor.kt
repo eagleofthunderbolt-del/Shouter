@@ -30,6 +30,13 @@ internal fun internalBrowserPollIntervalMs(idlePollStreak: Int, backgrounded: Bo
  * longer present in the page snapshot. Do not retry while another attempt is
  * active, after confirmation, or before its backoff expires.
  */
+internal fun internalBrowserCommandRetryDue(
+    handled: Boolean,
+    inFlight: Boolean,
+    retryAtMs: Long,
+    nowMs: Long
+): Boolean = !handled && !inFlight && retryAtMs <= nowMs
+
 internal fun internalBrowserPendingSendRetryDue(
     hasPendingSend: Boolean,
     handled: Boolean,
@@ -419,7 +426,7 @@ internal class InternalBrowserCommandMonitor(
                             )
                         }
                         val command = retryablePendingSend ?: queuedContextCommands.firstOrNull { candidate ->
-                            !isHandledOrInFlight(candidate.id) && retryAfter(candidate.id) <= now
+                            internalBrowserCommandRetryDue(isHandled(candidate.id), isInFlight(candidate.id), retryAfter(candidate.id), now)
                         } ?: parsed.firstOrNull { candidate ->
                             !isHandledOrInFlight(candidate.id) &&
                                 retryAfter(candidate.id) <= now
