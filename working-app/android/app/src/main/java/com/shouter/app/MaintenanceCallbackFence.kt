@@ -44,3 +44,14 @@ internal fun maintenanceCallbackIsAuthorized(
         state.documentIdentity == fence.documentIdentity &&
         state.ownerEnabled &&
         state.ownerAuthorizationGeneration == fence.ownerAuthorizationGeneration
+
+/** Production side-effect gate; a rejected fence must never invoke the action. */
+internal fun runMaintenanceSideEffectIfAuthorized(
+    fence: MaintenanceCallbackFence,
+    state: MaintenanceCallbackState,
+    sideEffect: () -> Unit
+): Boolean {
+    if (!maintenanceCallbackIsAuthorized(fence, state)) return false
+    sideEffect()
+    return true
+}
