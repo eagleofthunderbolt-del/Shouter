@@ -271,4 +271,17 @@ class InternalBrowserPendingRetryTest {
         assertEquals(listOf(composer), resolveBrowserComposerCandidates(listOf(search, composer)))
     }
 
+    @Test
+    fun excludesNonTextInputEvenWithComposerLikeIdentifier() {
+        val submit = composerControl(
+            selector = "#submit",
+            tag = "input",
+            role = "",
+            type = "submit",
+            dataTestId = "composer-submit",
+            contenteditable = ""
+        )
+        assertEquals(null, resolveChatGPTComposer(listOf(submit)))
+    }
+
 }
