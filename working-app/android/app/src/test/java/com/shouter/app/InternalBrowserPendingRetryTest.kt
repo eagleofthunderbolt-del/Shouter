@@ -7,6 +7,34 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class InternalBrowserPendingRetryTest {
+
+    @Test
+    fun parsesSuccessfulWebViewInsertionResult() {
+        assertEquals(
+            BrowserAutomationEngine.TextEntryResult(true, "contenteditable_dom"),
+            BrowserAutomationEngine.parseTextEntryResult("\\"ok:contenteditable_dom\\"")
+        )
+    }
+
+    @Test
+    fun parsesStructuredWebViewInsertionFailure() {
+        assertEquals(
+            BrowserAutomationEngine.TextEntryResult(false, "ambiguous_live_composer"),
+            BrowserAutomationEngine.parseTextEntryResult("\\"fail:ambiguous_live_composer\\"")
+        )
+    }
+
+    @Test
+    fun unreadableWebViewResultRemainsAnExplicitFailure() {
+        for (raw in listOf(null, "null", "undefined", "not-json")) {
+            assertEquals(
+                BrowserAutomationEngine.TextEntryResult(false, "javascript_result_unreadable"),
+                BrowserAutomationEngine.parseTextEntryResult(raw)
+            )
+        }
+    }
+
+
     @Test
     fun hiddenStaleComposersDoNotBlockTheVisibleNewChatComposer() {
         val hidden = composerControl(
