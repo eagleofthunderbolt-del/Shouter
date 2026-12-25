@@ -345,7 +345,7 @@ internal object BrowserAutomationEngine {
                     .filter(Boolean).join(' ').toLowerCase();
                   if (/search/.test(fields) || candidate.getAttribute('role') === 'searchbox' ||
                       (candidate.tagName === 'INPUT' && (candidate.getAttribute('type') || '').toLowerCase() === 'search')) return false;
-                  return /(^|[^a-z0-9])(message|prompt|reply|ask)([^a-z0-9]|$)/.test(fields) ||
+                  return /(^|[^a-z0-9])(message|prompt|reply|ask|chat)([^a-z0-9]|$)/.test(fields) ||
                     /(^|[-_])(composer|chat-input|message-input|prompt-input)([-_]|$)/.test(identifiers);
                 };
                 const logicalComposers = new Map();
