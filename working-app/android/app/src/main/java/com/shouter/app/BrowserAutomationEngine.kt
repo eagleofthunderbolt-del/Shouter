@@ -200,6 +200,9 @@ internal object BrowserAutomationEngine {
                 if (composers.length === 1 && sends.length === 1) {
                   return { selector: selectorFor(node), kind: 'composer-container' };
                 }
+                // Do not climb to a broader labelled wrapper when the nearest
+                // explicit composer boundary does not own both controls.
+                return { selector: '', kind: '' };
               }
               node = node.parentElement;
             }
