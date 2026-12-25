@@ -205,16 +205,19 @@ internal object DiscordDiagnostics {
                 .put("allowed_mentions", JSONObject().put("parse", JSONArray()))
                 .toString()
             connection.outputStream.use { stream ->
+                val crlf = "\r\n"
                 fun write(value: String) = stream.write(value.toByteArray(StandardCharsets.UTF_8))
-                write("--$boundary\\r\\n")
-                write("Content-Disposition: form-data; name=\\"payload_json\\"\\r\\n")
-                write("Content-Type: application/json; charset=utf-8\\r\\n\\r\\n")
-                write(payload + "\\r\\n")
-                write("--$boundary\\r\\n")
-                write("Content-Disposition: form-data; name=\\"files[0]\\"; filename=\\"shouter-diagnostics.txt\\"\\r\\n")
-                write("Content-Type: text/plain; charset=utf-8\\r\\n\\r\\n")
+                fun quoted(value: String) = 34.toChar() + value + 34.toChar()
+                write("--$boundary$crlf")
+                write("Content-Disposition: form-data; name=" + quoted("payload_json") + crlf)
+                write("Content-Type: application/json; charset=utf-8" + crlf + crlf)
+                write(payload + crlf)
+                write("--$boundary$crlf")
+                write("Content-Disposition: form-data; name=" + quoted("files[0]") +
+                    "; filename=" + quoted("shouter-diagnostics.txt") + crlf)
+                write("Content-Type: text/plain; charset=utf-8" + crlf + crlf)
                 stream.write(report.toByteArray(StandardCharsets.UTF_8))
-                write("\\r\\n--$boundary--\\r\\n")
+                write(crlf + "--$boundary--" + crlf)
             }
             val code = connection.responseCode
             if (code !in 200..299) throw IllegalStateException("Discord returned HTTP $code")
