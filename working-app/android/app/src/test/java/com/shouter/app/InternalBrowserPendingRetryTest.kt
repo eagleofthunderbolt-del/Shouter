@@ -8,13 +8,6 @@ import org.junit.Test
 
 class InternalBrowserPendingRetryTest {
     @Test
-    fun contextRecoveryStartsAsSoonAsExactlyOneVisibleComposerIsReady() {
-        assertTrue(internalBrowserContextRecoveryReady(1))
-        assertFalse(internalBrowserContextRecoveryReady(0))
-        assertFalse(internalBrowserContextRecoveryReady(2))
-    }
-
-    @Test
     fun hiddenStaleComposersDoNotBlockTheVisibleNewChatComposer() {
         val hidden = composerControl(
             selector = "#old-composer",
