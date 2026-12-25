@@ -412,6 +412,18 @@ internal object BrowserAutomationEngine {
 
     data class TextEntryResult(val inserted: Boolean, val reason: String)
 
+    internal fun parseTextEntryResult(raw: String?): TextEntryResult {
+        val result = try {
+            JSONTokener(raw ?: "").nextValue() as? String
+        } catch (_: Exception) { null }
+        val status = result.orEmpty()
+        return if (status.startsWith("ok:")) {
+            TextEntryResult(true, status.removePrefix("ok:"))
+        } else {
+            TextEntryResult(false, status.removePrefix("fail:").ifBlank { "javascript_result_unreadable" })
+        }
+    }
+
     fun enterText(
         webView: WebView,
         selector: String,
@@ -590,14 +602,7 @@ internal object BrowserAutomationEngine {
             })()
         """.trimIndent()
         webView.evaluateJavascript(script) { raw ->
-            val result = try {
-                JSONTokener(raw ?: "").nextValue() as? String
-            } catch (_: Exception) { null }
-            val status = result.orEmpty()
-            callback(
-                if (status.startsWith("ok:")) TextEntryResult(true, status.removePrefix("ok:"))
-                else TextEntryResult(false, status.removePrefix("fail:").ifBlank { "javascript_result_unreadable" })
-            )
+            callback(parseTextEntryResult(raw))
         }
     }
 
