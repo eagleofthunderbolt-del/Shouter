@@ -160,7 +160,8 @@ class InternalBrowserPendingRetryTest {
         inputType = type,
         contenteditableAttribute = contenteditable,
         composerRootSelector = rootSelector,
-        submissionScopeSelector = submissionScope
+        submissionScopeSelector = submissionScope,
+        isSendControl = true
     )
 
     @Test
