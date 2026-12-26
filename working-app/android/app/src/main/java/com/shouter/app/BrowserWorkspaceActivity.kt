@@ -475,6 +475,7 @@ class BrowserWorkspaceActivity : Activity() {
                 "working" -> "Working"
                 "interrupted" -> "Connection interrupted · waiting for answer"
                 "rate_limited" -> "Rate limited · waiting for cooldown"
+                "error" -> "Page error"
                 "idle" -> "Idle"
                 else -> panel.compactStatusMessage.ifBlank { "Browser session active" }
             }
@@ -881,6 +882,7 @@ class BrowserWorkspaceActivity : Activity() {
             ) {
                 super.onReceivedError(view, request, error)
                 if (request?.isForMainFrame == true) {
+                    panel.compactAiState = "error"
                     InternalBrowserDiagnostics.record(
                         this@BrowserWorkspaceActivity, panel.profile.id, "PAGE_ERROR",
                         "code=${error?.errorCode ?: "unknown"} host=${browserHost(request.url.toString())}"
@@ -897,6 +899,7 @@ class BrowserWorkspaceActivity : Activity() {
             ) {
                 super.onReceivedHttpError(view, request, response)
                 if (request?.isForMainFrame == true) {
+                    if ((response?.statusCode ?: 0) >= 400) panel.compactAiState = "error"
                     InternalBrowserDiagnostics.record(
                         this@BrowserWorkspaceActivity, panel.profile.id, "HTTP_ERROR",
                         "status=${response?.statusCode ?: "unknown"} host=${browserHost(request.url.toString())}"
