@@ -58,16 +58,17 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
             cancelAllExternalWork()
             return
         }
-        if (!AppPluginRegistry.isExternalPackageEnabled(this, packageName)) {
-            // An event from one disabled app must not cancel another enabled app's follow work.
-            packageName?.let(::cancelExternalPackageWork)
-            if (!AppPluginRegistry.hasEnabledExternalPlugins(this)) cancelAllExternalWork()
-            externalMonitoringActive = false
+        val eventPackageEnabled = AppPluginRegistry.isExternalPackageEnabled(this, packageName)
+        if (!AppPluginRegistry.hasEnabledExternalPlugins(this)) {
+            cancelAllExternalWork()
             return
         }
+        // A disabled app's event must not cancel another enabled app's work. We still
+        // inspect other visible windows because an enabled target app may be in split-screen.
+        if (!eventPackageEnabled) packageName?.let(::cancelExternalPackageWork)
         externalMonitoringActive = true
         val now = System.currentTimeMillis()
-        autoFollow.onAccessibilityEvent(event)
+        if (eventPackageEnabled) autoFollow.onAccessibilityEvent(event)
         status.edit()
             .putLong(ShouterState.LAST_SCAN, now)
             .putLong(ShouterState.SCAN_COUNT, status.getLong(ShouterState.SCAN_COUNT, 0L) + 1L)
@@ -75,10 +76,10 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
             .apply()
         windows.orEmpty().forEach { window ->
             try {
-                // Recheck immediately before acquiring a root: a plugin may have been
-                // disabled after this event was delivered but before another window is inspected.
-                if (isShouterEnabled() && AppPluginRegistry.isExternalPackageEnabled(this, packageName)) {
-                    inspectWindow(window, packageName!!)
+                // inspectWindow validates the actual window package immediately after
+                // acquiring its root, preserving multi-window discovery for enabled apps.
+                if (isShouterEnabled() && AppPluginRegistry.hasEnabledExternalPlugins(this)) {
+                    inspectWindow(window)
                 }
             } finally {
                 window.recycle()
@@ -153,11 +154,11 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
         mainHandler.postDelayed(callback, delayMillis)
     }
 
-    private fun inspectWindow(window: AccessibilityWindowInfo, expectedPackageName: String) {
+    private fun inspectWindow(window: AccessibilityWindowInfo) {
         val root = window.root ?: return
         try {
             val packageName = root.packageName?.toString() ?: return
-            if (packageName != expectedPackageName || !isShouterEnabled() ||
+            if (!isShouterEnabled() ||
                 !AppPluginRegistry.isExternalPackageEnabled(this, packageName)) return
             val profile = AppPluginRegistry.profileFor(this, packageName) ?: return
             val now = System.currentTimeMillis()
