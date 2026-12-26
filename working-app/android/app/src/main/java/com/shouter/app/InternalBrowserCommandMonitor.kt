@@ -163,11 +163,33 @@ internal fun internalBrowserComposerTextVerified(composerValues: List<String>, e
         normalize(composerValues.single()) == expected
 }
 
+internal fun classifyChatGptAiState(url: String, visibleText: String, stopControlVisible: Boolean): String {
+    val host = try { java.net.URI(url).host.orEmpty().lowercase() } catch (_: Exception) { "" }
+    if (host != "chatgpt.com" && host != "chat.openai.com") return "idle"
+    val text = visibleText.lowercase().replace(Regex("\\s+"), " ")
+    val interrupted = text.contains("connection interrupted") &&
+        text.contains("waiting for the complete answer")
+    val rateLimited = text.contains("quick check to keep chatgpt reliable") ||
+        Regex("try again in \\d+\\s+(minute|minutes|hour|hours)").containsMatchIn(text)
+    val explicitPageError = text.contains("something went wrong") ||
+        text.contains("error generating response") ||
+        text.contains("network error") ||
+        text.contains("unable to load")
+    return when {
+        rateLimited -> "rate_limited"
+        interrupted -> "interrupted"
+        explicitPageError -> "error"
+        stopControlVisible -> "working"
+        else -> "idle"
+    }
+}
+
 internal class InternalBrowserCommandMonitor(
     private val context: Context,
     private val webView: WebView,
     private val browserId: String,
-    private val onStatus: (String) -> Unit
+    private val onStatus: (String) -> Unit,
+    private val onAiState: (String) -> Unit
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private val prefs = context.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
@@ -196,6 +218,7 @@ internal class InternalBrowserCommandMonitor(
     private var backgrounded = false
     private var inspectionInFlight = false
     private var inspectionSequence = 0
+    private var lastPublishedAiState = ""
     private val retryAfterByCommand = mutableMapOf<String, Long>()
 
     private val pollRunnable: Runnable = object : Runnable {
@@ -267,6 +290,7 @@ internal class InternalBrowserCommandMonitor(
                     } else if (markerDiagnostics.isEmpty()) {
                         lastCommandAuditSignature = ""
                     }
+                    classifyAndPublishAiState(page)
                     val parsed = page.visibleText.lineSequence()
                         .mapNotNull(CommandParser::parse)
                         .distinctBy { it.id }
@@ -638,6 +662,23 @@ internal class InternalBrowserCommandMonitor(
         inspectionInFlight = false
         handler.removeCallbacks(pollRunnable)
         record("MONITOR", "Stopped · URL=${safeUrl(webView.url.orEmpty())}")
+    }
+
+    /**
+     * Classifies signals already present in the monitor's routine snapshot.
+     * No additional DOM inspection or polling is introduced.
+     */
+    private fun classifyAndPublishAiState(page: BrowserPageModel) {
+        val stopVisible = page.controls.any { control ->
+            control.enabled && control.isVisible &&
+                (control.tag == "button" || control.role == "button") &&
+                normalizeLabel(control.label) in setOf("stop", "stop generating", "stop response", "stop responding")
+        }
+        val state = classifyChatGptAiState(page.url, page.visibleText, stopVisible)
+        if (state != lastPublishedAiState) {
+            lastPublishedAiState = state
+            onAiState(state)
+        }
     }
 
     private fun currentPollIntervalMs(): Long =
