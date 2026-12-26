@@ -47,7 +47,8 @@ internal class InternalBrowserCommandMonitor(
     private val context: Context,
     private val webView: WebView,
     private val browserId: String,
-    private val onStatus: (String) -> Unit
+    private val onStatus: (String) -> Unit,
+    private val onAiState: (String) -> Unit
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private val prefs = context.getSharedPreferences(ShouterState.PREFS, Context.MODE_PRIVATE)
@@ -74,6 +75,7 @@ internal class InternalBrowserCommandMonitor(
     private var backgrounded = false
     private var inspectionInFlight = false
     private var inspectionSequence = 0
+    private var lastPublishedAiState = ""
     private val retryAfterByCommand = mutableMapOf<String, Long>()
 
     private val pollRunnable: Runnable = object : Runnable {
@@ -109,6 +111,7 @@ internal class InternalBrowserCommandMonitor(
                     record("INSPECT", "Page snapshot unavailable")
                 } else {
                     shouterControlPageLogged = false
+                    classifyAndPublishAiState(page)
                     val currentConversationId = conversationId(page.url)
                     if (currentConversationId.isNotBlank() &&
                         lastObservedConversationId.isNotBlank() &&
@@ -511,6 +514,36 @@ internal class InternalBrowserCommandMonitor(
 
     private fun currentPollIntervalMs(): Long =
         internalBrowserPollIntervalMs(idlePollStreak, backgrounded)
+
+    /**
+     * Classifies only explicit ChatGPT signals already present in the monitor's
+     * normal page snapshot. No additional DOM inspection or polling is added.
+     */
+    private fun classifyAndPublishAiState(page: BrowserPageModel) {
+        if (!android.net.Uri.parse(page.url).host.equals("chatgpt.com", ignoreCase = true)) return
+        val text = page.visibleText.lowercase().replace(Regex("\\s+"), " ")
+        val interrupted = text.contains("connection interrupted") &&
+            text.contains("waiting for the complete answer")
+        val rateLimited = text.contains("quick check to keep chatgpt reliable") ||
+            Regex("try again in \\d+\\s+(minute|minutes|hour|hours)").containsMatchIn(text)
+        val stopVisible = page.controls.any { control ->
+            control.enabled &&
+                (control.tag == "button" || control.role == "button") &&
+                normalizeLabel(control.label) in setOf(
+                    "stop", "stop generating", "stop response", "stop responding"
+                )
+        }
+        val state = when {
+            rateLimited -> "rate_limited"
+            interrupted -> "interrupted"
+            stopVisible -> "working"
+            else -> "idle"
+        }
+        if (state != lastPublishedAiState) {
+            lastPublishedAiState = state
+            onAiState(state)
+        }
+    }
 
     private fun handle(command: ShouterCommand, page: BrowserPageModel, afterContextRecovery: Boolean = false) {
         val previousCommand = activeCommand
