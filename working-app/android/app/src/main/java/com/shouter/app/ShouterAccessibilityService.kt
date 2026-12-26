@@ -21,12 +21,19 @@ class ShouterAccessibilityService : AccessibilityService() {
             ShouterDiagnostics.record(service, "MEMORY", "Deduplication memory cleared manually")
             return true
         }
+
+        /** Called synchronously after an external plugin is disabled in preferences. */
+        fun onExternalPluginDisabled(packageName: String) {
+            activeInstance?.handleExternalPluginDisabled(packageName)
+        }
     }
 
     private val handledIds = mutableSetOf<String>()
     private val duplicateLoggedIds = mutableSetOf<String>()
     private val pendingRecoveryCommands = mutableMapOf<String, MutableList<ShouterCommand>>()
     private val autoFollow = AutoFollowController(this)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val contextRecoveryCallbacks = mutableMapOf<String, MutableSet<Runnable>>()
     private var externalMonitoringActive = false
     private val status by lazy { getSharedPreferences(ShouterState.PREFS, MODE_PRIVATE) }
     override fun onServiceConnected() {
@@ -42,9 +49,14 @@ class ShouterAccessibilityService : AccessibilityService() {
         // is off or every external-app plugin is disabled, do no accessibility work:
         // no window traversal, AutoFollow processing, counters, or preference writes.
         val packageName = event?.packageName?.toString()
-        if (!isShouterEnabled() ||
-            !AppPluginRegistry.isExternalPackageEnabled(this, packageName)) {
-            if (externalMonitoringActive) autoFollow.cancel()
+        if (!isShouterEnabled()) {
+            cancelAllExternalWork()
+            return
+        }
+        if (!AppPluginRegistry.isExternalPackageEnabled(this, packageName)) {
+            // An event from one disabled app must not cancel another enabled app's follow work.
+            packageName?.let(::cancelExternalPackageWork)
+            if (!AppPluginRegistry.hasEnabledExternalPlugins(this)) cancelAllExternalWork()
             externalMonitoringActive = false
             return
         }
@@ -58,7 +70,11 @@ class ShouterAccessibilityService : AccessibilityService() {
             .apply()
         windows.orEmpty().forEach { window ->
             try {
-                inspectWindow(window)
+                // Recheck immediately before acquiring a root: a plugin may have been
+                // disabled after this event was delivered but before another window is inspected.
+                if (isShouterEnabled() && AppPluginRegistry.isExternalPackageEnabled(this, packageName)) {
+                    inspectWindow(window, packageName!!)
+                }
             } finally {
                 window.recycle()
             }
@@ -67,6 +83,7 @@ class ShouterAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         if (activeInstance === this) activeInstance = null
+        cancelAllExternalWork()
         autoFollow.cancel()
         status.edit().putBoolean(ShouterState.SERVICE_RUNNING, false).apply()
         ShouterDiagnostics.record(this, "SERVICE", "Accessibility service stopped")
@@ -77,10 +94,58 @@ class ShouterAccessibilityService : AccessibilityService() {
     private fun isShouterEnabled(): Boolean =
         status.getBoolean(ShouterState.SHOUTER_ENABLED, true)
 
-    private fun inspectWindow(window: AccessibilityWindowInfo) {
+    private fun handleExternalPluginDisabled(packageName: String) {
+        val action = {
+            cancelExternalPackageWork(packageName)
+            if (!isShouterEnabled() || !AppPluginRegistry.hasEnabledExternalPlugins(this)) {
+                cancelAllExternalWork()
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) action() else mainHandler.post(action)
+    }
+
+    private fun cancelExternalPackageWork(packageName: String) {
+        autoFollow.cancelPackage(packageName)
+        val keys = contextRecoveryCallbacks.keys.filter { it.startsWith("$packageName:") }
+        keys.forEach { key ->
+            contextRecoveryCallbacks.remove(key)?.forEach(mainHandler::removeCallbacks)
+        }
+    }
+
+    private fun cancelAllExternalWork() {
+        autoFollow.cancel()
+        contextRecoveryCallbacks.values.flatten().forEach(mainHandler::removeCallbacks)
+        contextRecoveryCallbacks.clear()
+        externalMonitoringActive = false
+    }
+
+    private fun postContextRecovery(
+        profile: AppProfile,
+        windowId: Int,
+        delayMillis: Long,
+        action: () -> Unit
+    ) {
+        val key = recoveryKey(profile.packageName, windowId)
+        lateinit var callback: Runnable
+        callback = Runnable {
+            contextRecoveryCallbacks[key]?.let { callbacks ->
+                callbacks.remove(callback)
+                if (callbacks.isEmpty()) contextRecoveryCallbacks.remove(key)
+            }
+            if (activeInstance !== this || !isShouterEnabled() ||
+                !AppPluginRegistry.isExternalPackageEnabled(this, profile.packageName)) return@Runnable
+            action()
+        }
+        contextRecoveryCallbacks.getOrPut(key) { mutableSetOf() }.add(callback)
+        mainHandler.postDelayed(callback, delayMillis)
+    }
+
+    private fun inspectWindow(window: AccessibilityWindowInfo, expectedPackageName: String) {
         val root = window.root ?: return
         try {
             val packageName = root.packageName?.toString() ?: return
+            if (packageName != expectedPackageName || !isShouterEnabled() ||
+                !AppPluginRegistry.isExternalPackageEnabled(this, packageName)) return
             val profile = AppPluginRegistry.profileFor(this, packageName) ?: return
             val now = System.currentTimeMillis()
             when (packageName) {
@@ -146,14 +211,16 @@ class ShouterAccessibilityService : AccessibilityService() {
      * existing standalone context-recovery activation behavior.
      */
     private fun scheduleContextRecovery(profile: AppProfile, windowId: Int) {
-        Handler(Looper.getMainLooper()).postDelayed({
+        if (!AppPluginRegistry.isExternalPackageEnabled(this, profile.packageName)) return
+        postContextRecovery(profile, windowId, 3_000L) {
             attemptContextRecovery(profile, windowId, 0)
-        }, 3_000L)
+        }
     }
 
     /** Wait for ChatGPT's continuation banner before sending anything. */
     private fun attemptContextRecovery(profile: AppProfile, windowId: Int, retry: Int, composerRetry: Int = 0) {
-        if (activeInstance !== this || !isShouterEnabled()) return
+        if (activeInstance !== this || !isShouterEnabled() ||
+            !AppPluginRegistry.isExternalPackageEnabled(this, profile.packageName)) return
         val root = findTargetWindow(windowId, profile.packageName)
         if (root == null) {
             retryContextRecovery(profile, windowId, retry, "New Chat window not available yet")
@@ -188,9 +255,9 @@ class ShouterAccessibilityService : AccessibilityService() {
                 if (composerRetry == 0) {
                     ShouterDiagnostics.record(this, "CONTEXT", "Continuation confirmed; waiting for GPT Android composer")
                 }
-                Handler(Looper.getMainLooper()).postDelayed({
+                postContextRecovery(profile, windowId, 300L) {
                     attemptContextRecovery(profile, windowId, retry, composerRetry + 1)
-                }, 300L)
+                }
             } else {
                 ShouterDiagnostics.record(this, "FAILURE", "GPT Android continuation banner appeared, but composer did not become available; activation was not inserted")
                 recordAction("New chat opened, but GPT Android composer was not ready")
@@ -263,9 +330,9 @@ class ShouterAccessibilityService : AccessibilityService() {
     ) {
         if (retry < 20) {
             if (retry == 0) ShouterDiagnostics.record(this, "CONTEXT", reason)
-            Handler(Looper.getMainLooper()).postDelayed({
+            postContextRecovery(profile, windowId, 250L) {
                 attemptContextRecovery(profile, windowId, retry + 1)
-            }, 250L)
+            }
         } else {
             ShouterDiagnostics.record(this, "FAILURE", "New Chat was not visibly confirmed in ${profile.packageName}; continuation banner was not found and activation was not sent")
             recordAction("Context recovery stopped: new chat not confirmed")
@@ -301,6 +368,7 @@ class ShouterAccessibilityService : AccessibilityService() {
         windowId: Int,
         originatingWindow: AccessibilityWindowInfo? = null
     ) {
+        if (!isShouterEnabled() || !AppPluginRegistry.isExternalPackageEnabled(this, profile.packageName)) return
         // Consume each UUID once per service session, even if its action fails.
         handledIds.add(command.id)
 
@@ -331,6 +399,7 @@ class ShouterAccessibilityService : AccessibilityService() {
         windowId: Int,
         originatingWindow: AccessibilityWindowInfo? = null
     ) {
+        if (!isShouterEnabled() || !AppPluginRegistry.isExternalPackageEnabled(this, profile.packageName)) return
         val root = findTargetWindow(windowId, profile.packageName)
         if (root == null) {
             ShouterDiagnostics.record(this, "FAILURE", "Target app window unavailable · ${command.id}")
@@ -365,6 +434,7 @@ class ShouterAccessibilityService : AccessibilityService() {
         preferredWindowId: Int,
         packageName: String
     ): android.view.accessibility.AccessibilityNodeInfo? {
+        if (!isShouterEnabled() || !AppPluginRegistry.isExternalPackageEnabled(this, packageName)) return null
         var selectedRoot: android.view.accessibility.AccessibilityNodeInfo? = null
         var selectedIsPreferred = false
         try {
