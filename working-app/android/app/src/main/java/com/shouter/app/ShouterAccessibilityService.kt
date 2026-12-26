@@ -10,7 +10,7 @@ import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 
-class ShouterAccessibilityService : AccessibilityService() {
+class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateProvider {
     companion object {
         @Volatile private var activeInstance: ShouterAccessibilityService? = null
 
@@ -90,6 +90,9 @@ class ShouterAccessibilityService : AccessibilityService() {
         recordAction("Monitoring service stopped")
         super.onDestroy()
     }
+
+    override fun isExternalPluginEnabled(packageName: String): Boolean =
+        AppPluginRegistry.isExternalPackageEnabled(this, packageName)
 
     private fun isShouterEnabled(): Boolean =
         status.getBoolean(ShouterState.SHOUTER_ENABLED, true)
