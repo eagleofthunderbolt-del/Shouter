@@ -320,12 +320,30 @@ internal object BrowserAutomationEngine {
           // Capture evidence around the actual context-limit notice. This is
           // diagnostic-only: it never clicks or changes page elements.
           const fullBodyText = document.body && document.body.innerText || '';
-          const bodyText = fullBodyText.slice(0, 16000);
-          // Commands are appended to the end of AI responses. Preserve every
-          // Shouter command line from the full loaded DOM beyond the text cap.
-          const bodyLineSet = new Set(bodyText.split(/\r?\n/));
-          const commandLines = fullBodyText.split(/\r?\n/)
-            .filter(line => /\/\/Shouter-/i.test(line) && !bodyLineSet.has(line));
+          const visibleTextLimit = 16000;
+          const bodyText = fullBodyText.slice(0, visibleTextLimit);
+          // Preserve every command beyond the visible-text window without
+          // splitting the entire conversation into two arrays of line strings.
+          // Only command-bearing lines are retained in these small collections.
+          const commandLinesBeyondVisiblePrefix = (fullText, limit) => {
+            const pattern = /(?:^|\\r?\\n)([^\\r\\n]*\\/\\/Shouter-[^\\r\\n]*)/gi;
+            const alreadyVisible = new Set();
+            let match;
+            while ((match = pattern.exec(fullText.slice(0, limit))) !== null) {
+              alreadyVisible.add(match[1]);
+            }
+            pattern.lastIndex = 0;
+            const commands = [];
+            while ((match = pattern.exec(fullText)) !== null) {
+              const line = match[1];
+              const lineStart = match.index + match[0].length - line.length;
+              if (lineStart + line.length > limit && !alreadyVisible.has(line)) {
+                commands.push(line);
+              }
+            }
+            return commands;
+          };
+          const commandLines = commandLinesBeyondVisiblePrefix(fullBodyText, visibleTextLimit);
           const commandScanText = commandLines.join('\n');
           const scanText = commandScanText ? bodyText + '\n' + commandScanText : bodyText;
           // Keep the routine snapshot cheap. The old implementation walked every
