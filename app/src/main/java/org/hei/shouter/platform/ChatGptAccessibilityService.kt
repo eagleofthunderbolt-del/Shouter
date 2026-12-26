@@ -15,6 +15,7 @@ import org.hei.shouter.core.ConversationViewportSelector
 class ChatGptAccessibilityService : AccessibilityService() {
     private lateinit var preferences: ShouterRuntimePreferences
     private lateinit var notifications: OwnerNotificationDelivery
+    private var notificationMigrationReady = false
     private val autoFollowController = AutoFollowController()
     private var pendingComposerInsertionFollow = false
     private var previousMessages: List<String>? = null
@@ -23,18 +24,34 @@ class ChatGptAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         preferences = ShouterRuntimePreferences(this).also { it.migrateLegacyStateIfNeeded() }
         notifications = OwnerNotificationDelivery(this)
+        notificationMigrationReady = notifications.clearLegacyPayloadNotificationOnce()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
         if (event.packageName?.toString() != CHATGPT_PACKAGE) return
-        if (!::preferences.isInitialized) return
+        if (!::preferences.isInitialized || !::notifications.isInitialized) return
+        // Do not inspect or act on conversation content while a legacy payload-bearing
+        // notification may still be active. Retry the idempotent migration on later events.
+        var activeRoot: AccessibilityNodeInfo? = null
+        val migrationGatePassed = runAfterNotificationMigration(
+            currentlyReady = notificationMigrationReady,
+            migrate = { notifications.clearLegacyPayloadNotificationOnce() },
+            action = {
+                notificationMigrationReady = true
+                // Keep the existing master/consent boundary: do not acquire the tree while OFF.
+                if (preferences.accessibilityDisclosureAccepted() && preferences.masterEnabled()) {
+                    activeRoot = rootInActiveWindow
+                }
+            }
+        )
+        if (!migrationGatePassed) return
         // Master OFF is a hard privacy boundary: do not acquire or inspect the window tree.
         if (!preferences.accessibilityDisclosureAccepted() || !preferences.masterEnabled()) {
             previousMessages = null
             return
         }
-        val root = rootInActiveWindow ?: return
+        val root = activeRoot ?: return
         if (root.packageName?.toString() != CHATGPT_PACKAGE) return
 
         val viewport = findConversationViewport(root)
@@ -55,13 +72,13 @@ class ChatGptAccessibilityService : AccessibilityService() {
                                 OwnerCommand.INSERT_ACTIVATION_TEXT -> insertActivationText(root)
                                 OwnerCommand.NOTIFY_OWNER -> {
                                     try {
-                                        notifications.deliver(parsed.value.payload.orEmpty())
+                                        notifications.deliver()
                                     } finally {
                                         preferences.setMasterEnabled(false)
                                         previousMessages = null
                                     }
                                 }
-                                OwnerCommand.NOTIFY_BUT_CONTINUE -> notifications.deliver(parsed.value.payload.orEmpty())
+                                OwnerCommand.NOTIFY_BUT_CONTINUE -> notifications.deliver()
                             }
                         }
                     }
@@ -174,4 +191,19 @@ class ChatGptAccessibilityService : AccessibilityService() {
         private const val MAX_DEPTH = 20
         private const val MAX_FOLLOW_SCROLLS = 12
     }
+}
+
+
+/**
+ * Prevents all event work until legacy payload-notification cleanup is durable.
+ * The action callback is deliberately not invoked when migration fails.
+ */
+internal fun runAfterNotificationMigration(
+    currentlyReady: Boolean,
+    migrate: () -> Boolean,
+    action: () -> Unit
+): Boolean {
+    if (!currentlyReady && !runCatching { migrate() }.getOrDefault(false)) return false
+    action()
+    return true
 }
