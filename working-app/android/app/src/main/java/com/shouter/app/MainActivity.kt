@@ -235,7 +235,7 @@ class MainActivity : Activity() {
                 AppPluginRegistry.setEnabled(this@MainActivity, item.second, checked)
                 if (!checked) {
                     AppPluginRegistry.descriptors.firstOrNull { it.id == item.second }?.packageName?.let(
-                        ShouterAccessibilityService::onExternalPluginDisabled
+                        { packageName -> ShouterAccessibilityService.onExternalPluginDisabled(packageName) }
                     )
                 }
                 ShouterKeepAliveService.sync(this@MainActivity)
