@@ -94,6 +94,7 @@ class MainActivity : Activity() {
             prefs.getBoolean(ShouterState.SHOUTER_ENABLED, true)
         ) { checked ->
             prefs.edit().putBoolean(ShouterState.SHOUTER_ENABLED, checked).apply()
+            if (!checked) ShouterAccessibilityService.onGlobalMonitoringDisabled()
             ShouterKeepAliveService.sync(this@MainActivity)
             Toast.makeText(
                 this@MainActivity,
