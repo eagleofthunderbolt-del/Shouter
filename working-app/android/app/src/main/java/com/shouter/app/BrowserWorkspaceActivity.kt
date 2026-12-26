@@ -453,16 +453,18 @@ class BrowserWorkspaceActivity : Activity() {
     private fun updateCompactStatus(panel: Panel, message: String? = null) {
         if (!message.isNullOrBlank()) panel.compactStatusMessage = message
         val normalized = panel.compactStatusMessage.lowercase()
-        val indicator = when (panel.compactAiState) {
+        val indicator = when {
+            normalized.contains("error") || normalized.contains("failed") || normalized.contains("crash") -> "⚠️"
+            else -> when (panel.compactAiState) {
             "working" -> "🧠"
             "interrupted" -> "⏸️"
             "rate_limited" -> "🚫"
             "idle" -> "💤"
             else -> when {
-                normalized.contains("error") || normalized.contains("failed") || normalized.contains("crash") -> "⚠️"
                 listOf("loading", "thinking", "generating", "working", "sending", "processing", "retry", "restart")
                     .any { normalized.contains(it) } -> "🧠"
                 else -> "○"
+            }
             }
         }
         panel.compactIndicator?.text = indicator
