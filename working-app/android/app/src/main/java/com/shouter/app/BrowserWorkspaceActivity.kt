@@ -93,6 +93,7 @@ class BrowserWorkspaceActivity : Activity() {
         var compactIndicator: TextView? = null
         var compactDetail: TextView? = null
         var compactStatusMessage = "Not open"
+        var compactAiState = ""
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -452,17 +453,29 @@ class BrowserWorkspaceActivity : Activity() {
     private fun updateCompactStatus(panel: Panel, message: String? = null) {
         if (!message.isNullOrBlank()) panel.compactStatusMessage = message
         val normalized = panel.compactStatusMessage.lowercase()
-        val indicator = when {
-            normalized.contains("error") || normalized.contains("failed") || normalized.contains("crash") -> "⚠️"
-            listOf("loading", "thinking", "generating", "working", "sending", "processing", "retry", "restart")
-                .any { normalized.contains(it) } -> "🧠"
-            else -> "○"
+        val indicator = when (panel.compactAiState) {
+            "working" -> "🧠"
+            "interrupted" -> "⏸️"
+            "rate_limited" -> "🚫"
+            "idle" -> "💤"
+            else -> when {
+                normalized.contains("error") || normalized.contains("failed") || normalized.contains("crash") -> "⚠️"
+                listOf("loading", "thinking", "generating", "working", "sending", "processing", "retry", "restart")
+                    .any { normalized.contains(it) } -> "🧠"
+                else -> "○"
+            }
         }
         panel.compactIndicator?.text = indicator
         panel.compactDetail?.text = if (panel.webView == null && !panel.rendererRecoveryScheduled) {
             "Not open"
         } else {
-            panel.compactStatusMessage.ifBlank { "Browser session active" }
+            when (panel.compactAiState) {
+                "working" -> "Working"
+                "interrupted" -> "Connection interrupted · waiting for answer"
+                "rate_limited" -> "Rate limited · waiting for cooldown"
+                "idle" -> "Idle"
+                else -> panel.compactStatusMessage.ifBlank { "Browser session active" }
+            }
         }
     }
 
@@ -959,16 +972,27 @@ class BrowserWorkspaceActivity : Activity() {
         expandedOrder.add(panel.profile.id)
         persistExpandedPanels()
 
-        panel.monitor = InternalBrowserCommandMonitor(this, webView, panel.profile.id) { message ->
-            // Passive shadow: mirror first-layer state without triggering actions
-            // or interruptive UI while the workspace is in the background.
-            runOnUiThread {
-                if (panel.webView === webView) {
-                    status.text = message
-                    updateCompactStatus(panel, message)
+        panel.monitor = InternalBrowserCommandMonitor(
+            this, webView, panel.profile.id,
+            { message ->
+                // Passive shadow: mirror first-layer state without triggering actions
+                // or interruptive UI while the workspace is in the background.
+                runOnUiThread {
+                    if (panel.webView === webView) {
+                        status.text = message
+                        updateCompactStatus(panel, message)
+                    }
+                }
+            },
+            { aiState ->
+                runOnUiThread {
+                    if (panel.webView === webView) {
+                        panel.compactAiState = aiState
+                        updateCompactStatus(panel)
+                    }
                 }
             }
-        }
+        )
         panel.profile.lastUrl.takeIf(String::isNotBlank)?.let(webView::loadUrl)
         refreshPanelLayout()
         // Panels can be added while this Activity is already resumed. Starting
