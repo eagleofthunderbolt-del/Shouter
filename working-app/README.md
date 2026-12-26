@@ -14,12 +14,12 @@ Both are handled by one Android Accessibility Service. There is no Chrome extens
 Every separate command must have a fresh UUID v4. The same command keeps the same ID when it is observed again.
 
 ```text
-//Shouter-ImDeactivating id=550e8400-e29b-41d4-a716-446655440000
+//Shouter-Diagnostics id=550e8400-e29b-41d4-a716-446655440003\n//Shouter-ImDeactivating id=550e8400-e29b-41d4-a716-446655440000
 //Shouter-NotifyButContinue id=550e8400-e29b-41d4-a716-446655440001 (message)
 //Shouter-NotifyOwner id=550e8400-e29b-41d4-a716-446655440002 (message)
 ```
 
-- **ImDeactivating:** insert and send `Wake up and read` in the app where the command was found.
+- **Diagnostics:** send a privacy-filtered report to the configured Discord webhook; retain it locally if delivery fails.\n- **ImDeactivating:** insert and send `Wake up and read` in the app where the command was found.
 - **NotifyButContinue:** notify the user, then insert and send `Wake up and read` in that same app. Shouter remains enabled.
 - **NotifyOwner:** notify the user, then disable Shouter.
 
