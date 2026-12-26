@@ -526,6 +526,10 @@ internal class InternalBrowserCommandMonitor(
             text.contains("waiting for the complete answer")
         val rateLimited = text.contains("quick check to keep chatgpt reliable") ||
             Regex("try again in \\d+\\s+(minute|minutes|hour|hours)").containsMatchIn(text)
+        val explicitPageError = text.contains("something went wrong") ||
+            text.contains("error generating response") ||
+            text.contains("network error") ||
+            text.contains("unable to load")
         val stopVisible = page.controls.any { control ->
             control.enabled &&
                 (control.tag == "button" || control.role == "button") &&
@@ -536,6 +540,7 @@ internal class InternalBrowserCommandMonitor(
         val state = when {
             rateLimited -> "rate_limited"
             interrupted -> "interrupted"
+            explicitPageError -> "error"
             stopVisible -> "working"
             else -> "idle"
         }
