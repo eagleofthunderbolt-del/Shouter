@@ -26,6 +26,11 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
         fun onExternalPluginDisabled(packageName: String) {
             activeInstance?.handleExternalPluginDisabled(packageName)
         }
+
+        /** Stop all external work immediately when the global monitoring switch is turned off. */
+        fun onGlobalMonitoringDisabled() {
+            activeInstance?.handleGlobalMonitoringDisabled()
+        }
     }
 
     private val handledIds = mutableSetOf<String>()
@@ -92,10 +97,15 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
     }
 
     override fun isExternalPluginEnabled(packageName: String): Boolean =
-        AppPluginRegistry.isExternalPackageEnabled(this, packageName)
+        isShouterEnabled() && AppPluginRegistry.isExternalPackageEnabled(this, packageName)
 
     private fun isShouterEnabled(): Boolean =
         status.getBoolean(ShouterState.SHOUTER_ENABLED, true)
+
+    private fun handleGlobalMonitoringDisabled() {
+        val action = Runnable { cancelAllExternalWork() }
+        if (Looper.myLooper() == Looper.getMainLooper()) action.run() else mainHandler.post(action)
+    }
 
     private fun handleExternalPluginDisabled(packageName: String) {
         val action = Runnable {
