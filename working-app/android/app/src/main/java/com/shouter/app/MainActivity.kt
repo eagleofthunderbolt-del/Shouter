@@ -233,6 +233,11 @@ class MainActivity : Activity() {
             if (index > 0) addDivider(appsCard)
             appsCard.addView(makeSwitch(item.first, item.third) { checked ->
                 AppPluginRegistry.setEnabled(this@MainActivity, item.second, checked)
+                if (!checked) {
+                    AppPluginRegistry.descriptors.firstOrNull { it.id == item.second }?.packageName?.let(
+                        ShouterAccessibilityService::onExternalPluginDisabled
+                    )
+                }
                 ShouterKeepAliveService.sync(this@MainActivity)
                 Toast.makeText(
                     this@MainActivity,
