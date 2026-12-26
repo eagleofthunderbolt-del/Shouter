@@ -20,9 +20,17 @@ interface AppProfile {
     fun sendActivation(root: AccessibilityNodeInfo, context: Context, windowId: Int, originatingWindow: AccessibilityWindowInfo? = null): ActivationResult
 }
 
+/** Implemented by the service so delayed Send checks can revalidate plugin state. */
+interface ExternalPluginStateProvider {
+    fun isExternalPluginEnabled(packageName: String): Boolean
+}
+
 abstract class AccessibilityAppProfile(
     final override val packageName: String
 ) : AppProfile {
+    private fun isPluginEnabled(context: Context): Boolean =
+        (context as? ExternalPluginStateProvider)?.isExternalPluginEnabled(packageName) ?: true
+
     override fun findCommands(root: AccessibilityNodeInfo): List<ShouterCommand> {
         data class Candidate(
             val command: ShouterCommand,
@@ -73,6 +81,7 @@ abstract class AccessibilityAppProfile(
         windowId: Int,
         originatingWindow: AccessibilityWindowInfo?
     ): ActivationResult {
+        if (!isPluginEnabled(context)) return ActivationResult.FAILED
         // Chrome and Via can expose browser chrome (such as the address bar)
         // as well as the page composer. Their composer is the lowest visible
         // editable node. Keep the established selector for native ChatGPT.
@@ -129,6 +138,10 @@ abstract class AccessibilityAppProfile(
                 val releaseOrigin = {
                     originatingRoot.recycle()
                     onComplete()
+                }
+                if (!isPluginEnabled(context)) {
+                    releaseOrigin()
+                    return@enqueue
                 }
                 if (packageName == "com.android.chrome") {
                     scheduleChromeSendCheck(
@@ -212,6 +225,7 @@ abstract class AccessibilityAppProfile(
         Handler(Looper.getMainLooper()).postDelayed({
             var rescheduled = false
             try {
+                if (!isPluginEnabled(context)) return@postDelayed
                 // Refresh the retained native ChatGPT root itself. This updates
                 // its accessibility snapshot without asking AccessibilityService
                 // for another window or changing the originating window identity.
@@ -319,6 +333,7 @@ abstract class AccessibilityAppProfile(
         val retainedRoot = AccessibilityNodeInfo.obtain(originatingRoot)
         Handler(Looper.getMainLooper()).postDelayed({
             try {
+                if (!isPluginEnabled(context)) return@postDelayed
                 try { retainedRoot.refresh() } catch (_: RuntimeException) { }
                 val composer = findNode(retainedRoot) {
                     it.isEditable && it.isEnabled && it.isVisibleToUser
@@ -378,6 +393,7 @@ abstract class AccessibilityAppProfile(
         Handler(Looper.getMainLooper()).postDelayed({
             var rescheduled = false
             try {
+                if (!isPluginEnabled(context)) return@postDelayed
                 val freshRoot = acquireChromeWindowRoot(service, windowId, originatingRoot)
                 if (freshRoot == null) {
                     if (attempt < MAX_CHROME_SEND_ATTEMPTS) {
@@ -455,6 +471,7 @@ abstract class AccessibilityAppProfile(
         val verificationRoot = AccessibilityNodeInfo.obtain(originatingRoot)
         Handler(Looper.getMainLooper()).postDelayed({
             try {
+                if (!isPluginEnabled(context)) return@postDelayed
                 val freshRoot = acquireChromeWindowRoot(service, windowId, verificationRoot)
                 if (freshRoot == null) {
                     ShouterDiagnostics.record(
@@ -705,6 +722,7 @@ abstract class AccessibilityAppProfile(
     ) {
         Handler(Looper.getMainLooper()).postDelayed({
             try {
+                if (!isPluginEnabled(context)) return@postDelayed
                 val refreshed = try {
                     originatingRoot.refresh() &&
                         originatingRoot.packageName?.toString() == packageName
