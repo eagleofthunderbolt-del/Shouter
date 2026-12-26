@@ -164,7 +164,7 @@ internal fun internalBrowserComposerTextVerified(composerValues: List<String>, e
 }
 
 internal fun classifyChatGptAiState(url: String, visibleText: String, stopControlVisible: Boolean): String {
-    val host = try { android.net.Uri.parse(url).host.orEmpty().lowercase() } catch (_: Exception) { "" }
+    val host = try { java.net.URI(url).host.orEmpty().lowercase() } catch (_: Exception) { "" }
     if (host != "chatgpt.com" && host != "chat.openai.com") return "idle"
     val text = visibleText.lowercase().replace(Regex("\\s+"), " ")
     val interrupted = text.contains("connection interrupted") &&
