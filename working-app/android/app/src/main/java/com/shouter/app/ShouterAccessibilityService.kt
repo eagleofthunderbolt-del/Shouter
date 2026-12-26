@@ -101,7 +101,7 @@ class ShouterAccessibilityService : AccessibilityService() {
                 cancelAllExternalWork()
             }
         }
-        if (Looper.myLooper() == Looper.getMainLooper()) action() else mainHandler.post(action)
+        if (Looper.myLooper() == Looper.getMainLooper()) action.run() else mainHandler.post(action)
     }
 
     private fun cancelExternalPackageWork(packageName: String) {
