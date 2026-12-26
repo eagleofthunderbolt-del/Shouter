@@ -95,7 +95,7 @@ class ShouterAccessibilityService : AccessibilityService() {
         status.getBoolean(ShouterState.SHOUTER_ENABLED, true)
 
     private fun handleExternalPluginDisabled(packageName: String) {
-        val action = {
+        val action = Runnable {
             cancelExternalPackageWork(packageName)
             if (!isShouterEnabled() || !AppPluginRegistry.hasEnabledExternalPlugins(this)) {
                 cancelAllExternalWork()
