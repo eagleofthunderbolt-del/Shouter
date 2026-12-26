@@ -1,9 +1,7 @@
 name: Shouter Android Integration CI
 
 on:
-  # Do not use workflow-level paths filters: the integration check must exist
-  # on every candidate push and supported PR target. The job-level detector
-  # decides whether emulator execution is required and fails closed.
+  # Keep the integration check present on every candidate push and supported PR target.
   push:
     branches:
       - main
@@ -17,17 +15,17 @@ on:
 permissions:
   contents: read
 
-# A core run and an Android integration run on the same ref must never cancel
-# each other. Supersession is limited to newer runs of this workflow.
 concurrency:
   group: shouter-android-integration-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  android-integration:
-    name: android-integration
+  detect:
+    name: detect-android-changes
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    outputs:
+      run_android: ${{ steps.detect.outputs.run_android }}
+      reason: ${{ steps.detect.outputs.reason }}
     steps:
       - name: Check out source and history
         uses: actions/checkout@v4
@@ -96,25 +94,63 @@ jobs:
             cat changed-files.txt
           fi
 
-      - name: Report that emulator verification is not needed
-        if: steps.detect.outputs.run_android != 'true'
-        run: echo "The always-present android-integration check passed path classification; no Android-affecting paths changed."
+  android-unit-tests:
+    name: android-unit-tests
+    needs: detect
+    if: needs.detect.outputs.run_android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
 
       - name: Set up Java
-        if: steps.detect.outputs.run_android == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Set up Gradle
-        if: steps.detect.outputs.run_android == 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      # JVM tests are deliberately isolated from emulator provisioning and ADB.
+      - name: Run JVM unit tests
+        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest
+
+      - name: Build debug APK
+        run: gradle --no-daemon --stacktrace :app:assembleDebug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: shouter-android-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+  android-integration:
+    name: android-integration
+    needs: detect
+    if: needs.detect.outputs.run_android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
 
       - name: Run Android instrumentation tests
-        if: steps.detect.outputs.run_android == 'true'
         timeout-minutes: 30
         uses: reactivecircus/android-emulator-runner@v2
         env:
@@ -129,20 +165,43 @@ jobs:
           force-avd-creation: true
           disable-animations: true
           script: |
-            # The emulator action must fail when Gradle or tee fails. Without
-            # errexit, a failed Gradle pipeline can be masked by a later zero exit.
             set -euo pipefail
+
+            # Distinguish AVD/ADB/storage setup failures from app assertions.
+            # The output path is where the previous UTP failure occurred.
+            {
+              echo "=== adb devices ==="
+              adb devices -l
+              echo "=== wait for device ==="
+              adb wait-for-device
+              echo "=== wait for Android boot ==="
+              booted=""
+              for attempt in $(seq 1 120); do
+                booted="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+                if [[ "$booted" == "1" ]]; then break; fi
+                sleep 5
+              done
+              if [[ "$booted" != "1" ]]; then
+                echo "Emulator did not report sys.boot_completed=1"
+                exit 1
+              fi
+              echo "=== storage mount ==="
+              adb shell df -h /sdcard
+              echo "=== UTP output-directory write probe ==="
+              adb shell 'mkdir -p /sdcard/Android/media/org.hei.shouter/additional_test_output && printf probe > /sdcard/Android/media/org.hei.shouter/additional_test_output/.shouter-ci-write-test && rm /sdcard/Android/media/org.hei.shouter/additional_test_output/.shouter-ci-write-test'
+              echo "Emulator boot and UTP output-directory write probe passed."
+            } 2>&1 | tee emulator-preflight.log
+
+            # Preserve pipeline failures; never let tee mask Gradle failure.
             gradle --no-daemon --stacktrace --info connectedDebugAndroidTest 2>&1 | tee instrumentation-gradle.log
 
       - name: Validate Android instrumentation results (fail closed)
-        if: steps.detect.outputs.run_android == 'true'
         shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
           import glob
           import os
-          import sys
           import xml.etree.ElementTree as ET
 
           log_path = "instrumentation-gradle.log"
@@ -175,15 +234,12 @@ jobs:
           PY
 
       - name: Capture emulator and instrumentation diagnostics
-        if: always() && steps.detect.outputs.run_android == 'true'
+        if: always()
         timeout-minutes: 5
         continue-on-error: true
         shell: bash
         run: |
           mkdir -p ci-diagnostics
-
-          # Bound each collector independently. Redirection preserves any
-          # partial output if timeout terminates a stuck adb/Gradle command.
           run_bounded() {
             local label="$1"
             local output="$2"
@@ -209,17 +265,26 @@ jobs:
           run_bounded "emulator logcat" ci-diagnostics/emulator-logcat.txt adb logcat -d -v threadtime
           run_bounded "Gradle status" ci-diagnostics/gradle-status.txt gradle --status
 
-          # Preserve primary test output and any reports that were produced.
-          if [ -f instrumentation-gradle.log ]; then cp instrumentation-gradle.log ci-diagnostics/; fi
-          if [ -d app/build/reports ]; then cp -R app/build/reports ci-diagnostics/; fi
-          if [ -d app/build/outputs/androidTest-results ]; then cp -R app/build/outputs/androidTest-results ci-diagnostics/; fi
-          if [ -d app/build/test-results ]; then cp -R app/build/test-results ci-diagnostics/; fi
+          for file in emulator-preflight.log instrumentation-gradle.log; do
+            if [[ -f "$file" ]]; then cp "$file" ci-diagnostics/; fi
+          done
+          if [[ -d app/build/reports ]]; then cp -R app/build/reports ci-diagnostics/; fi
+          if [[ -d app/build/outputs/androidTest-results ]]; then cp -R app/build/outputs/androidTest-results ci-diagnostics/; fi
+          if [[ -d app/build/test-results ]]; then cp -R app/build/test-results ci-diagnostics/; fi
 
       - name: Upload Android integration diagnostics
-        if: always() && steps.detect.outputs.run_android == 'true'
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: shouter-android-integration-diagnostics
           path: ci-diagnostics/
           if-no-files-found: warn
           retention-days: 14
+
+  android-not-required:
+    name: android-not-required
+    needs: detect
+    if: needs.detect.outputs.run_android != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "No Android-affecting paths changed; emulator verification is not required."
