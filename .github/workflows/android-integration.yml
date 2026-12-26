@@ -26,7 +26,7 @@ concurrency:
 jobs:
   android-integration:
     name: android-integration
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - name: Check out source and history
@@ -120,14 +120,15 @@ jobs:
         env:
           ANDROID_I_WANT_MY_TCG: "yes"
         with:
-          api-level: 35
+          api-level: 34
           target: google_apis
           arch: x86_64
           profile: pixel_2
-          emulator-boot-timeout: 600
+          emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           force-avd-creation: true
           disable-animations: true
+          cores: 4
           script: |
             # The emulator action must fail when Gradle or tee fails. Without
             # errexit, a failed Gradle pipeline can be masked by a later zero exit.
