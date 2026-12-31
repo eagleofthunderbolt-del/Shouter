@@ -89,9 +89,33 @@ internal fun internalBrowserShouldReinsertLegacyPendingSend(
  * Diagnostic labels and live text/value are deliberately excluded from identity.
  * Nested editable descendants collapse to their recorded logical root; ambiguity fails closed.
  */
+private val BROWSER_COMPOSER_SEARCH_PATTERN =
+    Regex("(^|[^a-z0-9])search([^a-z0-9]|$)")
+private val BROWSER_COMPOSER_SEMANTIC_PATTERN =
+    Regex("(^|[^a-z0-9])(message|prompt|reply|ask|chat)([^a-z0-9]|$)")
+private val BROWSER_COMPOSER_HOST_PATTERN =
+    Regex("(^|[-_])(composer|chat-input|message-input|prompt-input)([-_]|$)")
+
+private fun appendComposerIdentityField(builder: StringBuilder, value: String) {
+    if (value.isBlank()) return
+    if (builder.isNotEmpty()) builder.append(' ')
+    builder.append(value)
+}
+
+/**
+ * Resolves one logical ChatGPT composer using stable DOM identity only.
+ * Diagnostic labels and live text/value are deliberately excluded from identity.
+ * Nested editable descendants collapse to their recorded logical root; ambiguity fails closed.
+ *
+ * This keeps the original eligibility, identity, and first-root-wins semantics while
+ * avoiding per-control temporary lists and repeated Regex compilation.
+ */
 internal fun resolveBrowserComposerCandidates(controls: List<BrowserControl>): List<BrowserControl> {
-    val logicalCandidates = controls.filter { control ->
-        if (!control.enabled || !control.isVisible || !control.editable) return@filter false
+    val candidates = ArrayList<BrowserControl>()
+    val seenRootSelectors = HashSet<String>()
+
+    for (control in controls) {
+        if (!control.enabled || !control.isVisible || !control.editable) continue
         val tag = control.tagName.ifBlank { control.tag }.uppercase()
         val role = control.role.lowercase()
         val inputType = control.inputType.ifBlank { control.type }.lowercase()
@@ -100,24 +124,33 @@ internal fun resolveBrowserComposerCandidates(controls: List<BrowserControl>): L
             control.contentEditable || tag == "TEXTAREA" ||
             (tag == "INPUT" && (inputType.isBlank() || inputType == "text")) ||
             role == "textbox"
-        if (!supportedEditable) return@filter false
-        if ((tag == "INPUT" && inputType == "search") || role == "searchbox") {
-            return@filter false
-        }
-        val identityFields = listOf(
-            control.ariaLabel, control.placeholder, control.title,
-            control.id, control.name, control.dataTestId
-        ).filter(String::isNotBlank).joinToString(" ").lowercase()
-        if (Regex("(^|[^a-z0-9])search([^a-z0-9]|$)").containsMatchIn(identityFields)) return@filter false
-        val semanticIdentity = Regex("(^|[^a-z0-9])(message|prompt|reply|ask|chat)([^a-z0-9]|$)")
-            .containsMatchIn(identityFields)
-        val stableIdentifier = listOf(control.id, control.name, control.dataTestId)
-            .filter(String::isNotBlank).joinToString(" ").lowercase()
-        val hostIdentity = Regex("(^|[-_])(composer|chat-input|message-input|prompt-input)([-_]|$)")
-            .containsMatchIn(stableIdentifier)
-        semanticIdentity || hostIdentity
+        if (!supportedEditable) continue
+        if ((tag == "INPUT" && inputType == "search") || role == "searchbox") continue
+
+        val identityBuilder = StringBuilder()
+        appendComposerIdentityField(identityBuilder, control.ariaLabel)
+        appendComposerIdentityField(identityBuilder, control.placeholder)
+        appendComposerIdentityField(identityBuilder, control.title)
+        appendComposerIdentityField(identityBuilder, control.id)
+        appendComposerIdentityField(identityBuilder, control.name)
+        appendComposerIdentityField(identityBuilder, control.dataTestId)
+        val identityFields = identityBuilder.toString().lowercase()
+        if (BROWSER_COMPOSER_SEARCH_PATTERN.containsMatchIn(identityFields)) continue
+        val semanticIdentity =
+            BROWSER_COMPOSER_SEMANTIC_PATTERN.containsMatchIn(identityFields)
+
+        val stableIdentifierBuilder = StringBuilder()
+        appendComposerIdentityField(stableIdentifierBuilder, control.id)
+        appendComposerIdentityField(stableIdentifierBuilder, control.name)
+        appendComposerIdentityField(stableIdentifierBuilder, control.dataTestId)
+        val stableIdentifier = stableIdentifierBuilder.toString().lowercase()
+        val hostIdentity = BROWSER_COMPOSER_HOST_PATTERN.containsMatchIn(stableIdentifier)
+        if (!semanticIdentity && !hostIdentity) continue
+
+        val rootSelector = control.composerRootSelector.ifBlank { control.selector }
+        if (seenRootSelectors.add(rootSelector)) candidates.add(control)
     }
-    return logicalCandidates.distinctBy { it.composerRootSelector.ifBlank { it.selector } }
+    return candidates
 }
 
 internal fun resolveChatGPTComposer(controls: List<BrowserControl>): BrowserControl? =
