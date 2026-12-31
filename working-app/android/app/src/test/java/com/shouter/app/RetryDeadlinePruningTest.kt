@@ -61,8 +61,9 @@ class RetryDeadlinePruningTest {
             "internal_browser_retry_after_profile-b_due" to 100L,
             "internal_browser_handled_at_profile-a_old" to 1L
         )
-        assertTrue(
-            expiredRetryDeadlinePreferenceKeys(preferences, "internal_browser_retry_after_", 100L).isEmpty()
+        assertEquals(
+            listOf("internal_browser_retry_after_profile-b_due"),
+            expiredRetryDeadlinePreferenceKeys(preferences, "internal_browser_retry_after_", 100L)
         )
     }
 
