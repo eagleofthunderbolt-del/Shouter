@@ -1274,7 +1274,7 @@ class BrowserWorkspaceActivity : Activity() {
         panel: Panel,
         profileId: String,
         attempt: Int,
-        token: Long
+        token: Int
     ) {
         val delayMs = RendererRecoveryPolicy.delayMillis(attempt)
         InternalBrowserDiagnostics.record(
