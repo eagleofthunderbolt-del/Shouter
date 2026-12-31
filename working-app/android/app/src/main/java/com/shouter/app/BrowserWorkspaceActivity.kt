@@ -34,6 +34,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.Executors
 
 /**
  * Multi-panel workspace for isolated browser profiles.
@@ -1212,18 +1213,68 @@ class BrowserWorkspaceActivity : Activity() {
             return
         }
         panel.rendererRecoveryScheduled = true
-        panel.rendererRecoveryAttempts = RendererRecoveryPolicy.boundedAttempts(
-            panel.rendererRecoveryAttempts + 1
-        )
-        persistRendererRecoveryAttempts(panel.profile.id, panel.rendererRecoveryAttempts)
-        val attempt = panel.rendererRecoveryAttempts
-        val delayMs = RendererRecoveryPolicy.delayMillis(attempt)
+        val attempt = RendererRecoveryPolicy.boundedAttempts(panel.rendererRecoveryAttempts + 1)
         val token = panel.rendererRecoveryCallback.replacePending(panel::removeCallback)
         val profileId = panel.profile.id
 
+        // Do not schedule the renderer retry until the increment is durably
+        // committed. The single process-wide executor serializes budget writes
+        // and keeps disk I/O off the main thread.
+        val persistRunnable = object : Runnable {
+            override fun run() {
+                if (!panel.rendererRecoveryCallback.isCurrent(token, this)) return
+                panel.rendererRecoveryCallback.clear(this)
+                if (isFinishing || isDestroyed || panels[profileId] !== panel) {
+                    panel.rendererRecoveryScheduled = false
+                    return
+                }
+                if (!rendererRecoveryBudgetPersisted) {
+                    panel.rendererRecoveryScheduled = false
+                    panel.rendererRecoveryPaused = true
+                    panel.toggle.text = "Retry"
+                    panel.body.removeAllViews()
+                    panel.body.addView(text(
+                        "Automatic recovery could not save its retry budget. Tap Retry to try again.",
+                        12f, mutedColor
+                    ), matchWrap().apply { topMargin = dp(8) })
+                    InternalBrowserDiagnostics.record(
+                        this@BrowserWorkspaceActivity, profileId, "RENDERER_RECOVERY_BUDGET_WRITE_FAILED",
+                        "attempt=$attempt; recovery was not started because durable persistence failed"
+                    )
+                    return
+                }
+                panel.rendererRecoveryAttempts = attempt
+                schedulePersistedRendererRecovery(panel, profileId, attempt, token)
+            }
+        }
+        panel.rendererRecoveryCallback.track(token, persistRunnable)
+        rendererRecoveryPersistenceExecutor.execute {
+            val persisted = try {
+                getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE).edit()
+                    .putInt(rendererRecoveryAttemptsKey(profileId), attempt)
+                    .commit()
+            } catch (_: Exception) {
+                false
+            }
+            runOnUiThread {
+                rendererRecoveryBudgetPersisted = persisted
+                panel.body.post(persistRunnable)
+            }
+        }
+    }
+
+    @Volatile private var rendererRecoveryBudgetPersisted = false
+
+    private fun schedulePersistedRendererRecovery(
+        panel: Panel,
+        profileId: String,
+        attempt: Int,
+        token: Long
+    ) {
+        val delayMs = RendererRecoveryPolicy.delayMillis(attempt)
         InternalBrowserDiagnostics.record(
             this, profileId, "RENDERER_RECOVERY_SCHEDULED",
-            "attempt=$attempt delayMs=$delayMs; automatic attempts bounded at ${RendererRecoveryPolicy.MAX_AUTOMATIC_ATTEMPTS}"
+            "attempt=$attempt delayMs=$delayMs; automatic attempts bounded at ${RendererRecoveryPolicy.MAX_AUTOMATIC_ATTEMPTS}; budget durably committed"
         )
         panel.toggle.text = "Close"
         val recoveryRunnable = object : Runnable {
@@ -1331,12 +1382,12 @@ class BrowserWorkspaceActivity : Activity() {
         )
 
     private fun persistRendererRecoveryAttempts(profileId: String, attempts: Int) {
-        getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE).edit()
-            .putInt(
-                rendererRecoveryAttemptsKey(profileId),
-                RendererRecoveryPolicy.boundedAttempts(attempts)
-            )
-            .apply()
+        val bounded = RendererRecoveryPolicy.boundedAttempts(attempts)
+        rendererRecoveryPersistenceExecutor.execute {
+            getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE).edit()
+                .putInt(rendererRecoveryAttemptsKey(profileId), bounded)
+                .commit()
+        }
     }
 
     private fun recordProcessStart() {
@@ -1621,6 +1672,9 @@ class BrowserWorkspaceActivity : Activity() {
 
     companion object {
         @Volatile private var activeWorkspace: java.lang.ref.WeakReference<BrowserWorkspaceActivity>? = null
+        private val rendererRecoveryPersistenceExecutor = Executors.newSingleThreadExecutor { task ->
+            Thread(task, "shouter-renderer-recovery-budget").apply { isDaemon = true }
+        }
 
         fun releaseProfileForRemoval(context: android.content.Context, id: String): Boolean {
             val workspace = activeWorkspace?.get() ?: return true
