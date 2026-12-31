@@ -1,12 +1,28 @@
 package com.shouter.app
 
-/**
- * Removes only retry deadlines that are already due. Future deadlines remain
- * available for the existing retry gate; no command state is discarded.
- */
-internal fun pruneExpiredRetryDeadlines(
-    deadlines: MutableMap<String, Long>,
-    nowMillis: Long
-) {
+internal const val PERSISTED_RETRY_DEADLINE_PRUNE_INTERVAL_MS = 6 * 60 * 60 * 1000L
+
+/** Removes only retry deadlines that are already due. */
+internal fun pruneExpiredRetryDeadlines(deadlines: MutableMap<String, Long>, nowMillis: Long) {
     deadlines.entries.removeAll { it.value <= nowMillis }
 }
+
+/** Finds expired persisted retry-deadline keys matching the supplied prefix. */
+internal fun expiredRetryDeadlinePreferenceKeys(
+    preferences: Map<String, *>,
+    retryDeadlinePrefix: String,
+    nowMillis: Long
+): List<String> = preferences.entries.mapNotNull { (key, value) ->
+    if (key.startsWith(retryDeadlinePrefix) && (value as? Long)?.let { it <= nowMillis } == true) key else null
+}
+
+/**
+ * Avoids materializing SharedPreferences.all on every retry. Preferences are
+ * scanned at most once per app-wide interval. If the wall clock moves backwards,
+ * cleanup is deferred until the clock reaches the next interval boundary
+ * rather than causing a full preference scan on every retry.
+ */
+internal fun shouldPrunePersistedRetryDeadlines(lastPrunedAtMillis: Long, nowMillis: Long): Boolean =
+    lastPrunedAtMillis <= 0L ||
+        (nowMillis >= lastPrunedAtMillis &&
+            nowMillis - lastPrunedAtMillis >= PERSISTED_RETRY_DEADLINE_PRUNE_INTERVAL_MS)

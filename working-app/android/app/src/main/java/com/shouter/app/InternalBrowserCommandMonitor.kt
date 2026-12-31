@@ -1579,7 +1579,18 @@ internal class InternalBrowserCommandMonitor(
         synchronized(retryAfterLock) {
             pruneExpiredRetryDeadlines(retryAfterByCommand, now)
             retryAfterByCommand[id] = until
-            prefs.edit().putLong(internalBrowserProfileStateKey(RETRY_AFTER_PREFIX, browserId) + id, until).apply()
+
+            // Retry deadlines are persisted per command across all profiles.
+            // One app-wide throttle prevents each profile from copying prefs.all.
+            val retryPrefix = internalBrowserProfileStateKey(RETRY_AFTER_PREFIX, browserId)
+            synchronized(RETRY_DEADLINE_PRUNE_LOCK) {
+                val editor = prefs.edit()
+                if (shouldPrunePersistedRetryDeadlines(prefs.getLong(RETRY_DEADLINE_PRUNED_AT_KEY, 0L), now)) {
+                    expiredRetryDeadlinePreferenceKeys(prefs.all, RETRY_AFTER_PREFIX, now).forEach(editor::remove)
+                    editor.putLong(RETRY_DEADLINE_PRUNED_AT_KEY, now)
+                }
+                editor.putLong(retryPrefix + id, until).apply()
+            }
         }
     }
 
@@ -1837,8 +1848,10 @@ internal class InternalBrowserCommandMonitor(
         const val SEND_VERIFY_DELAY_MS = 600L
         const val SEND_VERIFY_ATTEMPTS = 10
         const val RETRY_AFTER_PREFIX = "internal_browser_retry_after_"
+        const val RETRY_DEADLINE_PRUNED_AT_KEY = "internal_browser_retry_deadline_pruned_at"
         const val IN_FLIGHT_TTL_MS = 30_000L
         val SEND_LABELS = setOf("send", "send message", "send prompt", "submit")
+        val RETRY_DEADLINE_PRUNE_LOCK = Any()
         val HANDLED_LOCK = Any()
     }
 }
