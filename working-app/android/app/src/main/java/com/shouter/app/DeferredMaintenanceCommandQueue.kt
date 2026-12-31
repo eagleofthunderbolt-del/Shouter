@@ -70,7 +70,7 @@ internal object DeferredMaintenanceCommandQueue {
     }
 
     private fun appendEncoded(builder: StringBuilder, command: ShouterCommand) {
-        if (builder.isNotEmpty()) builder.append('\\n')
+        if (builder.isNotEmpty()) builder.append('\n')
         builder.append(command.type.name).append('|').append(command.id)
     }
 }
