@@ -19,8 +19,8 @@ class ContextWindowRecoveryWindowStateTest {
     @Test fun anEmptySnapshotDoesNotClearDeduplicationStateDuringTransitions() {
         val keys = mutableSetOf("com.openai.chatgpt:4", "com.android.chrome:7")
 
-        // The service wrapper skips pruning for an empty snapshot; verify the
-        // underlying key operation is never asked to interpret it as closure.
+        pruneInactiveContextWindowKeys(keys, emptySet())
+
         assertEquals(setOf("com.openai.chatgpt:4", "com.android.chrome:7"), keys)
     }
 
