@@ -74,16 +74,24 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
             .putLong(ShouterState.SCAN_COUNT, status.getLong(ShouterState.SCAN_COUNT, 0L) + 1L)
             .putString(ShouterState.LAST_EVENT_APP, packageName ?: "Unknown")
             .apply()
-        windows.orEmpty().forEach { window ->
-            try {
-                // inspectWindow validates the actual window package immediately after
-                // acquiring its root, preserving multi-window discovery for enabled apps.
-                if (isShouterEnabled() && AppPluginRegistry.hasEnabledExternalPlugins(this)) {
-                    inspectWindow(window)
+        val activeWindows = windows
+        val activeWindowIds = activeWindows?.mapTo(mutableSetOf()) { it.id }
+        try {
+            activeWindows.orEmpty().forEach { window ->
+                try {
+                    // inspectWindow validates the actual window package immediately after
+                    // acquiring its root, preserving multi-window discovery for enabled apps.
+                    if (isShouterEnabled() && AppPluginRegistry.hasEnabledExternalPlugins(this)) {
+                        inspectWindow(window)
+                    }
+                } finally {
+                    window.recycle()
                 }
-            } finally {
-                window.recycle()
             }
+        } finally {
+            // Window IDs are available even when a transiently changing window has no
+            // readable root. Prune only IDs absent from the complete window snapshot.
+            activeWindowIds?.let(ContextWindowRecovery::pruneInactiveWindows)
         }
     }
 
