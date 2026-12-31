@@ -17,8 +17,8 @@ internal fun expiredRetryDeadlinePreferenceKeys(
 }
 
 /**
- * Avoids materializing SharedPreferences.all on every retry. A profile is
- * scanned at most once per interval. If the wall clock moves backwards,
+ * Avoids materializing SharedPreferences.all on every retry. Preferences are
+ * scanned at most once per app-wide interval. If the wall clock moves backwards,
  * cleanup is deferred until the clock reaches the next interval boundary
  * rather than causing a full preference scan on every retry.
  */
