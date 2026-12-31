@@ -11,7 +11,9 @@ internal object RendererRecoveryPolicy {
     private const val MAX_DELAY_MS = 60_000L
 
     fun shouldPauseBeforeNextAttempt(completedAttempts: Int): Boolean =
-        completedAttempts >= MAX_AUTOMATIC_ATTEMPTS
+        boundedAttempts(completedAttempts) >= MAX_AUTOMATIC_ATTEMPTS
+
+    fun boundedAttempts(attempts: Int): Int = attempts.coerceIn(0, MAX_AUTOMATIC_ATTEMPTS)
 
     fun delayMillis(attempt: Int): Long {
         require(attempt > 0) { "attempt must be positive" }
