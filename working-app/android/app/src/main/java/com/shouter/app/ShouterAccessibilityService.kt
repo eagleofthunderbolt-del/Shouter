@@ -244,42 +244,40 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
         // ChatGPT displays a visible "Continued from your past chat" banner
         // near the top after New Chat recovery. Use that banner as the explicit
         // confirmation signal before resuming a held command or sending recovery text.
-        val recoveryReady = ContextWindowRecovery.isContinuationChat(
-            root,
-            allowShortBanner = profile.packageName == "com.openai.chatgpt"
-        )
-        if (!recoveryReady) {
-            if (retry == 0) {
-                val detail = "Continuation banner check did not match; visible banner text: " +
-                    ContextWindowRecovery.continuationTextDiagnostics(root)
-                ShouterDiagnostics.record(this, "CONTEXT", detail)
-            }
-            root.recycle()
-            val waitReason = "Waiting for 'Continued from your past chat' banner"
-            retryContextRecovery(profile, windowId, retry, waitReason)
-            return
-        }
-
-        // The continuation banner can render before ChatGPT restores its composer.
-        // Do not inject into the transition screen: wait for the native GPT composer.
-        // This is deliberately limited to GPT Android; browser recovery stays unchanged.
-        if (profile.packageName == "com.openai.chatgpt" && !hasEditableComposer(root)) {
-            root.recycle()
-            if (composerRetry < 20) {
-                if (composerRetry == 0) {
-                    ShouterDiagnostics.record(this, "CONTEXT", "Continuation confirmed; waiting for GPT Android composer")
+        withOwnedRoot(root, { it.recycle() }) { ownedRoot ->
+            val recoveryReady = ContextWindowRecovery.isContinuationChat(
+                ownedRoot,
+                allowShortBanner = profile.packageName == "com.openai.chatgpt"
+            )
+            if (!recoveryReady) {
+                if (retry == 0) {
+                    val detail = "Continuation banner check did not match; visible banner text: " +
+                        ContextWindowRecovery.continuationTextDiagnostics(ownedRoot)
+                    ShouterDiagnostics.record(this, "CONTEXT", detail)
                 }
-                postContextRecovery(profile, windowId, 300L) {
-                    attemptContextRecovery(profile, windowId, retry, composerRetry + 1)
-                }
-            } else {
-                ShouterDiagnostics.record(this, "FAILURE", "GPT Android continuation banner appeared, but composer did not become available; activation was not inserted")
-                recordAction("New chat opened, but GPT Android composer was not ready")
+                val waitReason = "Waiting for 'Continued from your past chat' banner"
+                retryContextRecovery(profile, windowId, retry, waitReason)
+                return@withOwnedRoot
             }
-            return
-        }
 
-        try {
+            // The continuation banner can render before ChatGPT restores its composer.
+            // Do not inject into the transition screen: wait for the native GPT composer.
+            // This is deliberately limited to GPT Android; browser recovery stays unchanged.
+            if (profile.packageName == "com.openai.chatgpt" && !hasEditableComposer(ownedRoot)) {
+                if (composerRetry < 20) {
+                    if (composerRetry == 0) {
+                        ShouterDiagnostics.record(this, "CONTEXT", "Continuation confirmed; waiting for GPT Android composer")
+                    }
+                    postContextRecovery(profile, windowId, 300L) {
+                        attemptContextRecovery(profile, windowId, retry, composerRetry + 1)
+                    }
+                } else {
+                    ShouterDiagnostics.record(this, "FAILURE", "GPT Android continuation banner appeared, but composer did not become available; activation was not inserted")
+                    recordAction("New chat opened, but GPT Android composer was not ready")
+                }
+                return@withOwnedRoot
+            }
+
             ShouterDiagnostics.record(
                 this,
                 "CONTEXT",
@@ -292,7 +290,7 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
                     processCommand(command, profile, windowId)
                 }
             } else {
-                when (profile.sendActivation(root, this, windowId)) {
+                when (profile.sendActivation(ownedRoot, this, windowId)) {
                     ActivationResult.SENT -> {
                         ShouterDiagnostics.record(this, "ACTION", "Recovery Send click accepted by Android UI")
                         recordAction("Context recovery Send click accepted")
@@ -307,8 +305,6 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
                     }
                 }
             }
-        } finally {
-            root.recycle()
         }
     }
 
@@ -421,24 +417,26 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
             return
         }
 
-        ShouterDiagnostics.record(this, "ACTION", "Attempting activation in ${profile.packageName} · ${command.id}")
-        when (profile.sendActivation(root, this, windowId, originatingWindow)) {
-            ActivationResult.SENT -> {
-                ShouterDiagnostics.record(
-                    this,
-                    "LIMIT",
-                    "Android accepted Send click; remote receipt is not observable here · ${command.id}"
-                )
-                recordAction("Send click accepted by Android UI · ${command.id}")
-            }
-            ActivationResult.FAILED -> {
-                ShouterDiagnostics.record(this, "FAILURE", "Activation attempt failed · ${command.id}")
-                recordAction("Command detected, but activation could not be sent · ${command.id}")
-            }
-            ActivationResult.PENDING -> {
-                val target = if (profile.packageName == "com.openai.chatgpt") "GPT Android" else "browser"
-                ShouterDiagnostics.record(this, "ACTION", "$target Send check scheduled; waiting for refreshed accessibility tree · ${command.id}")
-                recordAction("Waiting for $target Send control · ${command.id}")
+        withOwnedRoot(root, { it.recycle() }) { ownedRoot ->
+            ShouterDiagnostics.record(this, "ACTION", "Attempting activation in ${profile.packageName} · ${command.id}")
+            when (profile.sendActivation(ownedRoot, this, windowId, originatingWindow)) {
+                ActivationResult.SENT -> {
+                    ShouterDiagnostics.record(
+                        this,
+                        "LIMIT",
+                        "Android accepted Send click; remote receipt is not observable here · ${command.id}"
+                    )
+                    recordAction("Send click accepted by Android UI · ${command.id}")
+                }
+                ActivationResult.FAILED -> {
+                    ShouterDiagnostics.record(this, "FAILURE", "Activation attempt failed · ${command.id}")
+                    recordAction("Command detected, but activation could not be sent · ${command.id}")
+                }
+                ActivationResult.PENDING -> {
+                    val target = if (profile.packageName == "com.openai.chatgpt") "GPT Android" else "browser"
+                    ShouterDiagnostics.record(this, "ACTION", "$target Send check scheduled; waiting for refreshed accessibility tree · ${command.id}")
+                    recordAction("Waiting for $target Send control · ${command.id}")
+                }
             }
         }
     }
