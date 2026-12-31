@@ -16,6 +16,9 @@ object ContextWindowRecovery {
      * remove its ID from that snapshot, so recovery de-duplication survives reloads.
      */
     fun pruneInactiveWindows(activeWindowIds: Set<Int>) {
+        // An empty snapshot can occur during service/window transitions. Keep the
+        // de-duplication fence until a non-empty snapshot confirms surviving windows.
+        if (activeWindowIds.isEmpty()) return
         pruneInactiveContextWindowKeys(handledWindows, activeWindowIds)
         pruneInactiveContextWindowKeys(lastReportedState.keys, activeWindowIds)
     }
