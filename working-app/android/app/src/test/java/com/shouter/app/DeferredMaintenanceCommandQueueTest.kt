@@ -40,11 +40,50 @@ class DeferredMaintenanceCommandQueueTest {
 
     @Test
     fun malformedAndNonMaintenanceEntriesAreIgnored() {
-        val encoded = "IM_DEACTIVATING|$UUID\nMAINTENANCE_DIAGNOSTICS|not-a-uuid\nMAINTENANCE_UPDATE_STAGE|$OTHER_UUID"
+        val encoded = "IM_DEACTIVATING|$UUID\nMAINTENANCE_DIAGNOSTICS|not-a-uuid\n" +
+            "MAINTENANCE_UPDATE_STAGE|$OTHER_UUID"
         val decoded = DeferredMaintenanceCommandQueue.decode(encoded)
 
         assertEquals(listOf(ShouterCommand(CommandType.MAINTENANCE_UPDATE_STAGE, OTHER_UUID)), decoded)
         assertTrue(DeferredMaintenanceCommandQueue.decode("").isEmpty())
+    }
+
+    @Test
+    fun parserPreservesFirstOccurrenceAndLineEndingSemanticsWithoutSplitFields() {
+        val encoded = "MAINTENANCE_DIAGNOSTICS|$UUID\r\n" +
+            "MAINTENANCE_UPDATE_CHECK|$OTHER_UUID\r\n" +
+            "MAINTENANCE_UPDATE_STAGE|$UUID\n" +
+            "MAINTENANCE_DIAGNOSTICS|$UUID|extra\n" +
+            "MAINTENANCE_DIAGNOSTICS||\n"
+
+        assertEquals(
+            listOf(
+                ShouterCommand(CommandType.MAINTENANCE_DIAGNOSTICS, UUID),
+                ShouterCommand(CommandType.MAINTENANCE_UPDATE_CHECK, OTHER_UUID)
+            ),
+            DeferredMaintenanceCommandQueue.decode(encoded)
+        )
+    }
+
+    @Test
+    fun addAndRemoveRetainStableOrderAndReplaceAllOccurrencesOfAnId() {
+        val encoded = "MAINTENANCE_DIAGNOSTICS|$UUID\n" +
+            "MAINTENANCE_UPDATE_CHECK|$OTHER_UUID\n" +
+            "MAINTENANCE_UPDATE_STAGE|$UUID"
+        val replacement = ShouterCommand(CommandType.MAINTENANCE_UPDATE_STAGE, UUID)
+
+        val added = DeferredMaintenanceCommandQueue.add(encoded, replacement)
+        assertEquals(
+            listOf(
+                ShouterCommand(CommandType.MAINTENANCE_UPDATE_CHECK, OTHER_UUID),
+                replacement
+            ),
+            DeferredMaintenanceCommandQueue.decode(added)
+        )
+        assertEquals(
+            listOf(ShouterCommand(CommandType.MAINTENANCE_UPDATE_CHECK, OTHER_UUID)),
+            DeferredMaintenanceCommandQueue.decode(DeferredMaintenanceCommandQueue.remove(encoded, UUID))
+        )
     }
 
     private companion object {
