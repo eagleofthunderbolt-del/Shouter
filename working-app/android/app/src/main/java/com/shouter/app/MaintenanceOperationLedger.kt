@@ -33,6 +33,13 @@ internal interface MaintenanceOperationStore {
     fun write(key: String, value: String): Boolean
 }
 
+/** Stable per-profile key namespace used by the persistent maintenance ledger. */
+internal fun maintenanceOperationPreferenceKeyPrefix(profileId: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(profileId.toByteArray())
+    val hash = digest.joinToString("") { "%02x".format(it) }
+    return "maintenance_operation_v1_${hash.take(24)}_"
+}
+
 /**
  * Persistent, fail-closed idempotency ledger for agent maintenance commands.
  *
@@ -184,6 +191,17 @@ internal object MaintenanceOperationLedger {
         generation: String,
         terminalState: MaintenanceOperationState
     ): Boolean = core(context).complete(profileId, commandUuid, generation, terminalState)
+
+    /** Removes only ledger records whose hashed namespace belongs to this profile. */
+    fun clearProfile(context: Context, profileId: String): Boolean = synchronized(this) {
+        if (profileId.isBlank()) return@synchronized false
+        val preferences = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefix = maintenanceOperationPreferenceKeyPrefix(profileId)
+        val keys = preferences.all.keys.filter { it.startsWith(prefix) }
+        val editor = preferences.edit()
+        keys.forEach(editor::remove)
+        editor.commit()
+    }
 
     private fun core(context: Context): MaintenanceOperationLedgerCore {
         instance?.let { return it }
