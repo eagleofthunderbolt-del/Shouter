@@ -1190,7 +1190,7 @@ class BrowserWorkspaceActivity : Activity() {
             panel.rendererRecoveryScheduled = false
             if (isFinishing || isDestroyed || panels[profileId] !== panel ||
                 panel.webView != null || profileId !in expandedOrder) {
-                return@postDelayed
+                return@postRecovery
             }
 
             val latestProfile = BrowserProfileRepository.find(this, profileId)
@@ -1198,7 +1198,7 @@ class BrowserWorkspaceActivity : Activity() {
                 expandedOrder.remove(profileId)
                 persistExpandedPanels()
                 panel.toggle.text = "Open"
-                return@postDelayed
+                return@postRecovery
             }
 
             panel.profile = latestProfile
