@@ -9,6 +9,30 @@ import android.view.accessibility.AccessibilityNodeInfo
  * Captures UI control metadata without reading node.text or storing arbitrary descriptions.
  * Reports are kept separately per accessibility window, then combined for the existing Copy UI Inspection button.
  */
+/**
+ * Bounds the per-window capture-throttle map to keys used in the recent
+ * inspection window. This map only suppresses captures for one second, so
+ * entries older than ten seconds cannot affect behavior.
+ *
+ * Caller serializes access; ShouterUiInspector.capture is synchronized.
+ */
+internal object UiInspectionCaptureThrottle {
+    private const val MAX_ENTRY_AGE_MS = 10_000L
+
+    fun shouldCapture(
+        lastCaptureAt: MutableMap<String, Long>,
+        captureKey: String,
+        nowElapsedMs: Long,
+        force: Boolean
+    ): Boolean {
+        lastCaptureAt.entries.removeAll { nowElapsedMs - it.value >= MAX_ENTRY_AGE_MS }
+        val previousCapture = lastCaptureAt[captureKey] ?: 0L
+        if (!force && nowElapsedMs - previousCapture < MIN_CAPTURE_INTERVAL_MS) return false
+        lastCaptureAt[captureKey] = nowElapsedMs
+        return true
+    }
+}
+
 object ShouterUiInspector {
     private const val MAX_VISITED = 1200
     private const val MAX_ROWS = 120
@@ -41,9 +65,7 @@ object ShouterUiInspector {
     ) {
         val now = SystemClock.elapsedRealtime()
         val captureKey = "$packageName:$windowId"
-        val previousCapture = lastCaptureAt[captureKey] ?: 0L
-        if (!force && now - previousCapture < MIN_CAPTURE_INTERVAL_MS) return
-        lastCaptureAt[captureKey] = now
+        if (!UiInspectionCaptureThrottle.shouldCapture(lastCaptureAt, captureKey, now, force)) return
 
         val rows = mutableListOf<String>()
         var visited = 0
