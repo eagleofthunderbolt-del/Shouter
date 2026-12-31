@@ -33,7 +33,7 @@ class RendererRecoveryBudgetPersistenceTest {
         val writes = mutableListOf<Int>()
         val persistence = RendererRecoveryBudgetPersistence(
             executor,
-            read = { diskValue },
+            readPersisted = { diskValue },
             write = { _, attempts ->
                 writes += attempts
                 diskValue = attempts
@@ -61,7 +61,7 @@ class RendererRecoveryBudgetPersistenceTest {
         var allowReset = false
         val persistence = RendererRecoveryBudgetPersistence(
             executor,
-            read = { diskValue },
+            readPersisted = { diskValue },
             write = { _, attempts ->
                 writes += attempts
                 if (attempts == 0 && !allowReset) false
@@ -88,7 +88,7 @@ class RendererRecoveryBudgetPersistenceTest {
         var diskValue = 7
         val persistence = RendererRecoveryBudgetPersistence(
             executor,
-            read = { diskValue },
+            readPersisted = { diskValue },
             write = { _, attempts ->
                 if (attempts == 8) false else {
                     diskValue = attempts
@@ -112,7 +112,7 @@ class RendererRecoveryBudgetPersistenceTest {
         var diskValue = 0
         val persistence = RendererRecoveryBudgetPersistence(
             executor,
-            read = { diskValue },
+            readPersisted = { diskValue },
             write = { _, attempts -> diskValue = attempts; true }
         )
         var result: Pair<Boolean, Int>? = null
@@ -133,7 +133,7 @@ class RendererRecoveryBudgetPersistenceTest {
         val executor = QueuedExecutor()
         val persistence = RendererRecoveryBudgetPersistence(
             executor,
-            read = { 8 },
+            readPersisted = { 8 },
             write = { _, _ -> false }
         )
         var result: Pair<Boolean, Int>? = null
@@ -152,7 +152,7 @@ class RendererRecoveryBudgetPersistenceTest {
         val executor = QueuedExecutor()
         val persistence = RendererRecoveryBudgetPersistence(
             executor,
-            read = { 2 },
+            readPersisted = { 2 },
             write = { _, _ -> throw IllegalStateException("storage unavailable") }
         )
         var result: Pair<Boolean, Int>? = null
@@ -172,7 +172,7 @@ class RendererRecoveryBudgetPersistenceTest {
         val writes = mutableListOf<Int>()
         val persistence = RendererRecoveryBudgetPersistence(
             executor,
-            read = { diskValue },
+            readPersisted = { diskValue },
             write = { _, attempts -> writes += attempts; diskValue = attempts; true }
         )
 
