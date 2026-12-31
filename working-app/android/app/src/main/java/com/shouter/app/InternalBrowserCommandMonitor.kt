@@ -1583,14 +1583,14 @@ internal class InternalBrowserCommandMonitor(
             // Retry deadlines are persisted per command across all profiles.
             // One app-wide throttle prevents each profile from copying prefs.all.
             val retryPrefix = internalBrowserProfileStateKey(RETRY_AFTER_PREFIX, browserId)
-            val editor = prefs.edit()
             synchronized(RETRY_DEADLINE_PRUNE_LOCK) {
+                val editor = prefs.edit()
                 if (shouldPrunePersistedRetryDeadlines(prefs.getLong(RETRY_DEADLINE_PRUNED_AT_KEY, 0L), now)) {
                     expiredRetryDeadlinePreferenceKeys(prefs.all, RETRY_AFTER_PREFIX, now).forEach(editor::remove)
                     editor.putLong(RETRY_DEADLINE_PRUNED_AT_KEY, now)
                 }
+                editor.putLong(retryPrefix + id, until).apply()
             }
-            editor.putLong(retryPrefix + id, until).apply()
         }
     }
 
