@@ -1226,6 +1226,10 @@ class BrowserWorkspaceActivity : Activity() {
         }
         panel.rendererRecoveryScheduled = true
         val attempt = RendererRecoveryPolicy.boundedAttempts(panel.rendererRecoveryAttempts + 1)
+        // Reserve the attempt in memory before queuing the write. Cancelling the
+        // UI callback (for example when the panel collapses) does not cancel the
+        // serialized disk write, so the in-memory budget must not lag behind it.
+        panel.rendererRecoveryAttempts = attempt
         val token = panel.rendererRecoveryCallback.replacePending(panel::removeCallback)
         val profileId = panel.profile.id
 
