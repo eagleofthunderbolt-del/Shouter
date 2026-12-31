@@ -83,9 +83,13 @@ class BrowserWorkspaceActivity : Activity() {
         var expanded = false
         var rendererRecoveryAttempts = 0
         var rendererRecoveryScheduled = false
-        var rendererRecoveryToken = 0
-        var rendererStableToken = 0
+        val rendererRecoveryCallback = CancellableCallbackSlot()
+        val rendererStabilityCallback = CancellableCallbackSlot()
         var lastWebTouchAtMs = 0L
+
+        fun removeCallback(callback: Runnable) {
+            if (::body.isInitialized) body.removeCallbacks(callback)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -810,7 +814,7 @@ class BrowserWorkspaceActivity : Activity() {
                     // A dead renderer cannot be reused. Keep the panel's open intent,
                     // rebuild the WebView, and reload the last saved URL. Retries are
                     // unlimited; exponential backoff prevents a rapid crash/recreate loop.
-                    panel.rendererStableToken += 1
+                    panel.rendererStabilityCallback.cancel(panel::removeCallback)
                     discardCrashedPanel(panel, view ?: panel.webView, keepOpen = true)
                     InternalBrowserDiagnostics.record(
                         this@BrowserWorkspaceActivity, panel.profile.id, "RENDERER_RECOVERY",
@@ -901,10 +905,8 @@ class BrowserWorkspaceActivity : Activity() {
     }
 
     private fun collapsePanel(panel: Panel, updatePersistedState: Boolean = true) {
-        // Explicit close/removal cancels any pending automatic recovery.
-        panel.rendererRecoveryToken += 1
-        panel.rendererRecoveryScheduled = false
-        panel.rendererStableToken += 1
+        // Explicit close/removal releases queued renderer callbacks immediately.
+        cancelRendererCallbacks(panel)
         val webView = panel.webView
         panel.monitor?.stop()
         panel.monitor = null
@@ -1157,13 +1159,19 @@ class BrowserWorkspaceActivity : Activity() {
         }
     }
 
+    private fun cancelRendererCallbacks(panel: Panel) {
+        panel.rendererRecoveryCallback.cancel(panel::removeCallback)
+        panel.rendererStabilityCallback.cancel(panel::removeCallback)
+        panel.rendererRecoveryScheduled = false
+    }
+
     private fun scheduleRendererRecovery(panel: Panel) {
-        if (panel.rendererRecoveryScheduled) return
+        if (panel.rendererRecoveryScheduled || isFinishing || isDestroyed) return
         panel.rendererRecoveryScheduled = true
         panel.rendererRecoveryAttempts += 1
         val attempt = panel.rendererRecoveryAttempts
         val delayMs = (1_500L * (1L shl (attempt - 1).coerceAtMost(6))).coerceAtMost(60_000L)
-        val token = ++panel.rendererRecoveryToken
+        val token = panel.rendererRecoveryCallback.replacePending(panel::removeCallback)
         val profileId = panel.profile.id
 
         InternalBrowserDiagnostics.record(
@@ -1171,57 +1179,76 @@ class BrowserWorkspaceActivity : Activity() {
             "attempt=$attempt delayMs=$delayMs; unlimited retry policy"
         )
         panel.toggle.text = "Close"
-        panel.body.postDelayed({
-            if (token != panel.rendererRecoveryToken) return@postDelayed
-            panel.rendererRecoveryScheduled = false
-            if (isFinishing || isDestroyed || panels[profileId] !== panel ||
-                panel.webView != null || profileId !in expandedOrder) {
-                return@postDelayed
-            }
-
-            val latestProfile = BrowserProfileRepository.find(this, profileId)
-            if (latestProfile == null) {
-                expandedOrder.remove(profileId)
-                persistExpandedPanels()
-                panel.toggle.text = "Open"
-                return@postDelayed
-            }
-
-            panel.profile = latestProfile
-            InternalBrowserDiagnostics.record(
-                this, profileId, "RENDERER_RECOVERY_RETRY",
-                "attempt=$attempt; reopening isolated WebView at saved URL"
-            )
-            expandPanel(panel)
-
-            // Also retry if WebView/profile initialization itself failed before a
-            // renderer could be created. A successful expansion makes this a no-op.
-            panel.body.postDelayed({
-                if (token == panel.rendererRecoveryToken && panel.webView == null &&
-                    profileId in expandedOrder && panels[profileId] === panel) {
-                    scheduleRendererRecovery(panel)
+        val recoveryRunnable = object : Runnable {
+            override fun run() {
+                if (!panel.rendererRecoveryCallback.isCurrent(token, this)) return
+                panel.rendererRecoveryCallback.clear(this)
+                panel.rendererRecoveryScheduled = false
+                if (isFinishing || isDestroyed || panels[profileId] !== panel ||
+                    panel.webView != null || profileId !in expandedOrder) {
+                    return
                 }
-            }, 1_500L)
-        }, delayMs)
+
+                val latestProfile = BrowserProfileRepository.find(this@BrowserWorkspaceActivity, profileId)
+                if (latestProfile == null) {
+                    expandedOrder.remove(profileId)
+                    persistExpandedPanels()
+                    panel.toggle.text = "Open"
+                    return
+                }
+
+                panel.profile = latestProfile
+                InternalBrowserDiagnostics.record(
+                    this@BrowserWorkspaceActivity, profileId, "RENDERER_RECOVERY_RETRY",
+                    "attempt=$attempt; reopening isolated WebView at saved URL"
+                )
+                expandPanel(panel)
+
+                // Also retry if WebView/profile initialization itself failed before a
+                // renderer could be created. A successful expansion makes this a no-op.
+                val retryRunnable = object : Runnable {
+                    override fun run() {
+                        if (!panel.rendererRecoveryCallback.isCurrent(token, this)) return
+                        panel.rendererRecoveryCallback.clear(this)
+                        if (panel.webView == null && profileId in expandedOrder &&
+                            panels[profileId] === panel) {
+                            scheduleRendererRecovery(panel)
+                        }
+                    }
+                }
+                panel.rendererRecoveryCallback.track(token, retryRunnable)
+                panel.body.postDelayed(retryRunnable, 1_500L)
+            }
+        }
+        panel.rendererRecoveryCallback.track(token, recoveryRunnable)
+        panel.body.postDelayed(recoveryRunnable, delayMs)
     }
 
     private fun scheduleRendererStabilityReset(panel: Panel, webView: WebView) {
-        val token = ++panel.rendererStableToken
-        panel.body.postDelayed({
-            if (token == panel.rendererStableToken && panel.webView === webView) {
-                val previousAttempts = panel.rendererRecoveryAttempts
-                panel.rendererRecoveryAttempts = 0
-                if (previousAttempts > 0) {
-                    InternalBrowserDiagnostics.record(
-                        this, panel.profile.id, "RENDERER_STABLE",
-                        "Main page remained loaded for 30 seconds; retry backoff reset"
-                    )
+        if (panel.webView !== webView || isFinishing || isDestroyed) return
+        val token = panel.rendererStabilityCallback.replacePending(panel::removeCallback)
+        val resetRunnable = object : Runnable {
+            override fun run() {
+                if (!panel.rendererStabilityCallback.isCurrent(token, this)) return
+                panel.rendererStabilityCallback.clear(this)
+                if (panel.webView === webView) {
+                    val previousAttempts = panel.rendererRecoveryAttempts
+                    panel.rendererRecoveryAttempts = 0
+                    if (previousAttempts > 0) {
+                        InternalBrowserDiagnostics.record(
+                            this@BrowserWorkspaceActivity, panel.profile.id, "RENDERER_STABLE",
+                            "Main page remained loaded for 30 seconds; retry backoff reset"
+                        )
+                    }
                 }
             }
-        }, 30_000L)
+        }
+        panel.rendererStabilityCallback.track(token, resetRunnable)
+        panel.body.postDelayed(resetRunnable, 30_000L)
     }
 
     private fun scheduleWorkspaceImeSuppression(panel: Panel, webView: WebView) {
+        if (panel.webView !== webView || isFinishing || isDestroyed) return
         // Chat pages sometimes autofocus their composer well after onPageFinished.
         // Retry briefly, but never override a recent deliberate touch inside the page.
         listOf(180L, 600L, 1_400L, 2_800L).forEach { delay ->
@@ -1293,6 +1320,10 @@ class BrowserWorkspaceActivity : Activity() {
         val currentIds = currentProfiles.mapTo(mutableSetOf()) { it.id }
         panels.keys.toList().filterNot { it in currentIds }.forEach { id ->
             panels.remove(id)?.let { panel ->
+                // The detached panel may still own delayed renderer callbacks.
+                // Remove them now instead of retaining the Activity, panel, or WebView
+                // until the original retry/stability deadline expires.
+                cancelRendererCallbacks(panel)
                 panel.monitor?.stop()
                 // A profile may have been removed from another manager while
                 // this Activity was paused. Dispose any stale WebView as well,
@@ -1424,6 +1455,7 @@ class BrowserWorkspaceActivity : Activity() {
         }
         if (activeWorkspace?.get() === this) activeWorkspace = null
         panels.values.toList().forEach { panel ->
+            cancelRendererCallbacks(panel)
             panel.monitor?.stop()
             panel.webView?.let { webView ->
                 savePanel(panel)

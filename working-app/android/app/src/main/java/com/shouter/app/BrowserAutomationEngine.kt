@@ -95,7 +95,6 @@ internal object BrowserAutomationEngine {
             return parts.join(' > ');
           };
           const selectorList = 'button,[role="button"],[role="menuitem"],[role="link"],a,[tabindex]:not([tabindex="-1"]),[onclick],input,textarea,select,[contenteditable="true"],[contenteditable="plaintext-only"],[role="textbox"],[aria-label*="new chat" i],[title*="new chat" i],[data-testid*="new-chat" i]';
-          const candidates = Array.from(document.querySelectorAll(selectorList)).filter(visible);
           const isNewChatCandidate = (el) => {
             const label = [
               el.getAttribute('aria-label'), el.getAttribute('title'),
@@ -103,6 +102,30 @@ internal object BrowserAutomationEngine {
             ].filter(Boolean).join(' ').toLowerCase().replace(/[^a-z0-9]+/g, ' ');
             return /new chat/.test(label);
           };
+          // querySelectorAll returns unique elements in document order. Retain only
+          // enough references to produce the first 320 controls after New Chat priority.
+          // Continue evaluating every visible candidate so priority classification is
+          // unchanged, but avoid materializing every control and multiple full arrays.
+          const collectControlCandidates = (elements, isVisible, isNewChatCandidate) => {
+            const prioritized = [];
+            const ordinary = [];
+            for (let index = 0; index < elements.length; index++) {
+              const element = elements[index];
+              if (!isVisible(element)) continue;
+              if (isNewChatCandidate(element)) {
+                if (prioritized.length < 320) {
+                  prioritized.push(element);
+                  if (prioritized.length === 320) ordinary.length = 0;
+                }
+              } else if (prioritized.length < 320 && ordinary.length < 320) {
+                ordinary.push(element);
+              }
+            }
+            return prioritized.concat(ordinary.slice(0, Math.max(0, 320 - prioritized.length)));
+          };
+          const candidates = collectControlCandidates(
+            document.querySelectorAll(selectorList), visible, isNewChatCandidate
+          );
           const normalizedControlLabel = (el) => {
             // Keep every available label source. An aria-label such as "Continue"
             // must not hide visible button text or a useful test id.
@@ -225,10 +248,7 @@ internal object BrowserAutomationEngine {
             }
             return { selector: '', kind: '' };
           };
-          const prioritized = candidates.filter(isNewChatCandidate);
-          const prioritizedSet = new Set(prioritized);
-          const ordered = prioritized.concat(candidates.filter(el => !prioritizedSet.has(el)));
-          const controls = Array.from(new Set(ordered)).slice(0, 320).map(el => {
+          const controls = candidates.map(el => {
             const editable = el.isContentEditable || el.getAttribute('contenteditable') === 'plaintext-only' ||
               el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.getAttribute('role') === 'textbox';
             // Collapse nested contenteditable/textbox descendants to their outer
@@ -321,11 +341,37 @@ internal object BrowserAutomationEngine {
           // diagnostic-only: it never clicks or changes page elements.
           const fullBodyText = document.body && document.body.innerText || '';
           const bodyText = fullBodyText.slice(0, 16000);
-          // Commands are appended to the end of AI responses. Preserve every
-          // Shouter command line from the full loaded DOM beyond the text cap.
-          const bodyLineSet = new Set(bodyText.split(/\r?\n/));
-          const commandLines = fullBodyText.split(/\r?\n/)
-            .filter(line => /\/\/Shouter-/i.test(line) && !bodyLineSet.has(line));
+          // Commands are appended to the end of AI responses. Keep scanning the
+          // full loaded body, but retain only lines that actually contain a marker.
+          // The previous split/filter path allocated an array and a string per line
+          // across the entire conversation on every recurring snapshot poll.
+          const commandLinesBeyondVisiblePrefix = (fullText, visiblePrefix) => {
+            const visibleCommandLines = new Set();
+            const collectCommandLines = (text, onLine) => {
+              const markerPattern = /\/\/Shouter-/ig;
+              let previousLineStart = -1;
+              let match;
+              while ((match = markerPattern.exec(text)) !== null) {
+                const lineStart = text.lastIndexOf('\n', match.index - 1) + 1;
+                if (lineStart === previousLineStart) continue;
+                previousLineStart = lineStart;
+                const newlineIndex = text.indexOf('\n', match.index);
+                const hasNewline = newlineIndex !== -1;
+                const lineEnd = hasNewline ? newlineIndex : text.length;
+                let line = text.slice(lineStart, lineEnd);
+                // split(/\r?\n/) strips CR only when an LF delimiter follows it.
+                if (hasNewline && line.endsWith('\r')) line = line.slice(0, -1);
+                onLine(line);
+              }
+            };
+            collectCommandLines(visiblePrefix, line => visibleCommandLines.add(line));
+            const commands = [];
+            collectCommandLines(fullText, line => {
+              if (!visibleCommandLines.has(line)) commands.push(line);
+            });
+            return commands;
+          };
+          const commandLines = commandLinesBeyondVisiblePrefix(fullBodyText, bodyText);
           const commandScanText = commandLines.join('\n');
           const scanText = commandScanText ? bodyText + '\n' + commandScanText : bodyText;
           // Keep the routine snapshot cheap. The old implementation walked every
@@ -372,7 +418,7 @@ internal object BrowserAutomationEngine {
             }
             return lines.join('\n').slice(0, 6500);
           })();
-          return JSON.stringify({
+          return {
             title: document.title || '',
             url: location.href,
             visibleText: scanText,
@@ -382,7 +428,7 @@ internal object BrowserAutomationEngine {
             pageBusy: pageBusy,
             composerAudit: composerAudit,
             documentIdentity: documentIdentity
-          });
+          };
         })()
     """.trimIndent()
 
@@ -694,10 +740,8 @@ internal object BrowserAutomationEngine {
     }
 
     private fun parseSnapshot(raw: String?): BrowserPageModel? {
-        if (raw.isNullOrBlank() || raw == "null") return null
+        val root = parseBrowserSnapshotRoot(raw) ?: return null
         return try {
-            val decoded = JSONTokener(raw).nextValue() as? String ?: return null
-            val root = JSONObject(decoded)
             val array: JSONArray = root.optJSONArray("controls") ?: JSONArray()
             val controls = buildList {
                 for (index in 0 until array.length()) {

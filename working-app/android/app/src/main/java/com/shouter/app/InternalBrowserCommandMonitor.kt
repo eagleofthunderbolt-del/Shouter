@@ -84,14 +84,33 @@ internal fun internalBrowserShouldReinsertLegacyPendingSend(
         !transcriptFound && composerExplicitlyEmpty && composerValueReadable && !composerTextPresent &&
         !composerHasUnexpectedText && !composerAmbiguous
 
+private val BROWSER_COMPOSER_SEARCH_PATTERN =
+    Regex("(^|[^a-z0-9])search([^a-z0-9]|$)")
+private val BROWSER_COMPOSER_SEMANTIC_PATTERN =
+    Regex("(^|[^a-z0-9])(message|prompt|reply|ask|chat)([^a-z0-9]|$)")
+private val BROWSER_COMPOSER_HOST_PATTERN =
+    Regex("(^|[-_])(composer|chat-input|message-input|prompt-input)([-_]|$)")
+
+private fun appendComposerIdentityField(builder: StringBuilder, value: String) {
+    if (value.isBlank()) return
+    if (builder.isNotEmpty()) builder.append(' ')
+    builder.append(value)
+}
+
 /**
  * Resolves one logical ChatGPT composer using stable DOM identity only.
  * Diagnostic labels and live text/value are deliberately excluded from identity.
  * Nested editable descendants collapse to their recorded logical root; ambiguity fails closed.
+ *
+ * This keeps the original eligibility, identity, and first-root-wins semantics while
+ * avoiding per-control temporary lists and repeated Regex compilation.
  */
 internal fun resolveBrowserComposerCandidates(controls: List<BrowserControl>): List<BrowserControl> {
-    val logicalCandidates = controls.filter { control ->
-        if (!control.enabled || !control.isVisible || !control.editable) return@filter false
+    val candidates = ArrayList<BrowserControl>()
+    val seenRootSelectors = HashSet<String>()
+
+    for (control in controls) {
+        if (!control.enabled || !control.isVisible || !control.editable) continue
         val tag = control.tagName.ifBlank { control.tag }.uppercase()
         val role = control.role.lowercase()
         val inputType = control.inputType.ifBlank { control.type }.lowercase()
@@ -100,24 +119,33 @@ internal fun resolveBrowserComposerCandidates(controls: List<BrowserControl>): L
             control.contentEditable || tag == "TEXTAREA" ||
             (tag == "INPUT" && (inputType.isBlank() || inputType == "text")) ||
             role == "textbox"
-        if (!supportedEditable) return@filter false
-        if ((tag == "INPUT" && inputType == "search") || role == "searchbox") {
-            return@filter false
-        }
-        val identityFields = listOf(
-            control.ariaLabel, control.placeholder, control.title,
-            control.id, control.name, control.dataTestId
-        ).filter(String::isNotBlank).joinToString(" ").lowercase()
-        if (Regex("(^|[^a-z0-9])search([^a-z0-9]|$)").containsMatchIn(identityFields)) return@filter false
-        val semanticIdentity = Regex("(^|[^a-z0-9])(message|prompt|reply|ask|chat)([^a-z0-9]|$)")
-            .containsMatchIn(identityFields)
-        val stableIdentifier = listOf(control.id, control.name, control.dataTestId)
-            .filter(String::isNotBlank).joinToString(" ").lowercase()
-        val hostIdentity = Regex("(^|[-_])(composer|chat-input|message-input|prompt-input)([-_]|$)")
-            .containsMatchIn(stableIdentifier)
-        semanticIdentity || hostIdentity
+        if (!supportedEditable) continue
+        if ((tag == "INPUT" && inputType == "search") || role == "searchbox") continue
+
+        val identityBuilder = StringBuilder()
+        appendComposerIdentityField(identityBuilder, control.ariaLabel)
+        appendComposerIdentityField(identityBuilder, control.placeholder)
+        appendComposerIdentityField(identityBuilder, control.title)
+        appendComposerIdentityField(identityBuilder, control.id)
+        appendComposerIdentityField(identityBuilder, control.name)
+        appendComposerIdentityField(identityBuilder, control.dataTestId)
+        val identityFields = identityBuilder.toString().lowercase()
+        if (BROWSER_COMPOSER_SEARCH_PATTERN.containsMatchIn(identityFields)) continue
+        val semanticIdentity =
+            BROWSER_COMPOSER_SEMANTIC_PATTERN.containsMatchIn(identityFields)
+
+        val stableIdentifierBuilder = StringBuilder()
+        appendComposerIdentityField(stableIdentifierBuilder, control.id)
+        appendComposerIdentityField(stableIdentifierBuilder, control.name)
+        appendComposerIdentityField(stableIdentifierBuilder, control.dataTestId)
+        val stableIdentifier = stableIdentifierBuilder.toString().lowercase()
+        val hostIdentity = BROWSER_COMPOSER_HOST_PATTERN.containsMatchIn(stableIdentifier)
+        if (!semanticIdentity && !hostIdentity) continue
+
+        val rootSelector = control.composerRootSelector.ifBlank { control.selector }
+        if (seenRootSelectors.add(rootSelector)) candidates.add(control)
     }
-    return logicalCandidates.distinctBy { it.composerRootSelector.ifBlank { it.selector } }
+    return candidates
 }
 
 internal fun resolveChatGPTComposer(controls: List<BrowserControl>): BrowserControl? =
@@ -196,6 +224,7 @@ internal class InternalBrowserCommandMonitor(
     private var backgrounded = false
     private var inspectionInFlight = false
     private var inspectionSequence = 0
+    private val retryAfterLock = Any()
     private val retryAfterByCommand = mutableMapOf<String, Long>()
 
     private val pollRunnable: Runnable = object : Runnable {
@@ -243,11 +272,8 @@ internal class InternalBrowserCommandMonitor(
                     if (currentConversationId.isNotBlank()) {
                         lastObservedConversationId = currentConversationId
                     }
-                    val markerDiagnostics = page.visibleText.lineSequence()
-                        .filter { it.contains("Shouter-", ignoreCase = true) }
-                        .map { line -> CommandParser.diagnostic(line) }
-                        .distinct()
-                        .toList()
+                    val commandInspection = inspectBrowserCommands(page.visibleText)
+                    val markerDiagnostics = commandInspection.markerDiagnostics
                     val auditSignature = markerDiagnostics.joinToString("|")
                     if (markerDiagnostics.isNotEmpty() && auditSignature != lastCommandAuditSignature) {
                         val accepted = markerDiagnostics.count { it.startsWith("accepted:") }
@@ -267,10 +293,7 @@ internal class InternalBrowserCommandMonitor(
                     } else if (markerDiagnostics.isEmpty()) {
                         lastCommandAuditSignature = ""
                     }
-                    val parsed = page.visibleText.lineSequence()
-                        .mapNotNull(CommandParser::parse)
-                        .distinctBy { it.id }
-                        .toList()
+                    val parsed = commandInspection.commands
                     val now = System.currentTimeMillis()
                     val actionableCommandPresent = parsed.any { candidate ->
                         !isHandledOrInFlight(candidate.id)
@@ -536,6 +559,8 @@ internal class InternalBrowserCommandMonitor(
                         }
                         val command = retryablePendingSend ?: retryableActiveCommand ?: queuedContextCommands.firstOrNull { candidate ->
                             internalBrowserCommandRetryDue(isHandled(candidate.id), isInFlight(candidate.id), retryAfter(candidate.id), now)
+                        } ?: deferredMaintenanceCommands().firstOrNull { candidate ->
+                            internalBrowserCommandRetryDue(isHandled(candidate.id), isInFlight(candidate.id), retryAfter(candidate.id), now)
                         } ?: parsed.firstOrNull { candidate ->
                             internalBrowserCommandRetryDue(isHandled(candidate.id), isInFlight(candidate.id), retryAfter(candidate.id), now)
                         }
@@ -556,6 +581,7 @@ internal class InternalBrowserCommandMonitor(
                                     "COMMAND_SERIALIZE_WAIT",
                                     "UUID=${command.id} held behind active recovery UUID=${activeCommand?.id}; profile=$browserId"
                                 )
+                                deferMaintenanceCommand(command)
                             } else {
                                 record("DETECTED", "${command.type} UUID=${command.id} URL=${safeUrl(page.url)}")
                                 handle(command, page)
@@ -652,6 +678,7 @@ internal class InternalBrowserCommandMonitor(
                 "COMMAND_SERIALIZE_WAIT",
                 "UUID=${command.id} held behind active recovery UUID=${previousCommand.id}; profile=$browserId"
             )
+            deferMaintenanceCommand(command)
             return
         }
         if (!reserve(command.id)) {
@@ -1448,6 +1475,37 @@ internal class InternalBrowserCommandMonitor(
         }
     }
 
+    private fun deferredMaintenanceQueueKey(): String =
+        internalBrowserProfileStateKey(DEFERRED_MAINTENANCE_COMMANDS_KEY, browserId)
+
+    private fun deferredMaintenanceCommands(): List<ShouterCommand> =
+        DeferredMaintenanceCommandQueue.decode(prefs.getString(deferredMaintenanceQueueKey(), "").orEmpty())
+
+    private fun deferMaintenanceCommand(command: ShouterCommand) {
+        if (command.type !in setOf(
+                CommandType.MAINTENANCE_DIAGNOSTICS,
+                CommandType.MAINTENANCE_UPDATE_CHECK,
+                CommandType.MAINTENANCE_UPDATE_STAGE
+            )) return
+        synchronized(HANDLED_LOCK) {
+            val key = deferredMaintenanceQueueKey()
+            val current = prefs.getString(key, "").orEmpty()
+            val updated = DeferredMaintenanceCommandQueue.add(current, command)
+            if (updated != current && prefs.edit().putString(key, updated).commit()) {
+                record("MAINTENANCE_QUEUE", "UUID=" + command.id + " · state=durably_deferred · type=" + command.type)
+            }
+        }
+    }
+
+    private fun clearDeferredMaintenanceCommand(commandId: String) {
+        synchronized(HANDLED_LOCK) {
+            val key = deferredMaintenanceQueueKey()
+            val current = prefs.getString(key, "").orEmpty()
+            val updated = DeferredMaintenanceCommandQueue.remove(current, commandId)
+            if (updated != current) prefs.edit().putString(key, updated).commit()
+        }
+    }
+
     private fun queuedActivationMessage(): String? =
         prefs.getString(QUEUED_MESSAGE_PREF_PREFIX + browserId, null)?.takeIf { it.isNotBlank() }
 
@@ -1529,18 +1587,36 @@ internal class InternalBrowserCommandMonitor(
         )
     }
 
-    private fun retryAfter(id: String): Long = maxOf(
-        retryAfterByCommand[id] ?: 0L,
-        prefs.getLong(internalBrowserProfileStateKey(RETRY_AFTER_PREFIX, browserId) + id, 0L)
-    )
-
-    private fun scheduleRetry(id: String) {
-        val until = System.currentTimeMillis() + INSERT_RETRY_BACKOFF_MS
-        retryAfterByCommand[id] = until
-        prefs.edit().putLong(internalBrowserProfileStateKey(RETRY_AFTER_PREFIX, browserId) + id, until).apply()
+    private fun retryAfter(id: String): Long = synchronized(retryAfterLock) {
+        pruneExpiredRetryDeadlines(retryAfterByCommand, System.currentTimeMillis())
+        maxOf(
+            retryAfterByCommand[id] ?: 0L,
+            prefs.getLong(internalBrowserProfileStateKey(RETRY_AFTER_PREFIX, browserId) + id, 0L)
+        )
     }
 
-    private fun clearRetry(id: String) {
+    private fun scheduleRetry(id: String) {
+        val now = System.currentTimeMillis()
+        val until = now + INSERT_RETRY_BACKOFF_MS
+        synchronized(retryAfterLock) {
+            pruneExpiredRetryDeadlines(retryAfterByCommand, now)
+            retryAfterByCommand[id] = until
+
+            // Retry deadlines are persisted per command across all profiles.
+            // One app-wide throttle prevents each profile from copying prefs.all.
+            val retryPrefix = internalBrowserProfileStateKey(RETRY_AFTER_PREFIX, browserId)
+            synchronized(RETRY_DEADLINE_PRUNE_LOCK) {
+                val editor = prefs.edit()
+                if (shouldPrunePersistedRetryDeadlines(prefs.getLong(RETRY_DEADLINE_PRUNED_AT_KEY, 0L), now)) {
+                    expiredRetryDeadlinePreferenceKeys(prefs.all, RETRY_AFTER_PREFIX, now).forEach(editor::remove)
+                    editor.putLong(RETRY_DEADLINE_PRUNED_AT_KEY, now)
+                }
+                editor.putLong(retryPrefix + id, until).apply()
+            }
+        }
+    }
+
+    private fun clearRetry(id: String) = synchronized(retryAfterLock) {
         retryAfterByCommand.remove(id)
         prefs.edit().remove(internalBrowserProfileStateKey(RETRY_AFTER_PREFIX, browserId) + id).apply()
     }
@@ -1548,15 +1624,25 @@ internal class InternalBrowserCommandMonitor(
     private fun handledAt(id: String): Long =
         prefs.getLong(internalBrowserProfileStateKey(HANDLED_AT_PREFIX, browserId) + id, 0L)
 
-    private fun inFlightAt(id: String): Long? = readInFlight()[id]
+    private fun inFlightAt(id: String): Long? =
+        persistedInFlightTimestamp(
+            prefs.getString(internalBrowserProfileStateKey(IN_FLIGHT_IDS_KEY, browserId), "").orEmpty(),
+            id
+        )
 
     private fun isHandled(id: String): Boolean = synchronized(HANDLED_LOCK) {
-        id in readIds(internalBrowserProfileStateKey(HANDLED_IDS_KEY, browserId))
+        persistedCommandIdListContains(
+            prefs.getString(internalBrowserProfileStateKey(HANDLED_IDS_KEY, browserId), "").orEmpty(),
+            id
+        )
     }
 
     private fun isInFlight(id: String): Boolean = synchronized(HANDLED_LOCK) {
         val now = System.currentTimeMillis()
-        readInFlight()[id]?.let { now - it < IN_FLIGHT_TTL_MS } == true
+        persistedInFlightTimestamp(
+            prefs.getString(internalBrowserProfileStateKey(IN_FLIGHT_IDS_KEY, browserId), "").orEmpty(),
+            id
+        )?.let { now - it < IN_FLIGHT_TTL_MS } == true
     }
 
     private fun isHandledOrInFlight(id: String): Boolean =
@@ -1596,6 +1682,7 @@ internal class InternalBrowserCommandMonitor(
         }
         if (succeeded) {
             clearRetry(id)
+            clearDeferredMaintenanceCommand(id)
         } else {
             record("COMMAND_STATE", "UUID=$id · state=in_flight_to_retry · outcome=not_confirmed · retry_at_ms=${completedAt + INSERT_RETRY_BACKOFF_MS} · profile=$browserId")
             // Every failed attempt gets the same persistent backoff. This covers
@@ -1604,12 +1691,27 @@ internal class InternalBrowserCommandMonitor(
             scheduleRetry(id)
             record("RETRY", "Failed internal-browser attempt paused for ${INSERT_RETRY_BACKOFF_MS / 1000}s · UUID=$id")
         }
-        prefs.edit()
+        val retainedHandledIds = handled.takeLast(MAX_REMEMBERED_IDS)
+        val handledAtPrunedAtKey = internalBrowserProfileStateKey(HANDLED_AT_PRUNED_AT_PREFIX, browserId)
+        val handledAtPrefix = internalBrowserProfileStateKey(HANDLED_AT_PREFIX, browserId)
+        val editor = prefs.edit()
+        if (succeeded && shouldPrunePersistedHandledAtTimestamps(
+                prefs.getLong(handledAtPrunedAtKey, 0L),
+                completedAt
+            )) {
+            staleHandledAtPreferenceKeys(
+                prefs.all,
+                handledAtPrefix,
+                retainedHandledIds.toHashSet()
+            ).forEach(editor::remove)
+            editor.putLong(handledAtPrunedAtKey, completedAt)
+        }
+        editor
             .putString(
                 internalBrowserProfileStateKey(IN_FLIGHT_IDS_KEY, browserId),
                 inFlight.entries.joinToString("\n") { "${it.key}|${it.value}" }
             )
-            .putString(internalBrowserProfileStateKey(HANDLED_IDS_KEY, browserId), handled.takeLast(MAX_REMEMBERED_IDS).joinToString("\n"))
+            .putString(internalBrowserProfileStateKey(HANDLED_IDS_KEY, browserId), retainedHandledIds.joinToString("\n"))
             .apply()
         if (succeeded) {
             queuedContextCommands.removeAll { it.id == id }
@@ -1666,18 +1768,20 @@ internal class InternalBrowserCommandMonitor(
             CONTEXT_REPLAY_TEXT_PREFIX
         ).map { internalBrowserProfileStateKey(it, browserId) }
 
-        val editor = prefs.edit()
-            .putString(handledKey, handled.joinToString("\n"))
-            .putString(notifiedKey, notified.joinToString("\n"))
-            .putString(inFlightKey, inFlight.entries.joinToString("\n") { "${it.key}|${it.value}" })
-            .putString(pendingSendIdsKey, pendingSendIds.joinToString("\n"))
+        synchronized(retryAfterLock) {
+            val editor = prefs.edit()
+                .putString(handledKey, handled.joinToString("\n"))
+                .putString(notifiedKey, notified.joinToString("\n"))
+                .putString(inFlightKey, inFlight.entries.joinToString("\n") { "${it.key}|${it.value}" })
+                .putString(pendingSendIdsKey, pendingSendIds.joinToString("\n"))
 
-        prefs.all.keys
-            .filter { key -> profilePrefixes.any { prefix -> key.startsWith(prefix) && key.removePrefix(prefix) != keepId } }
-            .forEach(editor::remove)
-        editor.apply()
+            prefs.all.keys
+                .filter { key -> profilePrefixes.any { prefix -> key.startsWith(prefix) && key.removePrefix(prefix) != keepId } }
+                .forEach(editor::remove)
+            editor.apply()
 
-        retryAfterByCommand.keys.retainAll(setOf(keepId))
+            retryAfterByCommand.keys.retainAll(setOf(keepId))
+        }
         record(
             "UUID_STORAGE",
             "Confirmed new chat for profile=$browserId; removed historical UUID state and retained only the active UUID=$keepId"
@@ -1685,7 +1789,7 @@ internal class InternalBrowserCommandMonitor(
     }
 
     private fun readIds(key: String): List<String> =
-        prefs.getString(key, "").orEmpty().split('\n').filter(String::isNotBlank)
+        parsePersistedCommandIds(prefs.getString(key, "").orEmpty())
 
     private fun readInFlight(): Map<String, Long> =
         prefs.getString(internalBrowserProfileStateKey(IN_FLIGHT_IDS_KEY, browserId), "").orEmpty()
@@ -1744,6 +1848,7 @@ internal class InternalBrowserCommandMonitor(
 
     private companion object {
         const val QUEUED_MESSAGE_PREF_PREFIX = "workspace_queued_message_"
+        const val DEFERRED_MAINTENANCE_COMMANDS_KEY = "internal_browser_deferred_maintenance_commands"
         const val CONTEXT_REPLAY_STARTED_PREFIX = "internal_browser_context_replay_started_"
         const val CONTEXT_REPLAY_TEXT_PREFIX = "internal_browser_context_replay_text_"
         const val CONTEXT_REPLAY_RETRY_ATTEMPTS = 2
@@ -1778,6 +1883,7 @@ internal class InternalBrowserCommandMonitor(
         const val MAX_REMEMBERED_IDS = 500
         const val HANDLED_IDS_KEY = "internal_browser_handled_ids"
         const val HANDLED_AT_PREFIX = "internal_browser_handled_at_"
+        const val HANDLED_AT_PRUNED_AT_PREFIX = "internal_browser_handled_at_pruned_at"
         const val NOTIFIED_IDS_KEY = "internal_browser_notified_ids"
         const val IN_FLIGHT_IDS_KEY = "internal_browser_in_flight_ids"
         const val PENDING_SEND_IDS_KEY = "internal_browser_pending_send_ids"
@@ -1790,12 +1896,85 @@ internal class InternalBrowserCommandMonitor(
         const val SEND_VERIFY_DELAY_MS = 600L
         const val SEND_VERIFY_ATTEMPTS = 10
         const val RETRY_AFTER_PREFIX = "internal_browser_retry_after_"
+        const val RETRY_DEADLINE_PRUNED_AT_KEY = "internal_browser_retry_deadline_pruned_at"
         const val IN_FLIGHT_TTL_MS = 30_000L
         val SEND_LABELS = setOf("send", "send message", "send prompt", "submit")
+        val RETRY_DEADLINE_PRUNE_LOCK = Any()
         val HANDLED_LOCK = Any()
     }
 }
  
+/**
+ * Appends one diagnostic entry while retaining the same line filtering and
+ * takeLast semantics as the former lineSequence/list implementation.
+ *
+ * Existing lines are tracked as ranges into the stored String, avoiding a
+ * temporary String and List for every retained event. The appended entry is
+ * intentionally treated as one entry even if its detail contains newlines,
+ * matching the previous (existing + entry).takeLast(...).joinToString(...) flow.
+ */
+internal fun appendBoundedDiagnosticEvent(
+    existing: String,
+    appendedEntry: String,
+    maxEntries: Int
+): String {
+    require(maxEntries >= 0) { "maxEntries must not be negative" }
+    if (maxEntries == 0) return ""
+
+    val capacity = maxEntries - 1
+    val ranges = IntArray(capacity * 2)
+    var retainedCount = 0
+    var oldestSlot = 0
+
+    fun retainNonBlankLine(start: Int, end: Int) {
+        var nonBlank = false
+        for (index in start until end) {
+            if (!existing[index].isWhitespace()) {
+                nonBlank = true
+                break
+            }
+        }
+        if (!nonBlank || capacity == 0) return
+
+        val slot = if (retainedCount < capacity) {
+            val available = (oldestSlot + retainedCount) % capacity
+            retainedCount++
+            available
+        } else {
+            val replaced = oldestSlot
+            oldestSlot = (oldestSlot + 1) % capacity
+            replaced
+        }
+        ranges[slot * 2] = start
+        ranges[slot * 2 + 1] = end
+    }
+
+    var lineStart = 0
+    var index = 0
+    while (index < existing.length) {
+        val character = existing[index]
+        if (character == '\n' || character == '\r') {
+            retainNonBlankLine(lineStart, index)
+            if (character == '\r' && index + 1 < existing.length && existing[index + 1] == '\n') {
+                index++
+            }
+            lineStart = index + 1
+        }
+        index++
+    }
+    retainNonBlankLine(lineStart, existing.length)
+
+    val output = StringBuilder()
+    for (offset in 0 until retainedCount) {
+        if (offset > 0) output.append('\n')
+        val slot = (oldestSlot + offset) % capacity
+        output.append(existing, ranges[slot * 2], ranges[slot * 2 + 1])
+    }
+    if (retainedCount > 0) output.append('\n')
+    output.append(appendedEntry)
+    return output.toString()
+}
+
 /**
  * Bounded, isolated diagnostics for each internal browser profile.
  * Page text and activation-message contents are never stored.
@@ -1808,10 +1987,12 @@ internal object InternalBrowserDiagnostics {
     private const val MAX_EVENTS = 120
 
     fun publishStatus(context: Context, browserId: String, status: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(STATUS_PREFIX + browserId, status)
-            .putLong(STATUS_TIME_PREFIX + browserId, System.currentTimeMillis())
-            .apply()
+        synchronized(this) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(STATUS_PREFIX + browserId, status)
+                .putLong(STATUS_TIME_PREFIX + browserId, System.currentTimeMillis())
+                .apply()
+        }
     }
 
     fun readStatus(context: Context, browserId: String): String? =
@@ -1823,10 +2004,12 @@ internal object InternalBrowserDiagnostics {
         val key = EVENTS_PREFIX + browserId
         val stamp = java.text.DateFormat.getTimeInstance().format(java.util.Date())
         synchronized(this) {
-            val existing = prefs.getString(key, "").orEmpty()
-                .lineSequence().filter(String::isNotBlank).toList()
-            val next = (existing + "$stamp | $stage | $detail").takeLast(MAX_EVENTS)
-            prefs.edit().putString(key, next.joinToString("\n")).apply()
+            val next = appendBoundedDiagnosticEvent(
+                prefs.getString(key, "").orEmpty(),
+                "$stamp | $stage | $detail",
+                MAX_EVENTS
+            )
+            prefs.edit().putString(key, next).apply()
         }
     }
 
@@ -1835,7 +2018,18 @@ internal object InternalBrowserDiagnostics {
             .getString(EVENTS_PREFIX + browserId, "").orEmpty()
 
     fun clear(context: Context, browserId: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().remove(EVENTS_PREFIX + browserId).apply()
+        synchronized(this) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().remove(EVENTS_PREFIX + browserId).apply()
+        }
+    }
+
+    /** Removes all persisted diagnostics for a profile being explicitly deleted. */
+    fun clearProfile(context: Context, browserId: String) {
+        synchronized(this) {
+            val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            internalBrowserDiagnosticPreferenceKeys(browserId).forEach { key -> editor.remove(key) }
+            editor.apply()
+        }
     }
 }

@@ -94,6 +94,7 @@ class MainActivity : Activity() {
             prefs.getBoolean(ShouterState.SHOUTER_ENABLED, true)
         ) { checked ->
             prefs.edit().putBoolean(ShouterState.SHOUTER_ENABLED, checked).apply()
+            if (!checked) ShouterAccessibilityService.onGlobalMonitoringDisabled()
             ShouterKeepAliveService.sync(this@MainActivity)
             Toast.makeText(
                 this@MainActivity,
@@ -233,6 +234,11 @@ class MainActivity : Activity() {
             if (index > 0) addDivider(appsCard)
             appsCard.addView(makeSwitch(item.first, item.third) { checked ->
                 AppPluginRegistry.setEnabled(this@MainActivity, item.second, checked)
+                if (!checked) {
+                    AppPluginRegistry.descriptors.firstOrNull { it.id == item.second }?.packageName?.let(
+                        { packageName -> ShouterAccessibilityService.onExternalPluginDisabled(packageName) }
+                    )
+                }
                 ShouterKeepAliveService.sync(this@MainActivity)
                 Toast.makeText(
                     this@MainActivity,

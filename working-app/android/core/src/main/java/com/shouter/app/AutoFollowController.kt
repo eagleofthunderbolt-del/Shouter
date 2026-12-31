@@ -123,6 +123,26 @@ class AutoFollowController(
         }
     }
 
+    /** Cancel only the work and retained samples belonging to one external app. */
+    fun cancelPackage(packageName: String) {
+        if (requestedPackage == packageName) {
+            pendingTick?.let(handler::removeCallbacks)
+            pendingTick = null
+            requestedPackage = null
+            lastGenerationSignalAt = 0L
+            lastGenerationPackage = null
+        }
+        browserTicks.remove(packageName)?.let(handler::removeCallbacks)
+        browserContentAt.remove(packageName)
+        responseSamples.remove(packageName)
+        lastBrowserFollowLogAt.remove(packageName)
+        preferredBrowserScrollTarget.remove(packageName)
+        pendingScrollVerifications.remove(packageName)
+        manualScrollPaused.remove(packageName)
+        lastBrowserScrollY.remove(packageName)
+        lastOwnScrollAt.remove(packageName)
+    }
+
     fun cancel() {
         pendingTick?.let(handler::removeCallbacks)
         pendingTick = null
