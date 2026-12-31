@@ -508,6 +508,5 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
             "SERVICE",
             "Accessibility service interrupted; external callbacks cancelled; deferred commands retained"
         )
-        super.onInterrupt()
     }
 }

@@ -14,7 +14,6 @@ test("AccessibilityService interruption cancels transient external work and reco
   const handler = source.slice(start, end);
 
   assert.match(handler, /cancelAllExternalWork\(\)/);
-  assert.match(handler, /super\.onInterrupt\(\)/);
   assert.match(handler, /deferred commands retained/);
 });
 
