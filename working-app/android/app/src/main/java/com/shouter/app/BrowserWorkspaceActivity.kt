@@ -59,7 +59,7 @@ class BrowserWorkspaceActivity : Activity() {
     private val panels = linkedMapOf<String, Panel>()
     private val expandedOrder = mutableListOf<String>()
     private val hiddenChromePanelIds = mutableSetOf<String>()
-    private val pendingAudioPermissionRequests = mutableMapOf<Int, Pair<PermissionRequest, String>>()
+    private val pendingAudioPermissionRequests = mutableMapOf<Int, PendingWebPermissionRequest<PermissionRequest, WebView>>()
     private var nextAudioPermissionRequestCode = 4100
     private var globalQueueInput: EditText? = null
     private var globalQueueTargetsContainer: LinearLayout? = null
@@ -700,6 +700,10 @@ class BrowserWorkspaceActivity : Activity() {
         webView.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
                 runOnUiThread {
+                    if (panel.webView !== webView || isFinishing || isDestroyed) {
+                        try { request.deny() } catch (_: RuntimeException) { }
+                        return@runOnUiThread
+                    }
                     val audioOnly = request.resources.filter {
                         it == PermissionRequest.RESOURCE_AUDIO_CAPTURE
                     }.toTypedArray()
@@ -726,7 +730,7 @@ class BrowserWorkspaceActivity : Activity() {
                     while (pendingAudioPermissionRequests.containsKey(requestCode)) {
                         requestCode = nextAudioPermissionRequestCode++
                     }
-                    pendingAudioPermissionRequests[requestCode] = request to panel.profile.id
+                    pendingAudioPermissionRequests[requestCode] = PendingWebPermissionRequest(request, panel.profile.id, webView)
                     InternalBrowserDiagnostics.record(
                         this@BrowserWorkspaceActivity, panel.profile.id, "MICROPHONE_PERMISSION",
                         "Android microphone permission requested by website"
@@ -736,7 +740,7 @@ class BrowserWorkspaceActivity : Activity() {
             }
 
             override fun onPermissionRequestCanceled(request: PermissionRequest) {
-                pendingAudioPermissionRequests.entries.removeAll { it.value.first === request }
+                pendingAudioPermissionRequests.entries.removeAll { it.value.request === request }
             }
         }
         webView.webViewClient = object : WebViewClient() {
@@ -827,7 +831,10 @@ class BrowserWorkspaceActivity : Activity() {
                     ).show()
                     scheduleRendererRecovery(panel)
                 } else {
-                    view?.destroy()
+                    view?.let { staleView ->
+                        cancelPendingAudioPermissionRequests(staleView)
+                        staleView.destroy()
+                    }
                 }
                 return true
             }
@@ -905,9 +912,11 @@ class BrowserWorkspaceActivity : Activity() {
     }
 
     private fun collapsePanel(panel: Panel, updatePersistedState: Boolean = true) {
-        // Explicit close/removal releases queued renderer callbacks immediately.
+        // Explicit close/removal releases queued renderer callbacks and any
+        // unresolved website permission request owned by this WebView.
         cancelRendererCallbacks(panel)
         val webView = panel.webView
+        webView?.let(::cancelPendingAudioPermissionRequests)
         panel.monitor?.stop()
         panel.monitor = null
         if (webView != null) {
@@ -946,6 +955,7 @@ class BrowserWorkspaceActivity : Activity() {
         panel.monitor?.stop()
         panel.monitor = null
         val target = crashedView ?: panel.webView
+        target?.let(::cancelPendingAudioPermissionRequests)
         (target?.parent as? android.view.ViewGroup)?.removeView(target)
         target?.destroy()
         panel.body.removeAllViews()
@@ -1329,6 +1339,7 @@ class BrowserWorkspaceActivity : Activity() {
                 // this Activity was paused. Dispose any stale WebView as well,
                 // or it can keep the deleted WebKit profile alive in memory.
                 panel.webView?.let { webView ->
+                    cancelPendingAudioPermissionRequests(webView)
                     (webView.parent as? android.view.ViewGroup)?.removeView(webView)
                     webView.stopLoading()
                     webView.destroy()
@@ -1381,6 +1392,12 @@ class BrowserWorkspaceActivity : Activity() {
         }
     }
 
+    private fun cancelPendingAudioPermissionRequests(webView: WebView) {
+        cancelPendingWebPermissionRequests(pendingAudioPermissionRequests, webView) { request ->
+            request.deny()
+        }
+    }
+
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
@@ -1388,8 +1405,16 @@ class BrowserWorkspaceActivity : Activity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         val pending = pendingAudioPermissionRequests.remove(requestCode) ?: return
-        val request = pending.first
-        val browserId = pending.second
+        val request = pending.request
+        val browserId = pending.profileId
+        if (panels[browserId]?.webView !== pending.owner) {
+            try { request.deny() } catch (_: RuntimeException) { }
+            InternalBrowserDiagnostics.record(
+                this, browserId, "MICROPHONE_DENIED",
+                "Browser panel closed before Android permission result"
+            )
+            return
+        }
         val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED &&
             permissions.contains(Manifest.permission.RECORD_AUDIO)
         if (granted && request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
@@ -1458,6 +1483,7 @@ class BrowserWorkspaceActivity : Activity() {
             cancelRendererCallbacks(panel)
             panel.monitor?.stop()
             panel.webView?.let { webView ->
+                cancelPendingAudioPermissionRequests(webView)
                 savePanel(panel)
                 (webView.parent as? android.view.ViewGroup)?.removeView(webView)
                 webView.stopLoading()
