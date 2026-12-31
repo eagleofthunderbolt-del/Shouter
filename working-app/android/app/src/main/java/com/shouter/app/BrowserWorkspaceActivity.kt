@@ -85,6 +85,12 @@ class BrowserWorkspaceActivity : Activity() {
         var rendererRecoveryScheduled = false
         var rendererRecoveryToken = 0
         var rendererStableToken = 0
+        val rendererCallbacks: RendererCallbackRegistry by lazy(LazyThreadSafetyMode.NONE) {
+            RendererCallbackRegistry(
+                postDelayed = { callback, delayMs -> body.postDelayed(callback, delayMs) },
+                removeCallbacks = { callback -> body.removeCallbacks(callback) }
+            )
+        }
         var lastWebTouchAtMs = 0L
     }
 
@@ -901,10 +907,8 @@ class BrowserWorkspaceActivity : Activity() {
     }
 
     private fun collapsePanel(panel: Panel, updatePersistedState: Boolean = true) {
-        // Explicit close/removal cancels any pending automatic recovery.
-        panel.rendererRecoveryToken += 1
-        panel.rendererRecoveryScheduled = false
-        panel.rendererStableToken += 1
+        // Explicit close/removal cancels and releases pending renderer callbacks.
+        cancelRendererCallbacks(panel)
         val webView = panel.webView
         panel.monitor?.stop()
         panel.monitor = null
@@ -941,6 +945,9 @@ class BrowserWorkspaceActivity : Activity() {
         crashedView: WebView?,
         keepOpen: Boolean = false
     ) {
+        // The crashed renderer's recovery/stability callbacks are obsolete. The
+        // caller schedules a fresh recovery after disposal when keepOpen is true.
+        cancelRendererCallbacks(panel)
         panel.monitor?.stop()
         panel.monitor = null
         val target = crashedView ?: panel.webView
@@ -1157,6 +1164,13 @@ class BrowserWorkspaceActivity : Activity() {
         }
     }
 
+    private fun cancelRendererCallbacks(panel: Panel) {
+        panel.rendererRecoveryToken += 1
+        panel.rendererRecoveryScheduled = false
+        panel.rendererStableToken += 1
+        panel.rendererCallbacks.cancelAll()
+    }
+
     private fun scheduleRendererRecovery(panel: Panel) {
         if (panel.rendererRecoveryScheduled) return
         panel.rendererRecoveryScheduled = true
@@ -1171,8 +1185,8 @@ class BrowserWorkspaceActivity : Activity() {
             "attempt=$attempt delayMs=$delayMs; unlimited retry policy"
         )
         panel.toggle.text = "Close"
-        panel.body.postDelayed({
-            if (token != panel.rendererRecoveryToken) return@postDelayed
+        panel.rendererCallbacks.postRecovery(delayMs) {
+            if (token != panel.rendererRecoveryToken) return@postRecovery
             panel.rendererRecoveryScheduled = false
             if (isFinishing || isDestroyed || panels[profileId] !== panel ||
                 panel.webView != null || profileId !in expandedOrder) {
@@ -1196,18 +1210,18 @@ class BrowserWorkspaceActivity : Activity() {
 
             // Also retry if WebView/profile initialization itself failed before a
             // renderer could be created. A successful expansion makes this a no-op.
-            panel.body.postDelayed({
+            panel.rendererCallbacks.postRecovery(1_500L) {
                 if (token == panel.rendererRecoveryToken && panel.webView == null &&
                     profileId in expandedOrder && panels[profileId] === panel) {
                     scheduleRendererRecovery(panel)
                 }
-            }, 1_500L)
-        }, delayMs)
+            }
+        }
     }
 
     private fun scheduleRendererStabilityReset(panel: Panel, webView: WebView) {
         val token = ++panel.rendererStableToken
-        panel.body.postDelayed({
+        panel.rendererCallbacks.postStability(30_000L) {
             if (token == panel.rendererStableToken && panel.webView === webView) {
                 val previousAttempts = panel.rendererRecoveryAttempts
                 panel.rendererRecoveryAttempts = 0
@@ -1218,7 +1232,7 @@ class BrowserWorkspaceActivity : Activity() {
                     )
                 }
             }
-        }, 30_000L)
+        }
     }
 
     private fun scheduleWorkspaceImeSuppression(panel: Panel, webView: WebView) {
@@ -1293,6 +1307,7 @@ class BrowserWorkspaceActivity : Activity() {
         val currentIds = currentProfiles.mapTo(mutableSetOf()) { it.id }
         panels.keys.toList().filterNot { it in currentIds }.forEach { id ->
             panels.remove(id)?.let { panel ->
+                cancelRendererCallbacks(panel)
                 panel.monitor?.stop()
                 // A profile may have been removed from another manager while
                 // this Activity was paused. Dispose any stale WebView as well,
@@ -1424,6 +1439,7 @@ class BrowserWorkspaceActivity : Activity() {
         }
         if (activeWorkspace?.get() === this) activeWorkspace = null
         panels.values.toList().forEach { panel ->
+            cancelRendererCallbacks(panel)
             panel.monitor?.stop()
             panel.webView?.let { webView ->
                 savePanel(panel)
