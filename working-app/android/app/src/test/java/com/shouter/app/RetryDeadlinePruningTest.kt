@@ -67,7 +67,12 @@ class RetryDeadlinePruningTest {
         assertTrue(shouldPrunePersistedRetryDeadlines(1_000L, 1_000L + interval))
     }
 
-    @Test fun persistedPruningRecoversFromBackwardsClockAdjustment() {
-        assertTrue(shouldPrunePersistedRetryDeadlines(2_000L, 1_000L))
+    @Test fun persistedPruningDoesNotRescanOnEveryRetryAfterBackwardsClockAdjustment() {
+        val lastPrunedAt = 2_000L
+        val interval = PERSISTED_RETRY_DEADLINE_PRUNE_INTERVAL_MS
+        assertFalse(shouldPrunePersistedRetryDeadlines(lastPrunedAt, 1_000L))
+        assertFalse(shouldPrunePersistedRetryDeadlines(lastPrunedAt, 1_001L))
+        assertFalse(shouldPrunePersistedRetryDeadlines(lastPrunedAt, lastPrunedAt + interval - 1L))
+        assertTrue(shouldPrunePersistedRetryDeadlines(lastPrunedAt, lastPrunedAt + interval))
     }
 }
