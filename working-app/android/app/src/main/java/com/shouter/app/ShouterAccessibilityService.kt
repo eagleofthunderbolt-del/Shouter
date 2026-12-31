@@ -70,6 +70,7 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
         val now = System.currentTimeMillis()
         if (eventPackageEnabled) autoFollow.onAccessibilityEvent(event)
         status.edit()
+            .putBoolean(ShouterState.SERVICE_RUNNING, true)
             .putLong(ShouterState.LAST_SCAN, now)
             .putLong(ShouterState.SCAN_COUNT, status.getLong(ShouterState.SCAN_COUNT, 0L) + 1L)
             .putString(ShouterState.LAST_EVENT_APP, packageName ?: "Unknown")
@@ -503,6 +504,7 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
         // destroying it. Stop transient traversals and retry loops until new
         // accessibility events arrive; keep deferred commands for later recovery.
         cancelAllExternalWork()
+        status.edit().putBoolean(ShouterState.SERVICE_RUNNING, false).apply()
         ShouterDiagnostics.record(
             this,
             "SERVICE",

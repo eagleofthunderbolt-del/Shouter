@@ -13,7 +13,9 @@ test("AccessibilityService interruption cancels transient external work and reco
   const handler = match[1];
 
   assert.match(handler, /cancelAllExternalWork\(\)/);
+  assert.match(handler, /SERVICE_RUNNING, false/);
   assert.match(handler, /deferred commands retained/);
+  assert.match(source, /putBoolean\(ShouterState\.SERVICE_RUNNING, true\)/);
 });
 
 test("interrupt cleanup cancels AutoFollow and delayed recovery callbacks without deleting queued commands", () => {
