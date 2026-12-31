@@ -8,7 +8,7 @@ internal class CommandDeduplicationState {
     private val flagsByCommandId = mutableMapOf<String, Int>()
 
     fun isHandled(commandId: String): Boolean =
-        (flagsByCommandId[commandId] ?: 0) and HANDLED_FLAG != 0
+        ((flagsByCommandId[commandId] ?: 0) and HANDLED_FLAG) != 0
 
     fun markHandled(commandId: String) {
         flagsByCommandId[commandId] =
@@ -18,7 +18,7 @@ internal class CommandDeduplicationState {
     /** Returns true only for the first duplicate observation of a handled ID. */
     fun markDuplicateLogged(commandId: String): Boolean {
         val currentFlags = flagsByCommandId[commandId] ?: return false
-        if (currentFlags and DUPLICATE_LOGGED_FLAG != 0) return false
+        if ((currentFlags and DUPLICATE_LOGGED_FLAG) != 0) return false
         flagsByCommandId[commandId] = currentFlags or DUPLICATE_LOGGED_FLAG
         return true
     }
