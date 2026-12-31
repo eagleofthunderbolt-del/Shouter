@@ -68,6 +68,17 @@ internal fun internalBrowserPendingSendRetryDue(
     nowMs: Long
 ): Boolean = hasPendingSend && !handled && !inFlight && retryAtMs <= nowMs
 
+internal fun dispatchWaitSignatureMatches(current: CharSequence, previous: String): Boolean {
+    if (current.length != previous.length) return false
+    for (index in current.indices) {
+        if (current[index] != previous[index]) return false
+    }
+    return true
+}
+
+internal fun dispatchWaitMessage(signature: String): String =
+    "No command dispatched; ${signature.replace("|", ", ")}"
+
 internal fun internalBrowserShouldReinsertLegacyPendingSend(
     insertionVerified: Boolean,
     alreadyReinserted: Boolean,
@@ -587,24 +598,47 @@ internal class InternalBrowserCommandMonitor(
                                 handle(command, page)
                             }
                         } else {
-                            val dispatchWaits = parsed.mapNotNull { candidate ->
-                                val reason = when {
+                            var dispatchWaitSignatureBuilder: StringBuilder? = null
+                            var dispatchWaitCount = 0
+                            for (candidate in parsed) {
+                                when {
                                     isHandled(candidate.id) -> {
-                                        val handledAt = handledAt(candidate.id)
-                                        "already_handled_in_this_profile:handled_at_ms=${handledAt.takeIf { it > 0L } ?: "unknown_legacy_record"}"
+                                        val handledTimestamp = handledAt(candidate.id)
+                                        val builder = dispatchWaitSignatureBuilder
+                                            ?: StringBuilder().also { dispatchWaitSignatureBuilder = it }
+                                        if (dispatchWaitCount++ > 0) builder.append('|')
+                                        builder.append(candidate.id)
+                                            .append(":already_handled_in_this_profile:handled_at_ms=")
+                                            .append(handledTimestamp.takeIf { it > 0L } ?: "unknown_legacy_record")
                                     }
                                     isInFlight(candidate.id) -> {
-                                        val reservedAt = inFlightAt(candidate.id)
-                                        "already_in_flight_in_this_profile:reserved_at_ms=${reservedAt ?: "unknown"}"
+                                        val reservedTimestamp = inFlightAt(candidate.id)
+                                        val builder = dispatchWaitSignatureBuilder
+                                            ?: StringBuilder().also { dispatchWaitSignatureBuilder = it }
+                                        if (dispatchWaitCount++ > 0) builder.append('|')
+                                        builder.append(candidate.id)
+                                            .append(":already_in_flight_in_this_profile:reserved_at_ms=")
+                                            .append(reservedTimestamp ?: "unknown")
                                     }
-                                    retryAfter(candidate.id) > now -> "retry_backoff_until=${retryAfter(candidate.id)}"
-                                    else -> null
+                                    else -> {
+                                        val retryAt = retryAfter(candidate.id)
+                                        if (retryAt > now) {
+                                            val builder = dispatchWaitSignatureBuilder
+                                                ?: StringBuilder().also { dispatchWaitSignatureBuilder = it }
+                                            if (dispatchWaitCount++ > 0) builder.append('|')
+                                            builder.append(candidate.id)
+                                                .append(":retry_backoff_until=")
+                                                .append(retryAt)
+                                        }
+                                    }
                                 }
-                                reason?.let { "${candidate.id}:$it" }
                             }
-                            val waitSignature = dispatchWaits.joinToString("|")
-                            if (dispatchWaits.isNotEmpty() && waitSignature != lastDispatchWaitSignature) {
-                                record("COMMAND_DISPATCH_WAIT", "No command dispatched; ${dispatchWaits.joinToString(", ")}")
+                            val waitSignatureBuilder = dispatchWaitSignatureBuilder
+                            if (dispatchWaitCount > 0 && waitSignatureBuilder != null &&
+                                !dispatchWaitSignatureMatches(waitSignatureBuilder, lastDispatchWaitSignature)
+                            ) {
+                                val waitSignature = waitSignatureBuilder.toString()
+                                record("COMMAND_DISPATCH_WAIT", dispatchWaitMessage(waitSignature))
                                 lastDispatchWaitSignature = waitSignature
                             }
                             if (pollCount++ % SCAN_LOG_EVERY == 0) {
