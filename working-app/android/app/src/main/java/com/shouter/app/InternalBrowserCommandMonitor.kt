@@ -163,6 +163,25 @@ internal fun internalBrowserComposerTextVerified(composerValues: List<String>, e
         normalize(composerValues.single()) == expected
 }
 
+internal fun <T> dispatchBrowserInspectionSafely(
+    dispatch: ((T) -> Unit) -> Unit,
+    onResult: (T) -> Unit,
+    onDispatchFailure: (RuntimeException) -> Unit
+) {
+    var callbackEntered = false
+    try {
+        dispatch { result ->
+            callbackEntered = true
+            onResult(result)
+        }
+    } catch (failure: RuntimeException) {
+        // A synchronous callback runs inside dispatch(). Do not misclassify an
+        // exception from callback processing as a failure to dispatch inspection.
+        if (callbackEntered) throw failure
+        onDispatchFailure(failure)
+    }
+}
+
 internal class InternalBrowserCommandMonitor(
     private val context: Context,
     private val webView: WebView,
@@ -216,8 +235,9 @@ internal class InternalBrowserCommandMonitor(
             inspectionWatchdogToken = inspectionToken
             handler.removeCallbacks(inspectionWatchdog)
             handler.postDelayed(inspectionWatchdog, INSPECTION_CALLBACK_TIMEOUT_MS)
-            try {
-                BrowserAutomationEngine.inspect(webView) { page ->
+            dispatchBrowserInspectionSafely<BrowserPageModel?>(
+                dispatch = { callback -> BrowserAutomationEngine.inspect(webView, callback) },
+                onResult = { page ->
                     if (!inspectionRecovery.complete(inspectionToken)) return@inspect
                     handler.removeCallbacks(inspectionWatchdog)
                     if (inspectionWatchdogToken == inspectionToken) inspectionWatchdogToken = null
@@ -608,10 +628,11 @@ internal class InternalBrowserCommandMonitor(
                     idlePollStreak = (idlePollStreak + 1).coerceAtMost(10)
                 }
                     if (active) handler.postDelayed(pollRunnable, currentPollIntervalMs())
+                },
+                onDispatchFailure = { failure ->
+                    handleInspectionTimeout(inspectionToken, "dispatch_exception=" + failure.javaClass.simpleName)
                 }
-            } catch (failure: RuntimeException) {
-                handleInspectionTimeout(inspectionToken, "dispatch_exception=" + failure.javaClass.simpleName)
-            }
+            )
         }
     }
 
