@@ -150,21 +150,20 @@ class ShouterAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (!ContextWindowRecovery.isContinuationChat(root)) {
-            if (retry == 0) {
-                ShouterDiagnostics.record(
-                    this,
-                    "CONTEXT",
-                    "Continuation check did not match; visible banner text: " +
-                        ContextWindowRecovery.continuationTextDiagnostics(root)
-                )
+        withOwnedRoot(root, { it.recycle() }) { ownedRoot ->
+            if (!ContextWindowRecovery.isContinuationChat(ownedRoot)) {
+                if (retry == 0) {
+                    ShouterDiagnostics.record(
+                        this,
+                        "CONTEXT",
+                        "Continuation check did not match; visible banner text: " +
+                            ContextWindowRecovery.continuationTextDiagnostics(ownedRoot)
+                    )
+                }
+                retryContextRecovery(profile, windowId, retry, "Waiting for 'Continued from your past chat' banner")
+                return@withOwnedRoot
             }
-            root.recycle()
-            retryContextRecovery(profile, windowId, retry, "Waiting for 'Continued from your past chat' banner")
-            return
-        }
 
-        try {
             ShouterDiagnostics.record(this, "CONTEXT", "Continuation banner visibly confirmed")
             val pending = pendingRecoveryCommands.remove(recoveryKey(profile.packageName, windowId)).orEmpty()
             if (pending.isNotEmpty()) {
@@ -173,7 +172,7 @@ class ShouterAccessibilityService : AccessibilityService() {
                     processCommand(command, profile, windowId)
                 }
             } else {
-                when (profile.sendActivation(root, this, windowId)) {
+                when (profile.sendActivation(ownedRoot, this, windowId)) {
                     ActivationResult.SENT -> {
                         ShouterDiagnostics.record(this, "ACTION", "Recovery Send click accepted by Android UI")
                         recordAction("Context recovery Send click accepted")
@@ -188,8 +187,6 @@ class ShouterAccessibilityService : AccessibilityService() {
                     }
                 }
             }
-        } finally {
-            root.recycle()
         }
     }
 
@@ -267,23 +264,25 @@ class ShouterAccessibilityService : AccessibilityService() {
             return
         }
 
-        ShouterDiagnostics.record(this, "ACTION", "Attempting activation in ${profile.packageName} · ${command.id}")
-        when (profile.sendActivation(root, this, windowId, originatingWindow)) {
-            ActivationResult.SENT -> {
-                ShouterDiagnostics.record(
-                    this,
-                    "LIMIT",
-                    "Android accepted Send click; remote receipt is not observable here · ${command.id}"
-                )
-                recordAction("Send click accepted by Android UI · ${command.id}")
-            }
-            ActivationResult.FAILED -> {
-                ShouterDiagnostics.record(this, "FAILURE", "Activation attempt failed · ${command.id}")
-                recordAction("Command detected, but activation could not be sent · ${command.id}")
-            }
-            ActivationResult.PENDING -> {
-                ShouterDiagnostics.record(this, "ACTION", "Browser Send identification scheduled; waiting for refreshed accessibility tree · ${command.id}")
-                recordAction("Waiting for Chrome Send control · ${command.id}")
+        withOwnedRoot(root, { it.recycle() }) { ownedRoot ->
+            ShouterDiagnostics.record(this, "ACTION", "Attempting activation in ${profile.packageName} · ${command.id}")
+            when (profile.sendActivation(ownedRoot, this, windowId, originatingWindow)) {
+                ActivationResult.SENT -> {
+                    ShouterDiagnostics.record(
+                        this,
+                        "LIMIT",
+                        "Android accepted Send click; remote receipt is not observable here · ${command.id}"
+                    )
+                    recordAction("Send click accepted by Android UI · ${command.id}")
+                }
+                ActivationResult.FAILED -> {
+                    ShouterDiagnostics.record(this, "FAILURE", "Activation attempt failed · ${command.id}")
+                    recordAction("Command detected, but activation could not be sent · ${command.id}")
+                }
+                ActivationResult.PENDING -> {
+                    ShouterDiagnostics.record(this, "ACTION", "Browser Send identification scheduled; waiting for refreshed accessibility tree · ${command.id}")
+                    recordAction("Waiting for Chrome Send control · ${command.id}")
+                }
             }
         }
     }
@@ -292,11 +291,15 @@ class ShouterAccessibilityService : AccessibilityService() {
         preferredWindowId: Int,
         packageName: String
     ): android.view.accessibility.AccessibilityNodeInfo? {
-        val candidates = windows.orEmpty()
-        val target = candidates.firstOrNull { it.id == preferredWindowId }
-            ?: candidates.firstOrNull { it.root?.packageName?.toString() == packageName }
-        val root = target?.root ?: return null
-        return if (root.packageName?.toString() == packageName) root else null
+        return acquirePreferredOrFirstMatchingRoot(
+            windows = windows.orEmpty(),
+            preferredWindowId = preferredWindowId,
+            packageName = packageName,
+            windowIdOf = { it.id },
+            rootOf = { it.root },
+            packageNameOf = { it.packageName?.toString() },
+            releaseNode = { it.recycle() }
+        )
     }
 
     private fun notifyOwner(commandId: String, message: String) {
