@@ -10,6 +10,12 @@ internal const val PROFILE_REPOSITORY_PREFS = "shouter_browser_profiles"
 internal fun profileDeletionTombstoneKey(profileId: String): String =
     PROFILE_DELETION_TOMBSTONE_PREFIX + profileId
 
+internal fun expandedPanelIdsAfterProfileDeletion(serializedIds: String, profileId: String): String =
+    serializedIds.split(',')
+        .map(String::trim)
+        .filter { it.isNotEmpty() && it != profileId }
+        .joinToString(",")
+
 /**
  * Storage operations are split so a partially completed cleanup can be retried
  * on the next process start. The tombstone is removed only after every store
@@ -88,10 +94,7 @@ internal object ProfileDeletionCleanup {
 
             override fun clearWorkspaceReference(profileId: String): Boolean {
                 val existing = workspacePrefs.getString(PROFILE_WORKSPACE_EXPANDED_KEY, null) ?: return true
-                val retained = existing.split(',')
-                    .map(String::trim)
-                    .filter { it.isNotEmpty() && it != profileId }
-                val updated = retained.joinToString(",")
+                val updated = expandedPanelIdsAfterProfileDeletion(existing, profileId)
                 if (updated == existing) return true
                 return workspacePrefs.edit()
                     .putString(PROFILE_WORKSPACE_EXPANDED_KEY, updated)
