@@ -498,5 +498,16 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
         recordAction("Owner notification posted")
     }
 
-    override fun onInterrupt() = Unit
+    override fun onInterrupt() {
+        // Android can interrupt the accessibility service without immediately
+        // destroying it. Stop transient traversals and retry loops until new
+        // accessibility events arrive; keep deferred commands for later recovery.
+        cancelAllExternalWork()
+        ShouterDiagnostics.record(
+            this,
+            "SERVICE",
+            "Accessibility service interrupted; external callbacks cancelled; deferred commands retained"
+        )
+        super.onInterrupt()
+    }
 }
