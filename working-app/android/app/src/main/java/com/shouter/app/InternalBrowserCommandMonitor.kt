@@ -1844,6 +1844,77 @@ internal class InternalBrowserCommandMonitor(
 }
  
 /**
+ * Appends one diagnostic entry while retaining the same line filtering and
+ * takeLast semantics as the former lineSequence/list implementation.
+ *
+ * Existing lines are tracked as ranges into the stored String, avoiding a
+ * temporary String and List for every retained event. The appended entry is
+ * intentionally treated as one entry even if its detail contains newlines,
+ * matching the previous (existing + entry).takeLast(...).joinToString(...) flow.
+ */
+internal fun appendBoundedDiagnosticEvent(
+    existing: String,
+    appendedEntry: String,
+    maxEntries: Int
+): String {
+    require(maxEntries >= 0) { "maxEntries must not be negative" }
+    if (maxEntries == 0) return ""
+
+    val capacity = maxEntries - 1
+    val ranges = IntArray(capacity * 2)
+    var retainedCount = 0
+    var oldestSlot = 0
+
+    fun retainNonBlankLine(start: Int, end: Int) {
+        var nonBlank = false
+        for (index in start until end) {
+            if (!existing[index].isWhitespace()) {
+                nonBlank = true
+                break
+            }
+        }
+        if (!nonBlank || capacity == 0) return
+
+        val slot = if (retainedCount < capacity) {
+            val available = (oldestSlot + retainedCount) % capacity
+            retainedCount++
+            available
+        } else {
+            val replaced = oldestSlot
+            oldestSlot = (oldestSlot + 1) % capacity
+            replaced
+        }
+        ranges[slot * 2] = start
+        ranges[slot * 2 + 1] = end
+    }
+
+    var lineStart = 0
+    var index = 0
+    while (index < existing.length) {
+        val character = existing[index]
+        if (character == '\\n' || character == '\\r') {
+            retainNonBlankLine(lineStart, index)
+            if (character == '\\r' && index + 1 < existing.length && existing[index + 1] == '\\n') {
+                index++
+            }
+            lineStart = index + 1
+        }
+        index++
+    }
+    retainNonBlankLine(lineStart, existing.length)
+
+    val output = StringBuilder()
+    for (offset in 0 until retainedCount) {
+        if (offset > 0) output.append('\\n')
+        val slot = (oldestSlot + offset) % capacity
+        output.append(existing, ranges[slot * 2], ranges[slot * 2 + 1])
+    }
+    if (retainedCount > 0) output.append('\\n')
+    output.append(appendedEntry)
+    return output.toString()
+}
+
+/**
  * Bounded, isolated diagnostics for each internal browser profile.
  * Page text and activation-message contents are never stored.
  */
@@ -1870,10 +1941,12 @@ internal object InternalBrowserDiagnostics {
         val key = EVENTS_PREFIX + browserId
         val stamp = java.text.DateFormat.getTimeInstance().format(java.util.Date())
         synchronized(this) {
-            val existing = prefs.getString(key, "").orEmpty()
-                .lineSequence().filter(String::isNotBlank).toList()
-            val next = (existing + "$stamp | $stage | $detail").takeLast(MAX_EVENTS)
-            prefs.edit().putString(key, next.joinToString("\n")).apply()
+            val next = appendBoundedDiagnosticEvent(
+                prefs.getString(key, "").orEmpty(),
+                "$stamp | $stage | $detail",
+                MAX_EVENTS
+            )
+            prefs.edit().putString(key, next).apply()
         }
     }
 
