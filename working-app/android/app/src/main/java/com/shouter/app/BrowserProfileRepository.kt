@@ -115,16 +115,23 @@ internal object BrowserProfileRepository {
             }
         } catch (_: Exception) {
             // WebKit can reject deletion while a renderer is still releasing the profile.
-        } finally {
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val ids = readIds(prefs).filterNot { it == id }
-            prefs.edit()
-                .putString(IDS_KEY, ids.joinToString(","))
-                .remove(LABEL_PREFIX + id)
-                .remove(URL_PREFIX + id)
-                .commit()
-            clearDeletedBrowserProfileDiagnostics(context, id)
         }
+
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val ids = readIds(prefs).filterNot { it == id }
+        val metadataRemoved = prefs.edit()
+            .putString(IDS_KEY, ids.joinToString(","))
+            .putBoolean(profileDeletionTombstoneKey(id), true)
+            .remove(LABEL_PREFIX + id)
+            .remove(URL_PREFIX + id)
+            .commit()
+        check(metadataRemoved) {
+            "Could not save browser profile removal. Please try again."
+        }
+
+        // Diagnostics are cleared immediately when possible. The durable tombstone
+        // makes startup cleanup retry this and all other profile stores after restart.
+        clearDeletedBrowserProfileDiagnostics(context, id)
 
         if (!webkitDeleted) {
             // Give WebView's renderer teardown a moment, then retry data deletion once.
