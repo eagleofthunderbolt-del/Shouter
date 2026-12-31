@@ -127,7 +127,7 @@ internal class MaintenanceOperationLedgerCore(
     }
 
     private fun keyFor(profileId: String, commandUuid: String): String =
-        KEY_PREFIX + sha256(profileId).take(24) + "_" + commandUuid
+        maintenanceOperationPreferenceKeyPrefix(profileId) + commandUuid
 
     private fun encode(operation: MaintenanceOperation): String = listOf(
         "1",
@@ -157,10 +157,6 @@ internal class MaintenanceOperationLedgerCore(
             null
         }
     }
-
-    private fun sha256(value: String): String =
-        MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
-            .joinToString("") { "%02x".format(it) }
 
     companion object {
         private const val KEY_PREFIX = "maintenance_operation_v1_"
