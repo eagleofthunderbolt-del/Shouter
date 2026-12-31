@@ -17,22 +17,60 @@ internal object DeferredMaintenanceCommandQueue {
 
     fun decode(encoded: String): List<ShouterCommand> {
         if (encoded.isBlank()) return emptyList()
-        return encoded.lineSequence().mapNotNull { line ->
-            val parts = line.split('|')
-            if (parts.size != 2 || !uuidV4.matches(parts[1])) return@mapNotNull null
-            val type = runCatching { CommandType.valueOf(parts[0]) }.getOrNull()
-                ?.takeIf { it in allowedTypes } ?: return@mapNotNull null
-            ShouterCommand(type = type, id = parts[1])
-        }.distinctBy { it.id }.toList()
+        val commands = ArrayList<ShouterCommand>()
+        val seenIds = HashSet<String>()
+        forEachValidCommand(encoded) { command ->
+            if (seenIds.add(command.id)) commands.add(command)
+        }
+        return commands
     }
 
     fun add(encoded: String, command: ShouterCommand): String {
         if (command.type !in allowedTypes || !uuidV4.matches(command.id)) return encoded
-        val commands = decode(encoded).filterNot { it.id == command.id } + command
-        return commands.joinToString("\n") { "${it.type.name}|${it.id}" }
+        val result = StringBuilder(encoded.length + command.type.name.length + command.id.length + 1)
+        val seenIds = HashSet<String>()
+        forEachValidCommand(encoded) { existing ->
+            if (existing.id != command.id && seenIds.add(existing.id)) {
+                appendEncoded(result, existing)
+            }
+        }
+        appendEncoded(result, command)
+        return result.toString()
     }
 
-    fun remove(encoded: String, commandId: String): String =
-        decode(encoded).filterNot { it.id == commandId }
-            .joinToString("\n") { "${it.type.name}|${it.id}" }
+    fun remove(encoded: String, commandId: String): String {
+        if (encoded.isBlank()) return ""
+        val result = StringBuilder(encoded.length)
+        val seenIds = HashSet<String>()
+        forEachValidCommand(encoded) { command ->
+            if (command.id != commandId && seenIds.add(command.id)) {
+                appendEncoded(result, command)
+            }
+        }
+        return result.toString()
+    }
+
+    /**
+     * Scan the persisted LF-delimited format without allocating a split list for
+     * every command. Keep the same validation and first-occurrence semantics as
+     * the previous lineSequence/split/distinctBy implementation.
+     */
+    private inline fun forEachValidCommand(
+        encoded: String,
+        action: (ShouterCommand) -> Unit
+    ) {
+        encoded.lineSequence().forEach { line ->
+            val separator = line.indexOf('|')
+            if (separator < 0 || separator != line.lastIndexOf('|')) return@forEach
+            val type = runCatching { CommandType.valueOf(line.substring(0, separator)) }.getOrNull()
+                ?.takeIf { it in allowedTypes } ?: return@forEach
+            val id = line.substring(separator + 1)
+            if (uuidV4.matches(id)) action(ShouterCommand(type = type, id = id))
+        }
+    }
+
+    private fun appendEncoded(builder: StringBuilder, command: ShouterCommand) {
+        if (builder.isNotEmpty()) builder.append('\\n')
+        builder.append(command.type.name).append('|').append(command.id)
+    }
 }
