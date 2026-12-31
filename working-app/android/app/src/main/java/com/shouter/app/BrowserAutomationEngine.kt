@@ -418,7 +418,7 @@ internal object BrowserAutomationEngine {
             }
             return lines.join('\n').slice(0, 6500);
           })();
-          return JSON.stringify({
+          return {
             title: document.title || '',
             url: location.href,
             visibleText: scanText,
@@ -428,7 +428,7 @@ internal object BrowserAutomationEngine {
             pageBusy: pageBusy,
             composerAudit: composerAudit,
             documentIdentity: documentIdentity
-          });
+          };
         })()
     """.trimIndent()
 
@@ -740,10 +740,8 @@ internal object BrowserAutomationEngine {
     }
 
     private fun parseSnapshot(raw: String?): BrowserPageModel? {
-        if (raw.isNullOrBlank() || raw == "null") return null
+        val root = parseBrowserSnapshotRoot(raw) ?: return null
         return try {
-            val decoded = JSONTokener(raw).nextValue() as? String ?: return null
-            val root = JSONObject(decoded)
             val array: JSONArray = root.optJSONArray("controls") ?: JSONArray()
             val controls = buildList {
                 for (index in 0 until array.length()) {
