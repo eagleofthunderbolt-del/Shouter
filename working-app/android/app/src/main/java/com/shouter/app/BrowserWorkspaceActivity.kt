@@ -81,9 +81,10 @@ class BrowserWorkspaceActivity : Activity() {
         var monitor: InternalBrowserCommandMonitor? = null
         var chromeHidden = false
         var expanded = false
-        var rendererRecoveryAttempts = 0
+        var rendererRecoveryAttempts = readRendererRecoveryAttempts(profile.id)
         var rendererRecoveryScheduled = false
-        var rendererRecoveryPaused = false
+        var rendererRecoveryPaused =
+            RendererRecoveryPolicy.shouldPauseBeforeNextAttempt(rendererRecoveryAttempts)
         val rendererRecoveryCallback = CancellableCallbackSlot()
         val rendererStabilityCallback = CancellableCallbackSlot()
         var lastWebTouchAtMs = 0L
@@ -265,7 +266,9 @@ class BrowserWorkspaceActivity : Activity() {
         header.addView(panel.focusButton, LinearLayout.LayoutParams(dp(76), dp(38)).apply {
             leftMargin = dp(4)
         })
-        panel.toggle = actionButton("Open", true) { togglePanel(profile.id) }
+        panel.toggle = actionButton(if (panel.rendererRecoveryPaused) "Retry" else "Open", true) {
+            togglePanel(profile.id)
+        }
         header.addView(panel.toggle, LinearLayout.LayoutParams(dp(68), dp(38)).apply {
             leftMargin = dp(4)
         })
@@ -608,6 +611,7 @@ class BrowserWorkspaceActivity : Activity() {
         if (panel.rendererRecoveryPaused) {
             panel.rendererRecoveryPaused = false
             panel.rendererRecoveryAttempts = 0
+            persistRendererRecoveryAttempts(id, 0)
             panel.toggle.text = "Open"
             InternalBrowserDiagnostics.record(
                 this, id, "RENDERER_RECOVERY_MANUAL_RETRY",
@@ -942,7 +946,7 @@ class BrowserWorkspaceActivity : Activity() {
         panel.navRow = null
         panel.status = null
         panel.expanded = false
-        panel.toggle.text = "Open"
+        panel.toggle.text = if (panel.rendererRecoveryPaused) "Retry" else "Open"
         panel.focusButton.isEnabled = false
         if (focusedPanelId == panel.profile.id) focusedPanelId = null
         expandedOrder.remove(panel.profile.id)
@@ -1180,8 +1184,8 @@ class BrowserWorkspaceActivity : Activity() {
         panel.rendererRecoveryCallback.cancel(panel::removeCallback)
         panel.rendererStabilityCallback.cancel(panel::removeCallback)
         panel.rendererRecoveryScheduled = false
-        panel.rendererRecoveryPaused = false
-        panel.rendererRecoveryAttempts = 0
+        panel.rendererRecoveryPaused =
+            RendererRecoveryPolicy.shouldPauseBeforeNextAttempt(panel.rendererRecoveryAttempts)
     }
 
     private fun scheduleRendererRecovery(panel: Panel) {
@@ -1206,7 +1210,10 @@ class BrowserWorkspaceActivity : Activity() {
             return
         }
         panel.rendererRecoveryScheduled = true
-        panel.rendererRecoveryAttempts += 1
+        panel.rendererRecoveryAttempts = RendererRecoveryPolicy.boundedAttempts(
+            panel.rendererRecoveryAttempts + 1
+        )
+        persistRendererRecoveryAttempts(profileId, panel.rendererRecoveryAttempts)
         val attempt = panel.rendererRecoveryAttempts
         val delayMs = RendererRecoveryPolicy.delayMillis(attempt)
         val token = panel.rendererRecoveryCallback.replacePending(panel::removeCallback)
@@ -1272,6 +1279,7 @@ class BrowserWorkspaceActivity : Activity() {
                 if (panel.webView === webView) {
                     val previousAttempts = panel.rendererRecoveryAttempts
                     panel.rendererRecoveryAttempts = 0
+                    persistRendererRecoveryAttempts(panel.profile.id, 0)
                     panel.rendererRecoveryPaused = false
                     if (previousAttempts > 0) {
                         InternalBrowserDiagnostics.record(
@@ -1309,6 +1317,24 @@ class BrowserWorkspaceActivity : Activity() {
         val inputMethod = getSystemService(Context.INPUT_METHOD_SERVICE)
             as? android.view.inputmethod.InputMethodManager ?: return
         inputMethod.hideSoftInputFromWindow(webView.windowToken, 0)
+    }
+
+    private fun rendererRecoveryAttemptsKey(profileId: String): String =
+        "renderer_recovery_attempts_$profileId"
+
+    private fun readRendererRecoveryAttempts(profileId: String): Int =
+        RendererRecoveryPolicy.boundedAttempts(
+            getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE)
+                .getInt(rendererRecoveryAttemptsKey(profileId), 0)
+        )
+
+    private fun persistRendererRecoveryAttempts(profileId: String, attempts: Int) {
+        getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE).edit()
+            .putInt(
+                rendererRecoveryAttemptsKey(profileId),
+                RendererRecoveryPolicy.boundedAttempts(attempts)
+            )
+            .apply()
     }
 
     private fun recordProcessStart() {
