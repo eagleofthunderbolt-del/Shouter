@@ -244,11 +244,8 @@ internal class InternalBrowserCommandMonitor(
                     if (currentConversationId.isNotBlank()) {
                         lastObservedConversationId = currentConversationId
                     }
-                    val markerDiagnostics = page.visibleText.lineSequence()
-                        .filter { it.contains("Shouter-", ignoreCase = true) }
-                        .map { line -> CommandParser.diagnostic(line) }
-                        .distinct()
-                        .toList()
+                    val commandInspection = inspectBrowserCommands(page.visibleText)
+                    val markerDiagnostics = commandInspection.markerDiagnostics
                     val auditSignature = markerDiagnostics.joinToString("|")
                     if (markerDiagnostics.isNotEmpty() && auditSignature != lastCommandAuditSignature) {
                         val accepted = markerDiagnostics.count { it.startsWith("accepted:") }
@@ -268,10 +265,7 @@ internal class InternalBrowserCommandMonitor(
                     } else if (markerDiagnostics.isEmpty()) {
                         lastCommandAuditSignature = ""
                     }
-                    val parsed = page.visibleText.lineSequence()
-                        .mapNotNull(CommandParser::parse)
-                        .distinctBy { it.id }
-                        .toList()
+                    val parsed = commandInspection.commands
                     val now = System.currentTimeMillis()
                     val actionableCommandPresent = parsed.any { candidate ->
                         !isHandledOrInFlight(candidate.id)
