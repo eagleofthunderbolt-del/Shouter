@@ -3,9 +3,10 @@ package com.shouter.app
 /**
  * Parses a newline-delimited persisted ID list in one pass.
  *
- * Only retained, nonblank entries allocate substrings; unlike split().filter(),
- * this avoids a temporary list and strings for blank entries. Newline and
- * String.isNotBlank semantics match the previous readIds() implementation.
+ * Only retained, nonblank entries allocate substrings; blank lines, including
+ * Unicode-whitespace-only lines, are scanned in place. This avoids a temporary
+ * split list and discarded blank-entry strings. Newline and String.isNotBlank
+ * semantics match the previous readIds() implementation.
  */
 internal fun parsePersistedCommandIds(serializedIds: String): List<String> {
     val ids = ArrayList<String>()
@@ -14,8 +15,14 @@ internal fun parsePersistedCommandIds(serializedIds: String): List<String> {
         val newline = serializedIds.indexOf('\n', lineStart)
         val lineEnd = if (newline >= 0) newline else serializedIds.length
         if (lineEnd > lineStart) {
-            val line = serializedIds.substring(lineStart, lineEnd)
-            if (line.isNotBlank()) ids.add(line)
+            var hasNonWhitespace = false
+            for (index in lineStart until lineEnd) {
+                if (!serializedIds[index].isWhitespace()) {
+                    hasNonWhitespace = true
+                    break
+                }
+            }
+            if (hasNonWhitespace) ids.add(serializedIds.substring(lineStart, lineEnd))
         }
         if (newline < 0) break
         lineStart = newline + 1
