@@ -15,7 +15,12 @@ test("AccessibilityService interruption cancels transient external work and reco
   assert.match(handler, /cancelAllExternalWork\(\)/);
   assert.match(handler, /SERVICE_RUNNING, false/);
   assert.match(handler, /deferred commands retained/);
-  assert.match(source, /putBoolean\(ShouterState\.SERVICE_RUNNING, true\)/);
+
+  const eventStart = source.indexOf("override fun onAccessibilityEvent(event: AccessibilityEvent?)");
+  const eventEnd = source.indexOf("\n    private fun", eventStart);
+  assert.ok(eventStart >= 0 && eventEnd > eventStart, "accessibility event handler must exist");
+  const eventHandler = source.slice(eventStart, eventEnd);
+  assert.match(eventHandler, /putBoolean\(ShouterState\.SERVICE_RUNNING, true\)/);
 });
 
 test("interrupt cleanup cancels AutoFollow and delayed recovery callbacks without deleting queued commands", () => {
