@@ -2028,7 +2028,7 @@ internal object InternalBrowserDiagnostics {
     fun clearProfile(context: Context, browserId: String) {
         synchronized(this) {
             val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            internalBrowserDiagnosticPreferenceKeys(browserId).forEach(editor::remove)
+            internalBrowserDiagnosticPreferenceKeys(browserId).forEach { key -> editor.remove(key) }
             editor.apply()
         }
     }
