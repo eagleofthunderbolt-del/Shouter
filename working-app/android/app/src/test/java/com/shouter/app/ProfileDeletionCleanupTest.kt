@@ -50,6 +50,26 @@ class ProfileDeletionCleanupTest {
     }
 
     @Test
+    fun maintenanceLedgerCleanupChecksEncodedProfileOwnership() {
+        assertEquals(
+            true,
+            maintenanceOperationRecordBelongsToProfile(
+                "1|profile-a|command-1|UPDATE_CHECK|COMPLETED|generation|10|20",
+                "profile-a"
+            )
+        )
+        assertEquals(
+            false,
+            maintenanceOperationRecordBelongsToProfile(
+                "1|profile-b|command-1|UPDATE_CHECK|COMPLETED|generation|10|20",
+                "profile-a"
+            )
+        )
+        assertEquals(null, maintenanceOperationRecordBelongsToProfile("malformed", "profile-a"))
+        assertEquals(null, maintenanceOperationRecordBelongsToProfile("2|profile-a|command-1", "profile-a"))
+    }
+
+    @Test
     fun expandedPanelCleanupPreservesOtherProfiles() {
         assertEquals(
             "profile-b,profile-c",
