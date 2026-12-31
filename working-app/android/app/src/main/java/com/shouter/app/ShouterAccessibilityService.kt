@@ -169,7 +169,7 @@ class ShouterAccessibilityService : AccessibilityService() {
             val pending = pendingRecoveryCommands.remove(recoveryKey(profile.packageName, windowId)).orEmpty()
             if (pending.isNotEmpty()) {
                 ShouterDiagnostics.record(this, "CONTEXT", "Resuming ${pending.size} held command(s) after continuation confirmation")
-                pending.forEach { command ->
+                dispatchPendingCommandsInOrder(pending) { command ->
                     processCommand(command, profile, windowId)
                 }
             } else {
