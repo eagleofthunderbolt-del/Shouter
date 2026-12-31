@@ -1221,6 +1221,8 @@ class BrowserWorkspaceActivity : Activity() {
         // committed. The single process-wide executor serializes budget writes
         // and keeps disk I/O off the main thread.
         val persistRunnable = object : Runnable {
+            var persisted = false
+
             override fun run() {
                 if (!panel.rendererRecoveryCallback.isCurrent(token, this)) return
                 panel.rendererRecoveryCallback.clear(this)
@@ -1228,7 +1230,7 @@ class BrowserWorkspaceActivity : Activity() {
                     panel.rendererRecoveryScheduled = false
                     return
                 }
-                if (!rendererRecoveryBudgetPersisted) {
+                if (!persisted) {
                     panel.rendererRecoveryScheduled = false
                     panel.rendererRecoveryPaused = true
                     panel.toggle.text = "Retry"
@@ -1257,13 +1259,11 @@ class BrowserWorkspaceActivity : Activity() {
                 false
             }
             runOnUiThread {
-                rendererRecoveryBudgetPersisted = persisted
+                persistRunnable.persisted = persisted
                 panel.body.post(persistRunnable)
             }
         }
     }
-
-    @Volatile private var rendererRecoveryBudgetPersisted = false
 
     private fun schedulePersistedRendererRecovery(
         panel: Panel,
