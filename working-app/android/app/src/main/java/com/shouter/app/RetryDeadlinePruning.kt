@@ -27,7 +27,6 @@ internal fun shouldPrunePersistedRetryDeadlines(lastPrunedAtMillis: Long, nowMil
         (nowMillis >= lastPrunedAtMillis &&
             nowMillis - lastPrunedAtMillis >= PERSISTED_RETRY_DEADLINE_PRUNE_INTERVAL_MS)
 
-
 /** Finds handled-at timestamp keys whose command IDs are no longer retained. */
 internal fun staleHandledAtPreferenceKeys(
     preferences: Map<String, *>,
