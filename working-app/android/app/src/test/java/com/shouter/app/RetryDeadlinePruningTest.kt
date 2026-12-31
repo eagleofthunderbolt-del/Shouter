@@ -36,28 +36,34 @@ class RetryDeadlinePruningTest {
         assertTrue(deadlines.isEmpty())
     }
 
-    @Test fun persistedPruningSelectsOnlyExpiredDeadlinesForTargetProfile() {
+    @Test fun persistedPruningSelectsExpiredDeadlinesAcrossAllProfiles() {
         val preferences = mapOf(
-            "retry_after_profile-a_expired" to 99L,
-            "retry_after_profile-a_due" to 100L,
-            "retry_after_profile-a_future" to 101L,
-            "retry_after_profile-b_expired" to 50L,
-            "handled_at_profile-a_old" to 1L,
-            "retry_after_profile-a_malformed" to "not-a-deadline"
+            "internal_browser_retry_after_profile-a_expired" to 99L,
+            "internal_browser_retry_after_profile-a_due" to 100L,
+            "internal_browser_retry_after_profile-a_future" to 101L,
+            "internal_browser_retry_after_profile-b_expired" to 50L,
+            "internal_browser_handled_at_profile-a_old" to 1L,
+            "internal_browser_retry_after_profile-a_malformed" to "not-a-deadline"
         )
         assertEquals(
-            listOf("retry_after_profile-a_expired", "retry_after_profile-a_due"),
-            expiredRetryDeadlinePreferenceKeys(preferences, "retry_after_profile-a_", 100L)
+            listOf(
+                "internal_browser_retry_after_profile-a_expired",
+                "internal_browser_retry_after_profile-a_due",
+                "internal_browser_retry_after_profile-b_expired"
+            ),
+            expiredRetryDeadlinePreferenceKeys(preferences, "internal_browser_retry_after_", 100L)
         )
     }
 
     @Test fun persistedPruningLeavesFutureAndUnrelatedPreferencesAlone() {
         val preferences = mapOf(
-            "retry_after_profile-a_future" to 101L,
-            "retry_after_profile-b_due" to 100L,
-            "handled_at_profile-a_old" to 1L
+            "internal_browser_retry_after_profile-a_future" to 101L,
+            "internal_browser_retry_after_profile-b_due" to 100L,
+            "internal_browser_handled_at_profile-a_old" to 1L
         )
-        assertTrue(expiredRetryDeadlinePreferenceKeys(preferences, "retry_after_profile-a_", 100L).isEmpty())
+        assertTrue(
+            expiredRetryDeadlinePreferenceKeys(preferences, "internal_browser_retry_after_", 100L).isEmpty()
+        )
     }
 
     @Test fun persistedPruningRunsOnFirstUseAndThenAtSixHourIntervals() {
