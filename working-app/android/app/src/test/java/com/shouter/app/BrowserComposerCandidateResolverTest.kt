@@ -24,6 +24,20 @@ class BrowserComposerCandidateResolverTest {
     }
 
     @Test
+    fun blankRootSelectorsFallBackToSelectorsAndStillDeduplicate() {
+        val controls = listOf(
+            control(selector = "", composerRootSelector = "", ariaLabel = "Message"),
+            control(selector = "#second", composerRootSelector = " ", ariaLabel = "Ask"),
+            control(selector = "#third", composerRootSelector = "", ariaLabel = "Chat")
+        )
+
+        assertEquals(
+            listOf("", "#second"),
+            resolveBrowserComposerCandidates(controls).map { it.selector }
+        )
+    }
+
+    @Test
     fun matchesPreviousResolverAcrossDeterministicRandomFixtures() {
         val random = Random(0x5E1A)
         val identityValues = listOf(
