@@ -8,10 +8,9 @@ const source = readFileSync(
 );
 
 test("AccessibilityService interruption cancels transient external work and records retained commands", () => {
-  const start = source.indexOf("override fun onInterrupt()");
-  const end = source.indexOf("\n    override fun onDestroy()", start);
-  assert.ok(start >= 0 && end > start, "AccessibilityService interruption handler must exist");
-  const handler = source.slice(start, end);
+  const match = source.match(/override fun onInterrupt\(\)\s*\{([\s\S]*?)\n    \}/);
+  assert.ok(match, "AccessibilityService interruption handler must exist");
+  const handler = match[1];
 
   assert.match(handler, /cancelAllExternalWork\(\)/);
   assert.match(handler, /deferred commands retained/);
