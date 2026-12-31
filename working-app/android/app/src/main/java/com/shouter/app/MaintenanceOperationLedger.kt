@@ -40,6 +40,15 @@ internal fun maintenanceOperationPreferenceKeyPrefix(profileId: String): String 
     return "maintenance_operation_v1_${hash.take(24)}_"
 }
 
+/** Returns null for malformed or unknown-version records, otherwise exact profile ownership. */
+internal fun maintenanceOperationRecordBelongsToProfile(raw: String, profileId: String): Boolean? {
+    val versionEnd = raw.indexOf('|')
+    if (versionEnd <= 0 || raw.substring(0, versionEnd) != "1") return null
+    val profileEnd = raw.indexOf('|', versionEnd + 1)
+    if (profileEnd < 0) return null
+    return raw.substring(versionEnd + 1, profileEnd) == profileId
+}
+
 /**
  * Persistent, fail-closed idempotency ledger for agent maintenance commands.
  *
@@ -197,9 +206,18 @@ internal object MaintenanceOperationLedger {
         if (profileId.isBlank()) return@synchronized false
         val preferences = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val prefix = maintenanceOperationPreferenceKeyPrefix(profileId)
-        val keys = preferences.all.keys.filter { it.startsWith(prefix) }
+        val ownedKeys = mutableListOf<String>()
+        for (key in preferences.all.keys.filter { it.startsWith(prefix) }) {
+            val raw = runCatching { preferences.getString(key, null) }.getOrNull()
+                ?: return@synchronized false
+            when (maintenanceOperationRecordBelongsToProfile(raw, profileId)) {
+                true -> ownedKeys.add(key)
+                false -> Unit // A truncated-hash collision must not delete another profile's record.
+                null -> return@synchronized false
+            }
+        }
         val editor = preferences.edit()
-        keys.forEach(editor::remove)
+        ownedKeys.forEach(editor::remove)
         editor.commit()
     }
 
