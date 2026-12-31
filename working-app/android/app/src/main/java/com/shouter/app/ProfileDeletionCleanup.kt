@@ -10,6 +10,23 @@ internal const val PROFILE_REPOSITORY_PREFS = "shouter_browser_profiles"
 internal fun profileDeletionTombstoneKey(profileId: String): String =
     PROFILE_DELETION_TOMBSTONE_PREFIX + profileId
 
+internal fun pendingProfileIdsFromTombstones(entries: Map<String, *>): Set<String> {
+    val pending = linkedSetOf<String>()
+    for ((key, value) in entries) {
+        if (!key.startsWith(PROFILE_DELETION_TOMBSTONE_PREFIX)) continue
+        if (value !is Boolean) {
+            throw IllegalStateException("Malformed browser profile deletion tombstone.")
+        }
+        if (!value) continue
+        val profileId = key.removePrefix(PROFILE_DELETION_TOMBSTONE_PREFIX)
+        if (profileId.isBlank()) {
+            throw IllegalStateException("Browser profile deletion tombstone has no profile ID.")
+        }
+        pending.add(profileId)
+    }
+    return pending
+}
+
 internal fun expandedPanelIdsAfterProfileDeletion(serializedIds: String, profileId: String): String =
     serializedIds.split(',')
         .map(String::trim)
@@ -71,23 +88,8 @@ internal object ProfileDeletionCleanup {
         val workspacePrefs = appContext.getSharedPreferences(PROFILE_WORKSPACE_PREFS, Context.MODE_PRIVATE)
 
         val store = object : ProfileDeletionCleanupStore {
-            override fun pendingProfileIds(): Set<String> {
-                val entries = repositoryPrefs.all
-                val pending = linkedSetOf<String>()
-                for ((key, value) in entries) {
-                    if (!key.startsWith(PROFILE_DELETION_TOMBSTONE_PREFIX)) continue
-                    if (value !is Boolean) {
-                        throw IllegalStateException("Malformed browser profile deletion tombstone.")
-                    }
-                    if (!value) continue
-                    val profileId = key.removePrefix(PROFILE_DELETION_TOMBSTONE_PREFIX)
-                    if (profileId.isBlank()) {
-                        throw IllegalStateException("Browser profile deletion tombstone has no profile ID.")
-                    }
-                    pending.add(profileId)
-                }
-                return pending
-            }
+            override fun pendingProfileIds(): Set<String> =
+                pendingProfileIdsFromTombstones(repositoryPrefs.all)
 
             override fun clearCommandState(profileId: String): Boolean {
                 val keys = internalBrowserProfileStatePreferenceKeys(statePrefs.all.keys, profileId)
