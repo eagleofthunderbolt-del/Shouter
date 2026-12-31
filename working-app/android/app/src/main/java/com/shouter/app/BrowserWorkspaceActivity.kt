@@ -34,6 +34,8 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.Executors
+import java.util.concurrent.Executor
 
 /**
  * Multi-panel workspace for isolated browser profiles.
@@ -57,6 +59,8 @@ class BrowserWorkspaceActivity : Activity() {
     private var focusedPanelId: String? = null
     private var returnToManager = false
     private val panels = linkedMapOf<String, Panel>()
+    private val rendererRecoveryBudgetPersistence: RendererRecoveryBudgetPersistence
+        get() = processRendererRecoveryBudgetPersistence(applicationContext)
     private val expandedOrder = mutableListOf<String>()
     private val hiddenChromePanelIds = mutableSetOf<String>()
     private val pendingAudioPermissionRequests = mutableMapOf<Int, Pair<PermissionRequest, String>>()
@@ -81,9 +85,10 @@ class BrowserWorkspaceActivity : Activity() {
         var monitor: InternalBrowserCommandMonitor? = null
         var chromeHidden = false
         var expanded = false
-        var rendererRecoveryAttempts = 0
+        var rendererRecoveryAttempts = readRendererRecoveryAttempts(profile.id)
         var rendererRecoveryScheduled = false
-        var rendererRecoveryPaused = false
+        var rendererRecoveryPaused =
+            RendererRecoveryPolicy.shouldPauseBeforeNextAttempt(rendererRecoveryAttempts)
         val rendererRecoveryCallback = CancellableCallbackSlot()
         val rendererStabilityCallback = CancellableCallbackSlot()
         var lastWebTouchAtMs = 0L
@@ -134,7 +139,9 @@ class BrowserWorkspaceActivity : Activity() {
         val initialId = intent.getStringExtra(EXTRA_PROFILE_ID)
         val requested = (restoreIds + listOfNotNull(initialId)).distinct()
         requested.forEach { id ->
-            panels[id]?.let(::expandPanel)
+            panels[id]?.let { panel ->
+                if (!panel.rendererRecoveryPaused) expandPanel(panel)
+            }
         }
         focusedPanelId = savedInstanceState?.getString(STATE_FOCUSED)
             ?.takeIf { id -> panels[id]?.expanded == true }
@@ -265,7 +272,9 @@ class BrowserWorkspaceActivity : Activity() {
         header.addView(panel.focusButton, LinearLayout.LayoutParams(dp(76), dp(38)).apply {
             leftMargin = dp(4)
         })
-        panel.toggle = actionButton("Open", true) { togglePanel(profile.id) }
+        panel.toggle = actionButton(if (panel.rendererRecoveryPaused) "Retry" else "Open", true) {
+            togglePanel(profile.id)
+        }
         header.addView(panel.toggle, LinearLayout.LayoutParams(dp(68), dp(38)).apply {
             leftMargin = dp(4)
         })
@@ -606,15 +615,31 @@ class BrowserWorkspaceActivity : Activity() {
     private fun togglePanel(id: String) {
         val panel = panels[id] ?: return
         if (panel.rendererRecoveryPaused) {
-            panel.rendererRecoveryPaused = false
-            panel.rendererRecoveryAttempts = 0
-            panel.toggle.text = "Open"
-            InternalBrowserDiagnostics.record(
-                this, id, "RENDERER_RECOVERY_MANUAL_RETRY",
-                "Owner initiated a retry after automatic recovery paused"
-            )
-            expandPanel(panel)
-            if (panel.webView == null && id in expandedOrder) scheduleRendererRecovery(panel)
+            rendererRecoveryBudgetPersistence.reset(id) { persisted, attempts ->
+                runOnUiThread {
+                    if (panels[id] !== panel || isFinishing || isDestroyed) return@runOnUiThread
+                    if (!persisted) {
+                        panel.rendererRecoveryAttempts = attempts
+                        panel.rendererRecoveryPaused = true
+                        panel.toggle.text = "Retry"
+                        InternalBrowserDiagnostics.record(
+                            this, id, "RENDERER_RECOVERY_BUDGET_WRITE_FAILED",
+                            "manual reset failed; retained durable budget=$attempts"
+                        )
+                        Toast.makeText(this, "Could not reset recovery budget. Retry remains paused.", Toast.LENGTH_LONG).show()
+                        return@runOnUiThread
+                    }
+                    panel.rendererRecoveryPaused = false
+                    panel.rendererRecoveryAttempts = 0
+                    panel.toggle.text = "Open"
+                    InternalBrowserDiagnostics.record(
+                        this, id, "RENDERER_RECOVERY_MANUAL_RETRY",
+                        "Owner initiated a retry after automatic recovery paused; budget reset committed"
+                    )
+                    expandPanel(panel)
+                    if (panel.webView == null && id in expandedOrder) scheduleRendererRecovery(panel)
+                }
+            }
         } else if (panel.expanded || panel.rendererRecoveryScheduled) {
             collapsePanel(panel)
         } else {
@@ -942,7 +967,7 @@ class BrowserWorkspaceActivity : Activity() {
         panel.navRow = null
         panel.status = null
         panel.expanded = false
-        panel.toggle.text = "Open"
+        panel.toggle.text = if (panel.rendererRecoveryPaused) "Retry" else "Open"
         panel.focusButton.isEnabled = false
         if (focusedPanelId == panel.profile.id) focusedPanelId = null
         expandedOrder.remove(panel.profile.id)
@@ -1180,8 +1205,8 @@ class BrowserWorkspaceActivity : Activity() {
         panel.rendererRecoveryCallback.cancel(panel::removeCallback)
         panel.rendererStabilityCallback.cancel(panel::removeCallback)
         panel.rendererRecoveryScheduled = false
-        panel.rendererRecoveryPaused = false
-        panel.rendererRecoveryAttempts = 0
+        panel.rendererRecoveryPaused =
+            RendererRecoveryPolicy.shouldPauseBeforeNextAttempt(panel.rendererRecoveryAttempts)
     }
 
     private fun scheduleRendererRecovery(panel: Panel) {
@@ -1206,15 +1231,58 @@ class BrowserWorkspaceActivity : Activity() {
             return
         }
         panel.rendererRecoveryScheduled = true
-        panel.rendererRecoveryAttempts += 1
-        val attempt = panel.rendererRecoveryAttempts
-        val delayMs = RendererRecoveryPolicy.delayMillis(attempt)
         val token = panel.rendererRecoveryCallback.replacePending(panel::removeCallback)
         val profileId = panel.profile.id
+        val persistRunnable = object : Runnable {
+            var persisted = false
+            var attempt = panel.rendererRecoveryAttempts
 
+            override fun run() {
+                if (!panel.rendererRecoveryCallback.isCurrent(token, this)) return
+                panel.rendererRecoveryCallback.clear(this)
+                if (isFinishing || isDestroyed || panels[profileId] !== panel) {
+                    panel.rendererRecoveryScheduled = false
+                    return
+                }
+                panel.rendererRecoveryAttempts = attempt
+                if (!persisted) {
+                    panel.rendererRecoveryScheduled = false
+                    panel.rendererRecoveryPaused = true
+                    panel.toggle.text = "Retry"
+                    panel.body.removeAllViews()
+                    panel.body.addView(text(
+                        "Automatic recovery could not save its retry budget. Tap Retry to try again.",
+                        12f, mutedColor
+                    ), matchWrap().apply { topMargin = dp(8) })
+                    InternalBrowserDiagnostics.record(
+                        this@BrowserWorkspaceActivity, profileId, "RENDERER_RECOVERY_BUDGET_WRITE_FAILED",
+                        "attempt reservation failed; durable budget=$attempt"
+                    )
+                    return
+                }
+                schedulePersistedRendererRecovery(panel, profileId, attempt, token)
+            }
+        }
+        panel.rendererRecoveryCallback.track(token, persistRunnable)
+        rendererRecoveryBudgetPersistence.increment(profileId) { persisted, attempts ->
+            runOnUiThread {
+                persistRunnable.persisted = persisted
+                persistRunnable.attempt = attempts
+                panel.body.post(persistRunnable)
+            }
+        }
+    }
+
+    private fun schedulePersistedRendererRecovery(
+        panel: Panel,
+        profileId: String,
+        attempt: Int,
+        token: Int
+    ) {
+        val delayMs = RendererRecoveryPolicy.delayMillis(attempt)
         InternalBrowserDiagnostics.record(
             this, profileId, "RENDERER_RECOVERY_SCHEDULED",
-            "attempt=$attempt delayMs=$delayMs; automatic attempts bounded at ${RendererRecoveryPolicy.MAX_AUTOMATIC_ATTEMPTS}"
+            "attempt=$attempt delayMs=$delayMs; automatic attempts bounded at ${RendererRecoveryPolicy.MAX_AUTOMATIC_ATTEMPTS}; budget durably committed"
         )
         panel.toggle.text = "Close"
         val recoveryRunnable = object : Runnable {
@@ -1271,13 +1339,24 @@ class BrowserWorkspaceActivity : Activity() {
                 panel.rendererStabilityCallback.clear(this)
                 if (panel.webView === webView) {
                     val previousAttempts = panel.rendererRecoveryAttempts
-                    panel.rendererRecoveryAttempts = 0
-                    panel.rendererRecoveryPaused = false
-                    if (previousAttempts > 0) {
-                        InternalBrowserDiagnostics.record(
-                            this@BrowserWorkspaceActivity, panel.profile.id, "RENDERER_STABLE",
-                            "Main page remained loaded for 30 seconds; retry backoff reset"
-                        )
+                    rendererRecoveryBudgetPersistence.reset(panel.profile.id) { persisted, attempts ->
+                        runOnUiThread {
+                            if (panels[panel.profile.id] !== panel || panel.webView !== webView) return@runOnUiThread
+                            panel.rendererRecoveryAttempts = attempts
+                            panel.rendererRecoveryPaused = !persisted &&
+                                RendererRecoveryPolicy.shouldPauseBeforeNextAttempt(attempts)
+                            if (persisted && previousAttempts > 0) {
+                                InternalBrowserDiagnostics.record(
+                                    this@BrowserWorkspaceActivity, panel.profile.id, "RENDERER_STABLE",
+                                    "Main page remained loaded for 30 seconds; retry budget reset committed"
+                                )
+                            } else if (!persisted) {
+                                InternalBrowserDiagnostics.record(
+                                    this@BrowserWorkspaceActivity, panel.profile.id, "RENDERER_RECOVERY_BUDGET_WRITE_FAILED",
+                                    "stability reset failed; durable budget=$attempts"
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1310,6 +1389,12 @@ class BrowserWorkspaceActivity : Activity() {
             as? android.view.inputmethod.InputMethodManager ?: return
         inputMethod.hideSoftInputFromWindow(webView.windowToken, 0)
     }
+
+    private fun rendererRecoveryAttemptsKey(profileId: String): String =
+        "renderer_recovery_attempts_$profileId"
+
+    private fun readRendererRecoveryAttempts(profileId: String): Int =
+        rendererRecoveryBudgetPersistence.read(profileId)
 
     private fun recordProcessStart() {
         val prefs = getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE)
@@ -1593,6 +1678,32 @@ class BrowserWorkspaceActivity : Activity() {
 
     companion object {
         @Volatile private var activeWorkspace: java.lang.ref.WeakReference<BrowserWorkspaceActivity>? = null
+        private val rendererRecoveryPersistenceExecutor = Executors.newSingleThreadExecutor { task ->
+            Thread(task, "shouter-renderer-recovery-budget").apply { isDaemon = true }
+        }
+        @Volatile private var processRendererRecoveryBudget: RendererRecoveryBudgetPersistence? = null
+
+        private fun processRendererRecoveryBudgetPersistence(
+            context: Context
+        ): RendererRecoveryBudgetPersistence =
+            processRendererRecoveryBudget ?: synchronized(this) {
+                processRendererRecoveryBudget ?: RendererRecoveryBudgetPersistence(
+                    rendererRecoveryPersistenceExecutor,
+                    read = { profileId ->
+                        context.getSharedPreferences(WORKSPACE_PREFS, Context.MODE_PRIVATE)
+                            .getInt("renderer_recovery_attempts_$profileId", 0)
+                    },
+                    write = { profileId, attempts ->
+                        try {
+                            context.getSharedPreferences(WORKSPACE_PREFS, Context.MODE_PRIVATE).edit()
+                                .putInt("renderer_recovery_attempts_$profileId", attempts)
+                                .commit()
+                        } catch (_: Exception) {
+                            false
+                        }
+                    }
+                ).also { processRendererRecoveryBudget = it }
+            }
 
         fun releaseProfileForRemoval(context: android.content.Context, id: String): Boolean {
             val workspace = activeWorkspace?.get() ?: return true
