@@ -3,7 +3,6 @@ package com.shouter.app
 import android.webkit.WebView
 import org.json.JSONArray
 import org.json.JSONObject
-import org.json.JSONTokener
 
 internal data class BrowserControl(
     val tag: String,
