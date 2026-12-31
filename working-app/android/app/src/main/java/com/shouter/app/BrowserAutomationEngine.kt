@@ -432,8 +432,21 @@ internal object BrowserAutomationEngine {
         })()
     """.trimIndent()
 
+    private fun evaluateJavascriptSafely(
+        webView: WebView,
+        script: String,
+        callback: (String?) -> Unit
+    ) {
+        deliverWebViewEvaluation(
+            evaluate = { resultCallback ->
+                webView.evaluateJavascript(script) { raw -> resultCallback(raw) }
+            },
+            callback = callback
+        )
+    }
+
     fun inspect(webView: WebView, callback: (BrowserPageModel?) -> Unit) {
-        webView.evaluateJavascript(snapshotScript) { raw ->
+        evaluateJavascriptSafely(webView, snapshotScript) { raw ->
             callback(parseSnapshot(raw))
         }
     }
@@ -485,7 +498,7 @@ internal object BrowserAutomationEngine {
                 "if (window.__shouterDocumentIdentity !== ${JSONObject.quote(expected)}) return false;\nconst matches = Array.from(document.querySelectorAll($quoted));"
             )
         } ?: script
-        webView.evaluateJavascript(guardedScript) { callback(it == "true") }
+        evaluateJavascriptSafely(webView, guardedScript) { callback(it == "true") }
     }
 
     data class TextEntryResult(
@@ -729,14 +742,14 @@ internal object BrowserAutomationEngine {
                 "if (window.__shouterDocumentIdentity !== ${JSONObject.quote(expected)}) return fail('document_identity_mismatch');\nconst expected = $quotedValue;"
             )
         } ?: script
-        webView.evaluateJavascript(guardedScript) { raw ->
+        evaluateJavascriptSafely(webView, guardedScript) { raw ->
             callback(parseTextEntryResult(raw))
         }
     }
 
     fun scroll(webView: WebView, deltaY: Int, callback: (Boolean) -> Unit = {}) {
         val script = "window.scrollBy({top:$deltaY,left:0,behavior:'smooth'}); true;"
-        webView.evaluateJavascript(script) { callback(it == "true") }
+        evaluateJavascriptSafely(webView, script) { callback(it == "true") }
     }
 
     private fun parseSnapshot(raw: String?): BrowserPageModel? {
