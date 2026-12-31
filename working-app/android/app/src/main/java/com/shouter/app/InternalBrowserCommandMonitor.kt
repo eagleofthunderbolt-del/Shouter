@@ -163,6 +163,25 @@ internal fun internalBrowserComposerTextVerified(composerValues: List<String>, e
         normalize(composerValues.single()) == expected
 }
 
+internal fun <T> dispatchBrowserInspectionSafely(
+    dispatch: ((T) -> Unit) -> Unit,
+    onResult: (T) -> Unit,
+    onDispatchFailure: (RuntimeException) -> Unit
+) {
+    var callbackEntered = false
+    try {
+        dispatch { result ->
+            callbackEntered = true
+            onResult(result)
+        }
+    } catch (failure: RuntimeException) {
+        // A synchronous callback runs inside dispatch(). Do not misclassify an
+        // exception from callback processing as a failure to dispatch inspection.
+        if (callbackEntered) throw failure
+        onDispatchFailure(failure)
+    }
+}
+
 internal class InternalBrowserCommandMonitor(
     private val context: Context,
     private val webView: WebView,
@@ -194,8 +213,8 @@ internal class InternalBrowserCommandMonitor(
     private var contextRecoveryNeedsCompaction = false
     private var activeCommand: ShouterCommand? = null
     private var backgrounded = false
-    private var inspectionInFlight = false
-    private var inspectionSequence = 0
+    private val inspectionRecovery = BrowserInspectionRecoveryState()
+    private var inspectionWatchdogToken: Long? = null
     private val retryAfterLock = Any()
     private val retryAfterByCommand = mutableMapOf<String, Long>()
 
@@ -208,16 +227,21 @@ internal class InternalBrowserCommandMonitor(
                 stop()
                 return
             }
-            if (inspectionInFlight) {
+            val inspectionToken = inspectionRecovery.begin()
+            if (inspectionToken == null) {
                 handler.postDelayed(this, currentPollIntervalMs())
                 return
             }
-            inspectionInFlight = true
-            val inspectionToken = ++inspectionSequence
-            BrowserAutomationEngine.inspect(webView) { page ->
-                if (inspectionToken != inspectionSequence) return@inspect
-                inspectionInFlight = false
-                if (!active) return@inspect
+            inspectionWatchdogToken = inspectionToken
+            handler.removeCallbacks(inspectionWatchdog)
+            handler.postDelayed(inspectionWatchdog, INSPECTION_CALLBACK_TIMEOUT_MS)
+            dispatchBrowserInspectionSafely<BrowserPageModel?>(
+                dispatch = { callback -> BrowserAutomationEngine.inspect(webView, callback) },
+                onResult = { page ->
+                    if (!inspectionRecovery.complete(inspectionToken)) return@dispatchBrowserInspectionSafely
+                    handler.removeCallbacks(inspectionWatchdog)
+                    if (inspectionWatchdogToken == inspectionToken) inspectionWatchdogToken = null
+                    if (!active) return@dispatchBrowserInspectionSafely
                 var pageRequiresFastPolling = page == null
             if (page != null && isShouterControlConversation(page.url) &&
                     contextRecoveryStartedAt == 0L &&
@@ -603,8 +627,32 @@ internal class InternalBrowserCommandMonitor(
                 } else {
                     idlePollStreak = (idlePollStreak + 1).coerceAtMost(10)
                 }
-                if (active) handler.postDelayed(pollRunnable, currentPollIntervalMs())
-            }
+                    if (active) handler.postDelayed(pollRunnable, currentPollIntervalMs())
+                },
+                onDispatchFailure = { failure ->
+                    handleInspectionTimeout(inspectionToken, "dispatch_exception=" + failure.javaClass.simpleName)
+                }
+            )
+        }
+    }
+
+    private val inspectionWatchdog = Runnable {
+        val token = inspectionWatchdogToken ?: return@Runnable
+        handleInspectionTimeout(token, "callback_not_returned")
+    }
+
+    private fun handleInspectionTimeout(token: Long, reason: String) {
+        val result = inspectionRecovery.timeout(token)
+        if (result == BrowserInspectionTimeoutResult.STALE) return
+        if (inspectionWatchdogToken == token) inspectionWatchdogToken = null
+        handler.removeCallbacks(inspectionWatchdog)
+        record("INSPECT_TIMEOUT", "${reason} · consecutive=${inspectionRecovery.timeoutStreak} · result=${result}")
+        if (result == BrowserInspectionTimeoutResult.PAUSE) {
+            stop()
+            publishStatus("Internal-browser inspection stalled repeatedly. Monitoring was paused without reloading the page. Switching away from and back to the workspace will retry monitoring.")
+        } else {
+            handler.removeCallbacks(pollRunnable)
+            handler.postDelayed(pollRunnable, INSPECTION_TIMEOUT_RETRY_DELAY_MS)
         }
     }
 
@@ -612,8 +660,9 @@ internal class InternalBrowserCommandMonitor(
         if (active) return
         active = true
         monitorGeneration += 1
-        inspectionSequence += 1
-        inspectionInFlight = false
+        inspectionRecovery.reset()
+        inspectionWatchdogToken = null
+        handler.removeCallbacks(inspectionWatchdog)
         pollCount = 0
         idlePollStreak = 0
         record("MONITOR", "Started · URL=${safeUrl(webView.url.orEmpty())}")
@@ -630,7 +679,7 @@ internal class InternalBrowserCommandMonitor(
             else "Adaptive foreground polling interval=${POLL_INTERVAL_MS}-${MAX_POLL_INTERVAL_MS}ms"
         )
         handler.removeCallbacks(pollRunnable)
-        if (active && !inspectionInFlight) {
+        if (active && !inspectionRecovery.isInFlight) {
             handler.postDelayed(pollRunnable, currentPollIntervalMs())
         }
     }
@@ -638,8 +687,9 @@ internal class InternalBrowserCommandMonitor(
     fun stop() {
         monitorGeneration += 1
         active = false
-        inspectionSequence += 1
-        inspectionInFlight = false
+        inspectionRecovery.cancel()
+        inspectionWatchdogToken = null
+        handler.removeCallbacks(inspectionWatchdog)
         handler.removeCallbacks(pollRunnable)
         record("MONITOR", "Stopped · URL=${safeUrl(webView.url.orEmpty())}")
     }
@@ -1796,6 +1846,8 @@ internal class InternalBrowserCommandMonitor(
         const val CONTEXT_REPLAY_RETRY_ATTEMPTS = 2
         const val POLL_INTERVAL_MS = 1_500L
         const val MAX_POLL_INTERVAL_MS = 5_000L
+        const val INSPECTION_CALLBACK_TIMEOUT_MS = 20_000L
+        const val INSPECTION_TIMEOUT_RETRY_DELAY_MS = 5_000L
         const val BACKGROUND_POLL_INTERVAL_MS = 5_000L
         const val SCAN_LOG_EVERY = 10
         const val SEND_REFRESH_DELAY_MS = 700L
