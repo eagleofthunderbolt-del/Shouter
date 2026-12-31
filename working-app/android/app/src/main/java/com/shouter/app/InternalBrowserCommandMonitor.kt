@@ -238,10 +238,10 @@ internal class InternalBrowserCommandMonitor(
             dispatchBrowserInspectionSafely<BrowserPageModel?>(
                 dispatch = { callback -> BrowserAutomationEngine.inspect(webView, callback) },
                 onResult = { page ->
-                    if (!inspectionRecovery.complete(inspectionToken)) return@inspect
+                    if (!inspectionRecovery.complete(inspectionToken)) return@dispatchBrowserInspectionSafely
                     handler.removeCallbacks(inspectionWatchdog)
                     if (inspectionWatchdogToken == inspectionToken) inspectionWatchdogToken = null
-                    if (!active) return@inspect
+                    if (!active) return@dispatchBrowserInspectionSafely
                 var pageRequiresFastPolling = page == null
             if (page != null && isShouterControlConversation(page.url) &&
                     contextRecoveryStartedAt == 0L &&
