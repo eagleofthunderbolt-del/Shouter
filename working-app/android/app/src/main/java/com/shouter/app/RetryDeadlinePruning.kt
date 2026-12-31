@@ -26,3 +26,23 @@ internal fun shouldPrunePersistedRetryDeadlines(lastPrunedAtMillis: Long, nowMil
     lastPrunedAtMillis <= 0L ||
         (nowMillis >= lastPrunedAtMillis &&
             nowMillis - lastPrunedAtMillis >= PERSISTED_RETRY_DEADLINE_PRUNE_INTERVAL_MS)
+
+
+/** Finds handled-at timestamp keys whose command IDs are no longer retained. */
+internal fun staleHandledAtPreferenceKeys(
+    preferences: Map<String, *>,
+    handledAtPrefix: String,
+    retainedHandledIds: Set<String>
+): List<String> = preferences.keys.filter { key ->
+    key.startsWith(handledAtPrefix) &&
+        key.removePrefix(handledAtPrefix) !in retainedHandledIds
+}
+
+/** Avoids scanning SharedPreferences more than once per profile per six hours. */
+internal fun shouldPrunePersistedHandledAtTimestamps(
+    lastPrunedAtMillis: Long,
+    nowMillis: Long
+): Boolean =
+    lastPrunedAtMillis <= 0L ||
+        (nowMillis >= lastPrunedAtMillis &&
+            nowMillis - lastPrunedAtMillis >= PERSISTED_RETRY_DEADLINE_PRUNE_INTERVAL_MS)
