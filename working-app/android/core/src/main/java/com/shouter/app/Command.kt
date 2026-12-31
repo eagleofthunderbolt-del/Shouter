@@ -10,7 +10,7 @@ data class ShouterCommand(
 
 object CommandParser {
     private val pattern = Regex(
-        """^//Shouter-(ImDeactivating|NotifyButContinue|NotifyOwner|Diagnostics|UpdateCheck|UpdateStage)\\s+id=([0-9a-fA-F-]{36})(?:\\s+\\((.*)\\))?$"""
+        """^//Shouter-(ImDeactivating|NotifyButContinue|NotifyOwner|Diagnostics|UpdateCheck|UpdateStage)\s+id=([0-9a-fA-F-]{36})(?:\s+\((.*)\))?$"""
     )
     private val uuidV4 = Regex(
         """^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"""
