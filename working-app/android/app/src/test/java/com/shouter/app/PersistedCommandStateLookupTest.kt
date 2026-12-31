@@ -47,7 +47,18 @@ class PersistedCommandStateLookupTest {
     }
 
     @Test
-    fun inFlightLookupPreservesLineSequenceHandlingOfCrLfAndCarriageReturns() {
+    fun inFlightTimestampLookupPreservesSignedLongParsingAndOverflowRejection() {
+        val serialized = "positive|+42\nnegative|-42\nmax|9223372036854775807\nmin|-9223372036854775808\noverflow|9223372036854775808\nunderflow|-9223372036854775809"
+        assertEquals(42L, persistedInFlightTimestamp(serialized, "positive"))
+        assertEquals(-42L, persistedInFlightTimestamp(serialized, "negative"))
+        assertEquals(Long.MAX_VALUE, persistedInFlightTimestamp(serialized, "max"))
+        assertEquals(Long.MIN_VALUE, persistedInFlightTimestamp(serialized, "min"))
+        assertNull(persistedInFlightTimestamp(serialized, "overflow"))
+        assertNull(persistedInFlightTimestamp(serialized, "underflow"))
+    }
+
+    @Test
+    fun inFlightLookupPreservesLineHandlingOfCrLfAndCarriageReturns() {
         val serialized = "command-a|100\r\ncommand-b|200\rcommand-c|300"
         assertEquals(100L, persistedInFlightTimestamp(serialized, "command-a"))
         assertEquals(200L, persistedInFlightTimestamp(serialized, "command-b"))
