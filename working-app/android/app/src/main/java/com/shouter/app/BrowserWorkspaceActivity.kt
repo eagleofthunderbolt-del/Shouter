@@ -1215,7 +1215,7 @@ class BrowserWorkspaceActivity : Activity() {
         panel.rendererRecoveryAttempts = RendererRecoveryPolicy.boundedAttempts(
             panel.rendererRecoveryAttempts + 1
         )
-        persistRendererRecoveryAttempts(profileId, panel.rendererRecoveryAttempts)
+        persistRendererRecoveryAttempts(panel.profile.id, panel.rendererRecoveryAttempts)
         val attempt = panel.rendererRecoveryAttempts
         val delayMs = RendererRecoveryPolicy.delayMillis(attempt)
         val token = panel.rendererRecoveryCallback.replacePending(panel::removeCallback)
