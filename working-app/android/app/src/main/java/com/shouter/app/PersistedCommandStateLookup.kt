@@ -6,7 +6,7 @@ package com.shouter.app
  * readIds(key).filter(String::isNotBlank).
  */
 internal fun persistedCommandIdListContains(serializedIds: String, id: String): Boolean {
-    if (id.isEmpty()) return false
+    if (id.isBlank()) return false
 
     var lineStart = 0
     while (lineStart <= serializedIds.length) {
