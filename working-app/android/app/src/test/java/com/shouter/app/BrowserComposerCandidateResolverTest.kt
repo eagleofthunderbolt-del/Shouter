@@ -28,7 +28,7 @@ class BrowserComposerCandidateResolverTest {
         val controls = listOf(
             control(selector = "", composerRootSelector = "", ariaLabel = "Message"),
             control(selector = "#second", composerRootSelector = " ", ariaLabel = "Ask"),
-            control(selector = "#third", composerRootSelector = "", ariaLabel = "Chat")
+            control(selector = "#second", composerRootSelector = "", ariaLabel = "Chat")
         )
 
         assertEquals(
