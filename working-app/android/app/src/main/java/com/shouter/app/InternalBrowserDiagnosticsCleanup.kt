@@ -9,17 +9,7 @@ internal fun internalBrowserDiagnosticPreferenceKeys(browserId: String): List<St
     "status_time_$browserId"
 )
 
-/**
- * Drops only Shouter diagnostic metadata for a profile that the user explicitly deleted.
- * Synchronizing on the diagnostics object serializes cleanup with record() writes.
- */
+/** Delegates to the diagnostics owner so all writes and deletion share one lock. */
 internal fun clearDeletedBrowserProfileDiagnostics(context: Context, browserId: String) {
-    synchronized(InternalBrowserDiagnostics) {
-        val editor = context.getSharedPreferences(
-            "shouter_internal_browser_diagnostics",
-            Context.MODE_PRIVATE
-        ).edit()
-        internalBrowserDiagnosticPreferenceKeys(browserId).forEach(editor::remove)
-        editor.apply()
-    }
+    InternalBrowserDiagnostics.clearProfile(context, browserId)
 }
