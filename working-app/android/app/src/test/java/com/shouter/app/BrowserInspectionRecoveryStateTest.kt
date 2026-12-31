@@ -88,4 +88,37 @@ class BrowserInspectionRecoveryStateTest {
         assertFalse(state.complete(cancelledToken))
         assertFalse(state.isInFlight)
     }
+    @Test
+    fun synchronousCallbackFailureIsPropagatedRatherThanClassifiedAsDispatchFailure() {
+        val expected = IllegalStateException("callback processing failed")
+        var dispatchFailure: RuntimeException? = null
+
+        try {
+            dispatchBrowserInspectionSafely<String>(
+                dispatch = { callback -> callback("page") },
+                onResult = { throw expected },
+                onDispatchFailure = { dispatchFailure = it }
+            )
+            throw AssertionError("Expected callback failure to propagate")
+        } catch (actual: IllegalStateException) {
+            assertTrue(actual === expected)
+        }
+
+        assertNull(dispatchFailure)
+    }
+
+    @Test
+    fun dispatchFailureIsReportedToRecoveryHandler() {
+        val expected = IllegalStateException("inspection dispatch failed")
+        var reported: RuntimeException? = null
+
+        dispatchBrowserInspectionSafely<String>(
+            dispatch = { throw expected },
+            onResult = { },
+            onDispatchFailure = { reported = it }
+        )
+
+        assertTrue(reported === expected)
+    }
+
 }
