@@ -2059,11 +2059,10 @@ internal object InternalBrowserDiagnostics {
     }
 
     /** Removes all persisted diagnostics for a profile being explicitly deleted. */
-    fun clearProfile(context: Context, browserId: String) {
+    fun clearProfile(context: Context, browserId: String): Boolean =
         synchronized(this) {
             val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             internalBrowserDiagnosticPreferenceKeys(browserId).forEach { key -> editor.remove(key) }
-            editor.apply()
+            editor.commit()
         }
-    }
 }
