@@ -83,6 +83,7 @@ class BrowserWorkspaceActivity : Activity() {
         var expanded = false
         var rendererRecoveryAttempts = 0
         var rendererRecoveryScheduled = false
+        var rendererRecoveryPaused = false
         val rendererRecoveryCallback = CancellableCallbackSlot()
         val rendererStabilityCallback = CancellableCallbackSlot()
         var lastWebTouchAtMs = 0L
@@ -153,7 +154,9 @@ class BrowserWorkspaceActivity : Activity() {
         setIntent(intent)
         returnToManager = intent.getBooleanExtra(EXTRA_RETURN_TO_MANAGER, false)
         intent.getStringExtra(EXTRA_PROFILE_ID)?.let { id ->
-            panels[id]?.let(::expandPanel)
+            panels[id]?.let { panel ->
+                if (panel.rendererRecoveryPaused) togglePanel(id) else expandPanel(panel)
+            }
         }
     }
 
@@ -602,7 +605,21 @@ class BrowserWorkspaceActivity : Activity() {
 
     private fun togglePanel(id: String) {
         val panel = panels[id] ?: return
-        if (panel.expanded || panel.rendererRecoveryScheduled) collapsePanel(panel) else expandPanel(panel)
+        if (panel.rendererRecoveryPaused) {
+            panel.rendererRecoveryPaused = false
+            panel.rendererRecoveryAttempts = 0
+            panel.toggle.text = "Open"
+            InternalBrowserDiagnostics.record(
+                this, id, "RENDERER_RECOVERY_MANUAL_RETRY",
+                "Owner initiated a retry after automatic recovery paused"
+            )
+            expandPanel(panel)
+            if (panel.webView == null && id in expandedOrder) scheduleRendererRecovery(panel)
+        } else if (panel.expanded || panel.rendererRecoveryScheduled) {
+            collapsePanel(panel)
+        } else {
+            expandPanel(panel)
+        }
     }
 
     private fun expandPanel(panel: Panel) {
@@ -1163,20 +1180,41 @@ class BrowserWorkspaceActivity : Activity() {
         panel.rendererRecoveryCallback.cancel(panel::removeCallback)
         panel.rendererStabilityCallback.cancel(panel::removeCallback)
         panel.rendererRecoveryScheduled = false
+        panel.rendererRecoveryPaused = false
+        panel.rendererRecoveryAttempts = 0
     }
 
     private fun scheduleRendererRecovery(panel: Panel) {
-        if (panel.rendererRecoveryScheduled || isFinishing || isDestroyed) return
+        if (panel.rendererRecoveryScheduled || panel.rendererRecoveryPaused || isFinishing || isDestroyed) return
+        if (RendererRecoveryPolicy.shouldPauseBeforeNextAttempt(panel.rendererRecoveryAttempts)) {
+            panel.rendererRecoveryPaused = true
+            panel.toggle.text = "Retry"
+            panel.body.removeAllViews()
+            panel.body.addView(text(
+                "Automatic recovery paused after ${RendererRecoveryPolicy.MAX_AUTOMATIC_ATTEMPTS} failed attempts. Tap Retry to try again.",
+                12f, mutedColor
+            ), matchWrap().apply { topMargin = dp(8) })
+            InternalBrowserDiagnostics.record(
+                this, panel.profile.id, "RENDERER_RECOVERY_PAUSED",
+                "attempts=${panel.rendererRecoveryAttempts}; manual retry required"
+            )
+            Toast.makeText(
+                this,
+                "${panel.profile.label} recovery paused. Tap Retry to try again.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
         panel.rendererRecoveryScheduled = true
         panel.rendererRecoveryAttempts += 1
         val attempt = panel.rendererRecoveryAttempts
-        val delayMs = (1_500L * (1L shl (attempt - 1).coerceAtMost(6))).coerceAtMost(60_000L)
+        val delayMs = RendererRecoveryPolicy.delayMillis(attempt)
         val token = panel.rendererRecoveryCallback.replacePending(panel::removeCallback)
         val profileId = panel.profile.id
 
         InternalBrowserDiagnostics.record(
             this, profileId, "RENDERER_RECOVERY_SCHEDULED",
-            "attempt=$attempt delayMs=$delayMs; unlimited retry policy"
+            "attempt=$attempt delayMs=$delayMs; automatic attempts bounded at ${RendererRecoveryPolicy.MAX_AUTOMATIC_ATTEMPTS}"
         )
         panel.toggle.text = "Close"
         val recoveryRunnable = object : Runnable {
@@ -1234,6 +1272,7 @@ class BrowserWorkspaceActivity : Activity() {
                 if (panel.webView === webView) {
                     val previousAttempts = panel.rendererRecoveryAttempts
                     panel.rendererRecoveryAttempts = 0
+                    panel.rendererRecoveryPaused = false
                     if (previousAttempts > 0) {
                         InternalBrowserDiagnostics.record(
                             this@BrowserWorkspaceActivity, panel.profile.id, "RENDERER_STABLE",
@@ -1361,8 +1400,8 @@ class BrowserWorkspaceActivity : Activity() {
         }
         desiredOpenIds.forEach { id ->
             panels[id]?.let { panel ->
-                if (!panel.expanded) expandPanel(panel)
-                else {
+                if (!panel.expanded && !panel.rendererRecoveryPaused) expandPanel(panel)
+                else if (panel.expanded) {
                     panel.webView?.onResume()
                     panel.monitor?.setBackgrounded(false)
                     panel.monitor?.start()
