@@ -84,11 +84,6 @@ internal fun internalBrowserShouldReinsertLegacyPendingSend(
         !transcriptFound && composerExplicitlyEmpty && composerValueReadable && !composerTextPresent &&
         !composerHasUnexpectedText && !composerAmbiguous
 
-/**
- * Resolves one logical ChatGPT composer using stable DOM identity only.
- * Diagnostic labels and live text/value are deliberately excluded from identity.
- * Nested editable descendants collapse to their recorded logical root; ambiguity fails closed.
- */
 private val BROWSER_COMPOSER_SEARCH_PATTERN =
     Regex("(^|[^a-z0-9])search([^a-z0-9]|$)")
 private val BROWSER_COMPOSER_SEMANTIC_PATTERN =
