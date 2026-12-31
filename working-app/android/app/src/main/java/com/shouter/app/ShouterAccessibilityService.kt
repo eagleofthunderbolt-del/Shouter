@@ -150,21 +150,20 @@ class ShouterAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (!ContextWindowRecovery.isContinuationChat(root)) {
-            if (retry == 0) {
-                ShouterDiagnostics.record(
-                    this,
-                    "CONTEXT",
-                    "Continuation check did not match; visible banner text: " +
-                        ContextWindowRecovery.continuationTextDiagnostics(root)
-                )
+        withOwnedRoot(root, { it.recycle() }) { ownedRoot ->
+            if (!ContextWindowRecovery.isContinuationChat(ownedRoot)) {
+                if (retry == 0) {
+                    ShouterDiagnostics.record(
+                        this,
+                        "CONTEXT",
+                        "Continuation check did not match; visible banner text: " +
+                            ContextWindowRecovery.continuationTextDiagnostics(ownedRoot)
+                    )
+                }
+                retryContextRecovery(profile, windowId, retry, "Waiting for 'Continued from your past chat' banner")
+                return@withOwnedRoot
             }
-            root.recycle()
-            retryContextRecovery(profile, windowId, retry, "Waiting for 'Continued from your past chat' banner")
-            return
-        }
 
-        try {
             ShouterDiagnostics.record(this, "CONTEXT", "Continuation banner visibly confirmed")
             val pending = pendingRecoveryCommands.remove(recoveryKey(profile.packageName, windowId)).orEmpty()
             if (pending.isNotEmpty()) {
@@ -173,7 +172,7 @@ class ShouterAccessibilityService : AccessibilityService() {
                     processCommand(command, profile, windowId)
                 }
             } else {
-                when (profile.sendActivation(root, this, windowId)) {
+                when (profile.sendActivation(ownedRoot, this, windowId)) {
                     ActivationResult.SENT -> {
                         ShouterDiagnostics.record(this, "ACTION", "Recovery Send click accepted by Android UI")
                         recordAction("Context recovery Send click accepted")
@@ -188,8 +187,6 @@ class ShouterAccessibilityService : AccessibilityService() {
                     }
                 }
             }
-        } finally {
-            root.recycle()
         }
     }
 
