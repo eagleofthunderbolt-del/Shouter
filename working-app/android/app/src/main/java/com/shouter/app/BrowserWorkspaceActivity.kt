@@ -135,7 +135,9 @@ class BrowserWorkspaceActivity : Activity() {
         val initialId = intent.getStringExtra(EXTRA_PROFILE_ID)
         val requested = (restoreIds + listOfNotNull(initialId)).distinct()
         requested.forEach { id ->
-            panels[id]?.let(::expandPanel)
+            panels[id]?.let { panel ->
+                if (!panel.rendererRecoveryPaused) expandPanel(panel)
+            }
         }
         focusedPanelId = savedInstanceState?.getString(STATE_FOCUSED)
             ?.takeIf { id -> panels[id]?.expanded == true }
