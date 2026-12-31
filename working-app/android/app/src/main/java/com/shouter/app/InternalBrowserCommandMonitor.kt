@@ -1579,7 +1579,15 @@ internal class InternalBrowserCommandMonitor(
         synchronized(retryAfterLock) {
             pruneExpiredRetryDeadlines(retryAfterByCommand, now)
             retryAfterByCommand[id] = until
-            prefs.edit().putLong(internalBrowserProfileStateKey(RETRY_AFTER_PREFIX, browserId) + id, until).apply()
+
+            // Retry deadlines are also persisted per command. Remove expired
+            // metadata for this profile so failed command UUIDs cannot grow the
+            // SharedPreferences file indefinitely. Future deadlines are retained.
+            val retryPrefix = internalBrowserProfileStateKey(RETRY_AFTER_PREFIX, browserId)
+            val expiredPreferenceKeys = expiredRetryDeadlinePreferenceKeys(prefs.all, retryPrefix, now)
+            val editor = prefs.edit()
+            expiredPreferenceKeys.forEach(editor::remove)
+            editor.putLong(retryPrefix + id, until).apply()
         }
     }
 
