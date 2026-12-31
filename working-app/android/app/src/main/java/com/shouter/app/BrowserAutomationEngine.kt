@@ -321,11 +321,37 @@ internal object BrowserAutomationEngine {
           // diagnostic-only: it never clicks or changes page elements.
           const fullBodyText = document.body && document.body.innerText || '';
           const bodyText = fullBodyText.slice(0, 16000);
-          // Commands are appended to the end of AI responses. Preserve every
-          // Shouter command line from the full loaded DOM beyond the text cap.
-          const bodyLineSet = new Set(bodyText.split(/\r?\n/));
-          const commandLines = fullBodyText.split(/\r?\n/)
-            .filter(line => /\/\/Shouter-/i.test(line) && !bodyLineSet.has(line));
+          // Commands are appended to the end of AI responses. Keep scanning the
+          // full loaded body, but retain only lines that actually contain a marker.
+          // The previous split/filter path allocated an array and a string per line
+          // across the entire conversation on every recurring snapshot poll.
+          const commandLinesBeyondVisiblePrefix = (fullText, visiblePrefix) => {
+            const visibleCommandLines = new Set();
+            const collectCommandLines = (text, onLine) => {
+              const markerPattern = /\/\/Shouter-/ig;
+              let previousLineStart = -1;
+              let match;
+              while ((match = markerPattern.exec(text)) !== null) {
+                const lineStart = text.lastIndexOf('\n', match.index - 1) + 1;
+                if (lineStart === previousLineStart) continue;
+                previousLineStart = lineStart;
+                const newlineIndex = text.indexOf('\n', match.index);
+                const hasNewline = newlineIndex !== -1;
+                const lineEnd = hasNewline ? newlineIndex : text.length;
+                let line = text.slice(lineStart, lineEnd);
+                // split(/\r?\n/) strips CR only when an LF delimiter follows it.
+                if (hasNewline && line.endsWith('\r')) line = line.slice(0, -1);
+                onLine(line);
+              }
+            };
+            collectCommandLines(visiblePrefix, line => visibleCommandLines.add(line));
+            const commands = [];
+            collectCommandLines(fullText, line => {
+              if (!visibleCommandLines.has(line)) commands.push(line);
+            });
+            return commands;
+          };
+          const commandLines = commandLinesBeyondVisiblePrefix(fullBodyText, bodyText);
           const commandScanText = commandLines.join('\n');
           const scanText = commandScanText ? bodyText + '\n' + commandScanText : bodyText;
           // Keep the routine snapshot cheap. The old implementation walked every
