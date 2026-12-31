@@ -67,7 +67,6 @@ class RetryDeadlinePruningTest {
         )
     }
 
-
     @Test fun handledAtPruningSelectsOnlyTimestampsOutsideRetainedHandledIds() {
         val preferences = mapOf(
             "internal_browser_handled_at_profile-a_old" to 10L,
