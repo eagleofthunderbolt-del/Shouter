@@ -1690,12 +1690,12 @@ class BrowserWorkspaceActivity : Activity() {
                 processRendererRecoveryBudget ?: RendererRecoveryBudgetPersistence(
                     rendererRecoveryPersistenceExecutor,
                     read = { profileId ->
-                        context.getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE)
+                        context.getSharedPreferences(WORKSPACE_PREFS, Context.MODE_PRIVATE)
                             .getInt("renderer_recovery_attempts_$profileId", 0)
                     },
                     write = { profileId, attempts ->
                         try {
-                            context.getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE).edit()
+                            context.getSharedPreferences(WORKSPACE_PREFS, Context.MODE_PRIVATE).edit()
                                 .putInt("renderer_recovery_attempts_$profileId", attempts)
                                 .commit()
                         } catch (_: Exception) {
