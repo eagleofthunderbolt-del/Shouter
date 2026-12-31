@@ -18,10 +18,11 @@ internal fun expiredRetryDeadlinePreferenceKeys(
 
 /**
  * Avoids materializing SharedPreferences.all on every retry. A profile is
- * scanned at most once per interval, with a scan allowed on first use or
- * after a backwards wall-clock adjustment.
+ * scanned at most once per interval. If the wall clock moves backwards,
+ * cleanup is deferred until the clock reaches the next interval boundary
+ * rather than causing a full preference scan on every retry.
  */
 internal fun shouldPrunePersistedRetryDeadlines(lastPrunedAtMillis: Long, nowMillis: Long): Boolean =
     lastPrunedAtMillis <= 0L ||
-        nowMillis < lastPrunedAtMillis ||
-        nowMillis - lastPrunedAtMillis >= PERSISTED_RETRY_DEADLINE_PRUNE_INTERVAL_MS
+        (nowMillis >= lastPrunedAtMillis &&
+            nowMillis - lastPrunedAtMillis >= PERSISTED_RETRY_DEADLINE_PRUNE_INTERVAL_MS)
