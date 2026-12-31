@@ -23,6 +23,7 @@ class PersistedCommandStateLookupTest {
         assertTrue(persistedCommandIdListContains("\n\ncommand-id\n\n", "command-id"))
         assertFalse(persistedCommandIdListContains("\n\n", "command-id"))
         assertFalse(persistedCommandIdListContains("command-id", ""))
+        assertFalse(persistedCommandIdListContains("   ", " "))
     }
 
     @Test
