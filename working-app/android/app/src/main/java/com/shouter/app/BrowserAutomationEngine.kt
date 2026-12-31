@@ -95,7 +95,6 @@ internal object BrowserAutomationEngine {
             return parts.join(' > ');
           };
           const selectorList = 'button,[role="button"],[role="menuitem"],[role="link"],a,[tabindex]:not([tabindex="-1"]),[onclick],input,textarea,select,[contenteditable="true"],[contenteditable="plaintext-only"],[role="textbox"],[aria-label*="new chat" i],[title*="new chat" i],[data-testid*="new-chat" i]';
-          const candidates = Array.from(document.querySelectorAll(selectorList)).filter(visible);
           const isNewChatCandidate = (el) => {
             const label = [
               el.getAttribute('aria-label'), el.getAttribute('title'),
@@ -103,6 +102,30 @@ internal object BrowserAutomationEngine {
             ].filter(Boolean).join(' ').toLowerCase().replace(/[^a-z0-9]+/g, ' ');
             return /new chat/.test(label);
           };
+          // querySelectorAll returns unique elements in document order. Retain only
+          // enough references to produce the first 320 controls after New Chat priority.
+          // Continue evaluating every visible candidate so priority classification is
+          // unchanged, but avoid materializing every control and multiple full arrays.
+          const collectControlCandidates = (elements, isVisible, isNewChatCandidate) => {
+            const prioritized = [];
+            const ordinary = [];
+            for (let index = 0; index < elements.length; index++) {
+              const element = elements[index];
+              if (!isVisible(element)) continue;
+              if (isNewChatCandidate(element)) {
+                if (prioritized.length < 320) {
+                  prioritized.push(element);
+                  if (prioritized.length === 320) ordinary.length = 0;
+                }
+              } else if (prioritized.length < 320 && ordinary.length < 320) {
+                ordinary.push(element);
+              }
+            }
+            return prioritized.concat(ordinary.slice(0, Math.max(0, 320 - prioritized.length)));
+          };
+          const candidates = collectControlCandidates(
+            document.querySelectorAll(selectorList), visible, isNewChatCandidate
+          );
           const normalizedControlLabel = (el) => {
             // Keep every available label source. An aria-label such as "Continue"
             // must not hide visible button text or a useful test id.
@@ -225,10 +248,7 @@ internal object BrowserAutomationEngine {
             }
             return { selector: '', kind: '' };
           };
-          const prioritized = candidates.filter(isNewChatCandidate);
-          const prioritizedSet = new Set(prioritized);
-          const ordered = prioritized.concat(candidates.filter(el => !prioritizedSet.has(el)));
-          const controls = Array.from(new Set(ordered)).slice(0, 320).map(el => {
+          const controls = candidates.map(el => {
             const editable = el.isContentEditable || el.getAttribute('contenteditable') === 'plaintext-only' ||
               el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.getAttribute('role') === 'textbox';
             // Collapse nested contenteditable/textbox descendants to their outer
