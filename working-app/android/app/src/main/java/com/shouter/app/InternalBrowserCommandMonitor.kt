@@ -84,40 +84,68 @@ internal fun internalBrowserShouldReinsertLegacyPendingSend(
         !transcriptFound && composerExplicitlyEmpty && composerValueReadable && !composerTextPresent &&
         !composerHasUnexpectedText && !composerAmbiguous
 
+private val BROWSER_SEARCH_IDENTITY = Regex("(^|[^a-z0-9])search([^a-z0-9]|$)", RegexOption.IGNORE_CASE)
+private val BROWSER_COMPOSER_SEMANTIC_IDENTITY =
+    Regex("(^|[^a-z0-9])(message|prompt|reply|ask|chat)([^a-z0-9]|$)", RegexOption.IGNORE_CASE)
+private val BROWSER_COMPOSER_HOST_IDENTITY =
+    Regex("(^|[-_])(composer|chat-input|message-input|prompt-input)([-_]|$)", RegexOption.IGNORE_CASE)
+
 /**
  * Resolves one logical ChatGPT composer using stable DOM identity only.
  * Diagnostic labels and live text/value are deliberately excluded from identity.
  * Nested editable descendants collapse to their recorded logical root; ambiguity fails closed.
+ *
+ * This hot path deliberately avoids per-control temporary lists, joined identity strings,
+ * repeated Regex construction, and filter/distinctBy intermediate collections.
  */
 internal fun resolveBrowserComposerCandidates(controls: List<BrowserControl>): List<BrowserControl> {
-    val logicalCandidates = controls.filter { control ->
-        if (!control.enabled || !control.isVisible || !control.editable) return@filter false
-        val tag = control.tagName.ifBlank { control.tag }.uppercase()
-        val role = control.role.lowercase()
-        val inputType = control.inputType.ifBlank { control.type }.lowercase()
-        val contenteditable = control.contenteditableAttribute.lowercase()
-        val supportedEditable = contenteditable == "true" || contenteditable == "plaintext-only" ||
-            control.contentEditable || tag == "TEXTAREA" ||
-            (tag == "INPUT" && (inputType.isBlank() || inputType == "text")) ||
-            role == "textbox"
-        if (!supportedEditable) return@filter false
-        if ((tag == "INPUT" && inputType == "search") || role == "searchbox") {
-            return@filter false
-        }
-        val identityFields = listOf(
-            control.ariaLabel, control.placeholder, control.title,
-            control.id, control.name, control.dataTestId
-        ).filter(String::isNotBlank).joinToString(" ").lowercase()
-        if (Regex("(^|[^a-z0-9])search([^a-z0-9]|$)").containsMatchIn(identityFields)) return@filter false
-        val semanticIdentity = Regex("(^|[^a-z0-9])(message|prompt|reply|ask|chat)([^a-z0-9]|$)")
-            .containsMatchIn(identityFields)
-        val stableIdentifier = listOf(control.id, control.name, control.dataTestId)
-            .filter(String::isNotBlank).joinToString(" ").lowercase()
-        val hostIdentity = Regex("(^|[-_])(composer|chat-input|message-input|prompt-input)([-_]|$)")
-            .containsMatchIn(stableIdentifier)
-        semanticIdentity || hostIdentity
+    val candidates = ArrayList<BrowserControl>()
+    val seenRoots = HashSet<String>()
+
+    for (control in controls) {
+        if (!control.enabled || !control.isVisible || !control.editable) continue
+
+        val tag = if (control.tagName.isNotBlank()) control.tagName else control.tag
+        val inputType = if (control.inputType.isNotBlank()) control.inputType else control.type
+        val contenteditable = control.contenteditableAttribute
+        val supportedEditable =
+            contenteditable.equals("true", ignoreCase = true) ||
+            contenteditable.equals("plaintext-only", ignoreCase = true) ||
+            control.contentEditable ||
+            tag.equals("TEXTAREA", ignoreCase = true) ||
+            (tag.equals("INPUT", ignoreCase = true) &&
+                (inputType.isBlank() || inputType.equals("text", ignoreCase = true))) ||
+            control.role.equals("textbox", ignoreCase = true)
+        if (!supportedEditable) continue
+        if ((tag.equals("INPUT", ignoreCase = true) && inputType.equals("search", ignoreCase = true)) ||
+            control.role.equals("searchbox", ignoreCase = true)) continue
+
+        val hasSearchIdentity =
+            BROWSER_SEARCH_IDENTITY.containsMatchIn(control.ariaLabel) ||
+            BROWSER_SEARCH_IDENTITY.containsMatchIn(control.placeholder) ||
+            BROWSER_SEARCH_IDENTITY.containsMatchIn(control.title) ||
+            BROWSER_SEARCH_IDENTITY.containsMatchIn(control.id) ||
+            BROWSER_SEARCH_IDENTITY.containsMatchIn(control.name) ||
+            BROWSER_SEARCH_IDENTITY.containsMatchIn(control.dataTestId)
+        if (hasSearchIdentity) continue
+
+        val hasSemanticIdentity =
+            BROWSER_COMPOSER_SEMANTIC_IDENTITY.containsMatchIn(control.ariaLabel) ||
+            BROWSER_COMPOSER_SEMANTIC_IDENTITY.containsMatchIn(control.placeholder) ||
+            BROWSER_COMPOSER_SEMANTIC_IDENTITY.containsMatchIn(control.title) ||
+            BROWSER_COMPOSER_SEMANTIC_IDENTITY.containsMatchIn(control.id) ||
+            BROWSER_COMPOSER_SEMANTIC_IDENTITY.containsMatchIn(control.name) ||
+            BROWSER_COMPOSER_SEMANTIC_IDENTITY.containsMatchIn(control.dataTestId)
+        val hasHostIdentity =
+            BROWSER_COMPOSER_HOST_IDENTITY.containsMatchIn(control.id) ||
+            BROWSER_COMPOSER_HOST_IDENTITY.containsMatchIn(control.name) ||
+            BROWSER_COMPOSER_HOST_IDENTITY.containsMatchIn(control.dataTestId)
+        if (!hasSemanticIdentity && !hasHostIdentity) continue
+
+        val root = control.composerRootSelector.ifBlank { control.selector }
+        if (seenRoots.add(root)) candidates.add(control)
     }
-    return logicalCandidates.distinctBy { it.composerRootSelector.ifBlank { it.selector } }
+    return candidates
 }
 
 internal fun resolveChatGPTComposer(controls: List<BrowserControl>): BrowserControl? =
