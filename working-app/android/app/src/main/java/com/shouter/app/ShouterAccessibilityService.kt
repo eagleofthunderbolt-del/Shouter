@@ -292,7 +292,7 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
                 if (composerRetry == 0) {
                     ShouterDiagnostics.record(this, "CONTEXT", "Continuation confirmed; waiting for GPT Android composer")
                 }
-                if (composerRetry == 20) {
+                if (composerRetry == 4) {
                     ShouterDiagnostics.record(this, "CONTEXT", "GPT Android composer is still loading; continuing recovery checks with bounded backoff")
                 }
                 val nextRetry = ContextRecoveryRetryPolicy.nextAttempt(composerRetry)
@@ -365,7 +365,7 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
         reason: String
     ) {
         if (retry == 0) ShouterDiagnostics.record(this, "CONTEXT", reason)
-        if (retry == 20) {
+        if (retry == 4) {
             ShouterDiagnostics.record(this, "CONTEXT", "Continuation banner is taking longer than expected; recovery checks will continue with bounded backoff")
         }
         val nextRetry = ContextRecoveryRetryPolicy.nextAttempt(retry)
