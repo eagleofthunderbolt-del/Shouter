@@ -15,6 +15,40 @@ import android.webkit.WebView
  */
 internal fun internalBrowserProfileStateKey(key: String, browserId: String): String = "${key}_${browserId}"
 
+/**
+ * Exact persisted command-state keys owned by one browser profile.
+ *
+ * Keep this inventory aligned with the profile-scoped preference keys in the
+ * monitor companion object. Prefix matching is safe because profile IDs are
+ * fixed-length UUIDs and each key appends the command UUID after the profile ID.
+ */
+internal fun internalBrowserProfileStatePreferenceKeys(
+    allKeys: Set<String>,
+    browserId: String
+): Set<String> {
+    if (browserId.isBlank()) return emptySet()
+    val prefixes = listOf(
+        "internal_browser_handled_ids_$browserId",
+        "internal_browser_handled_at_$browserId",
+        "internal_browser_handled_at_pruned_at_$browserId",
+        "internal_browser_notified_ids_$browserId",
+        "internal_browser_in_flight_ids_$browserId",
+        "internal_browser_pending_send_ids_$browserId",
+        "internal_browser_pending_send_url_$browserId",
+        "internal_browser_pending_send_text_$browserId",
+        "internal_browser_pending_send_context_recovery_$browserId",
+        "internal_browser_pending_send_clicked_$browserId",
+        "internal_browser_pending_send_insertion_verified_$browserId",
+        "internal_browser_pending_send_legacy_reinserted_$browserId",
+        "internal_browser_retry_after_$browserId",
+        "internal_browser_context_replay_started_$browserId",
+        "internal_browser_context_replay_text_$browserId",
+        "internal_browser_deferred_maintenance_commands_$browserId",
+        "workspace_queued_message_$browserId"
+    )
+    return allKeys.filterTo(linkedSetOf()) { key -> prefixes.any { prefix -> key.startsWith(prefix) } }
+}
+
 internal fun internalBrowserPollIntervalMs(idlePollStreak: Int, backgrounded: Boolean): Long {
     if (backgrounded) return 5_000L
     return when (idlePollStreak.coerceAtLeast(0)) {
@@ -2025,11 +2059,10 @@ internal object InternalBrowserDiagnostics {
     }
 
     /** Removes all persisted diagnostics for a profile being explicitly deleted. */
-    fun clearProfile(context: Context, browserId: String) {
+    fun clearProfile(context: Context, browserId: String): Boolean =
         synchronized(this) {
             val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             internalBrowserDiagnosticPreferenceKeys(browserId).forEach { key -> editor.remove(key) }
-            editor.apply()
+            editor.commit()
         }
-    }
 }

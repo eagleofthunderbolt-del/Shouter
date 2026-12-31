@@ -33,6 +33,22 @@ internal interface MaintenanceOperationStore {
     fun write(key: String, value: String): Boolean
 }
 
+/** Stable per-profile key namespace used by the persistent maintenance ledger. */
+internal fun maintenanceOperationPreferenceKeyPrefix(profileId: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(profileId.toByteArray())
+    val hash = digest.joinToString("") { "%02x".format(it) }
+    return "maintenance_operation_v1_${hash.take(24)}_"
+}
+
+/** Returns null for malformed or unknown-version records, otherwise exact profile ownership. */
+internal fun maintenanceOperationRecordBelongsToProfile(raw: String, profileId: String): Boolean? {
+    val versionEnd = raw.indexOf('|')
+    if (versionEnd <= 0 || raw.substring(0, versionEnd) != "1") return null
+    val profileEnd = raw.indexOf('|', versionEnd + 1)
+    if (profileEnd < 0) return null
+    return raw.substring(versionEnd + 1, profileEnd) == profileId
+}
+
 /**
  * Persistent, fail-closed idempotency ledger for agent maintenance commands.
  *
@@ -111,7 +127,7 @@ internal class MaintenanceOperationLedgerCore(
     }
 
     private fun keyFor(profileId: String, commandUuid: String): String =
-        KEY_PREFIX + sha256(profileId).take(24) + "_" + commandUuid
+        maintenanceOperationPreferenceKeyPrefix(profileId) + commandUuid
 
     private fun encode(operation: MaintenanceOperation): String = listOf(
         "1",
@@ -141,10 +157,6 @@ internal class MaintenanceOperationLedgerCore(
             null
         }
     }
-
-    private fun sha256(value: String): String =
-        MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
-            .joinToString("") { "%02x".format(it) }
 
     companion object {
         private const val KEY_PREFIX = "maintenance_operation_v1_"
@@ -184,6 +196,26 @@ internal object MaintenanceOperationLedger {
         generation: String,
         terminalState: MaintenanceOperationState
     ): Boolean = core(context).complete(profileId, commandUuid, generation, terminalState)
+
+    /** Removes only ledger records whose hashed namespace belongs to this profile. */
+    fun clearProfile(context: Context, profileId: String): Boolean = synchronized(this) {
+        if (profileId.isBlank()) return@synchronized false
+        val preferences = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefix = maintenanceOperationPreferenceKeyPrefix(profileId)
+        val ownedKeys = mutableListOf<String>()
+        for (key in preferences.all.keys.filter { it.startsWith(prefix) }) {
+            val raw = runCatching { preferences.getString(key, null) }.getOrNull()
+                ?: return@synchronized false
+            when (maintenanceOperationRecordBelongsToProfile(raw, profileId)) {
+                true -> ownedKeys.add(key)
+                false -> Unit // A truncated-hash collision must not delete another profile's record.
+                null -> return@synchronized false
+            }
+        }
+        val editor = preferences.edit()
+        ownedKeys.forEach(editor::remove)
+        editor.commit()
+    }
 
     private fun core(context: Context): MaintenanceOperationLedgerCore {
         instance?.let { return it }
