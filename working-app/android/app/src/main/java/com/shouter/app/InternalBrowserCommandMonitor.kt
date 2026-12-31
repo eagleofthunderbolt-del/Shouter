@@ -1774,7 +1774,7 @@ internal class InternalBrowserCommandMonitor(
     }
 
     private fun readIds(key: String): List<String> =
-        prefs.getString(key, "").orEmpty().split('\n').filter(String::isNotBlank)
+        parsePersistedCommandIds(prefs.getString(key, "").orEmpty())
 
     private fun readInFlight(): Map<String, Long> =
         prefs.getString(internalBrowserProfileStateKey(IN_FLIGHT_IDS_KEY, browserId), "").orEmpty()

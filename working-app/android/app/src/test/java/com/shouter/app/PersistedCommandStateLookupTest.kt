@@ -8,6 +8,29 @@ import org.junit.Test
 
 class PersistedCommandStateLookupTest {
 
+
+    @Test
+    fun parsedIdListsMatchLegacySplitAndFilterAcrossDeterministicFixtures() {
+        val random = kotlin.random.Random(0x51D5)
+        val fragments = listOf("", "id", "command-1", " ", "\t", "\r", "é", "雪", "\u2003", "x\ry")
+        repeat(20_000) { fixture ->
+            val lines = List(random.nextInt(0, 18)) { fragments.random(random) }
+            val serialized = lines.joinToString("\n")
+            val expected = serialized.split('\n').filter(String::isNotBlank)
+            assertEquals("fixture=$fixture serialized=$serialized", expected, parsePersistedCommandIds(serialized))
+        }
+    }
+
+    @Test
+    fun parsedIdListsPreserveCarriageReturnsAndDoNotTrimEntries() {
+        val serialized = "  first  \r\n\u2003\nsecond\n"
+        assertEquals(
+            serialized.split('\n').filter(String::isNotBlank),
+            parsePersistedCommandIds(serialized)
+        )
+        assertEquals(listOf("  first  \r", "second"), parsePersistedCommandIds(serialized))
+    }
+
     @Test
     fun findsExactPersistedIdsWithoutMatchingPrefixesOrSuffixes() {
         val serialized = "first-id\nsecond-id\nthird-id"
