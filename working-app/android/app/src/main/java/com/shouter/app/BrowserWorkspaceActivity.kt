@@ -35,6 +35,7 @@ import androidx.webkit.WebViewFeature
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.Executor
 
 /**
  * Multi-panel workspace for isolated browser profiles.
@@ -58,6 +59,17 @@ class BrowserWorkspaceActivity : Activity() {
     private var focusedPanelId: String? = null
     private var returnToManager = false
     private val panels = linkedMapOf<String, Panel>()
+    private val rendererRecoveryBudgetPersistence by lazy {
+        RendererRecoveryBudgetPersistence(rendererRecoveryPersistenceExecutor) { profileId, attempts ->
+            try {
+                getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE).edit()
+                    .putInt(rendererRecoveryAttemptsKey(profileId), attempts)
+                    .commit()
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
     private val expandedOrder = mutableListOf<String>()
     private val hiddenChromePanelIds = mutableSetOf<String>()
     private val pendingAudioPermissionRequests = mutableMapOf<Int, Pair<PermissionRequest, String>>()
@@ -1250,14 +1262,7 @@ class BrowserWorkspaceActivity : Activity() {
             }
         }
         panel.rendererRecoveryCallback.track(token, persistRunnable)
-        rendererRecoveryPersistenceExecutor.execute {
-            val persisted = try {
-                getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE).edit()
-                    .putInt(rendererRecoveryAttemptsKey(profileId), attempt)
-                    .commit()
-            } catch (_: Exception) {
-                false
-            }
+        rendererRecoveryBudgetPersistence.persist(profileId, attempt) { persisted ->
             runOnUiThread {
                 persistRunnable.persisted = persisted
                 panel.body.post(persistRunnable)
@@ -1383,10 +1388,13 @@ class BrowserWorkspaceActivity : Activity() {
 
     private fun persistRendererRecoveryAttempts(profileId: String, attempts: Int) {
         val bounded = RendererRecoveryPolicy.boundedAttempts(attempts)
-        rendererRecoveryPersistenceExecutor.execute {
-            getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE).edit()
-                .putInt(rendererRecoveryAttemptsKey(profileId), bounded)
-                .commit()
+        rendererRecoveryBudgetPersistence.persist(profileId, bounded) { persisted ->
+            if (!persisted) {
+                InternalBrowserDiagnostics.record(
+                    this, profileId, "RENDERER_RECOVERY_BUDGET_WRITE_FAILED",
+                    "attempts=$bounded; reset/update persistence failed"
+                )
+            }
         }
     }
 
