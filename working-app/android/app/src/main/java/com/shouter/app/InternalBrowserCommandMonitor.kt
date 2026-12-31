@@ -196,6 +196,7 @@ internal class InternalBrowserCommandMonitor(
     private var backgrounded = false
     private var inspectionInFlight = false
     private var inspectionSequence = 0
+    private val retryAfterLock = Any()
     private val retryAfterByCommand = mutableMapOf<String, Long>()
 
     private val pollRunnable: Runnable = object : Runnable {
@@ -1564,18 +1565,25 @@ internal class InternalBrowserCommandMonitor(
         )
     }
 
-    private fun retryAfter(id: String): Long = maxOf(
-        retryAfterByCommand[id] ?: 0L,
-        prefs.getLong(internalBrowserProfileStateKey(RETRY_AFTER_PREFIX, browserId) + id, 0L)
-    )
-
-    private fun scheduleRetry(id: String) {
-        val until = System.currentTimeMillis() + INSERT_RETRY_BACKOFF_MS
-        retryAfterByCommand[id] = until
-        prefs.edit().putLong(internalBrowserProfileStateKey(RETRY_AFTER_PREFIX, browserId) + id, until).apply()
+    private fun retryAfter(id: String): Long = synchronized(retryAfterLock) {
+        pruneExpiredRetryDeadlines(retryAfterByCommand, System.currentTimeMillis())
+        maxOf(
+            retryAfterByCommand[id] ?: 0L,
+            prefs.getLong(internalBrowserProfileStateKey(RETRY_AFTER_PREFIX, browserId) + id, 0L)
+        )
     }
 
-    private fun clearRetry(id: String) {
+    private fun scheduleRetry(id: String) {
+        val now = System.currentTimeMillis()
+        val until = now + INSERT_RETRY_BACKOFF_MS
+        synchronized(retryAfterLock) {
+            pruneExpiredRetryDeadlines(retryAfterByCommand, now)
+            retryAfterByCommand[id] = until
+            prefs.edit().putLong(internalBrowserProfileStateKey(RETRY_AFTER_PREFIX, browserId) + id, until).apply()
+        }
+    }
+
+    private fun clearRetry(id: String) = synchronized(retryAfterLock) {
         retryAfterByCommand.remove(id)
         prefs.edit().remove(internalBrowserProfileStateKey(RETRY_AFTER_PREFIX, browserId) + id).apply()
     }
@@ -1702,18 +1710,20 @@ internal class InternalBrowserCommandMonitor(
             CONTEXT_REPLAY_TEXT_PREFIX
         ).map { internalBrowserProfileStateKey(it, browserId) }
 
-        val editor = prefs.edit()
-            .putString(handledKey, handled.joinToString("\n"))
-            .putString(notifiedKey, notified.joinToString("\n"))
-            .putString(inFlightKey, inFlight.entries.joinToString("\n") { "${it.key}|${it.value}" })
-            .putString(pendingSendIdsKey, pendingSendIds.joinToString("\n"))
+        synchronized(retryAfterLock) {
+            val editor = prefs.edit()
+                .putString(handledKey, handled.joinToString("\n"))
+                .putString(notifiedKey, notified.joinToString("\n"))
+                .putString(inFlightKey, inFlight.entries.joinToString("\n") { "${it.key}|${it.value}" })
+                .putString(pendingSendIdsKey, pendingSendIds.joinToString("\n"))
 
-        prefs.all.keys
-            .filter { key -> profilePrefixes.any { prefix -> key.startsWith(prefix) && key.removePrefix(prefix) != keepId } }
-            .forEach(editor::remove)
-        editor.apply()
+            prefs.all.keys
+                .filter { key -> profilePrefixes.any { prefix -> key.startsWith(prefix) && key.removePrefix(prefix) != keepId } }
+                .forEach(editor::remove)
+            editor.apply()
 
-        retryAfterByCommand.keys.retainAll(setOf(keepId))
+            retryAfterByCommand.keys.retainAll(setOf(keepId))
+        }
         record(
             "UUID_STORAGE",
             "Confirmed new chat for profile=$browserId; removed historical UUID state and retained only the active UUID=$keepId"
