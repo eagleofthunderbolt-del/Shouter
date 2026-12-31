@@ -15,6 +15,15 @@ class RendererRecoveryPolicyTest {
     }
 
     @Test
+    fun clampsPersistedRecoveryBudgetToSupportedRange() {
+        assertEquals(0, RendererRecoveryPolicy.boundedAttempts(-4))
+        assertEquals(3, RendererRecoveryPolicy.boundedAttempts(3))
+        assertEquals(8, RendererRecoveryPolicy.boundedAttempts(8))
+        assertEquals(8, RendererRecoveryPolicy.boundedAttempts(99))
+        assertTrue(RendererRecoveryPolicy.shouldPauseBeforeNextAttempt(99))
+    }
+
+    @Test
     fun appliesExponentialBackoffForEarlyAttempts() {
         assertEquals(1_500L, RendererRecoveryPolicy.delayMillis(1))
         assertEquals(3_000L, RendererRecoveryPolicy.delayMillis(2))
