@@ -17,6 +17,7 @@ import android.view.accessibility.AccessibilityNodeInfo
  * Caller serializes access; ShouterUiInspector.capture is synchronized.
  */
 internal object UiInspectionCaptureThrottle {
+    private const val MIN_CAPTURE_INTERVAL_MS = 1_000L
     private const val MAX_ENTRY_AGE_MS = 10_000L
 
     fun shouldCapture(
