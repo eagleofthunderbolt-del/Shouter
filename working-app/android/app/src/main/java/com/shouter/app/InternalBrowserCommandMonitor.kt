@@ -1591,15 +1591,25 @@ internal class InternalBrowserCommandMonitor(
     private fun handledAt(id: String): Long =
         prefs.getLong(internalBrowserProfileStateKey(HANDLED_AT_PREFIX, browserId) + id, 0L)
 
-    private fun inFlightAt(id: String): Long? = readInFlight()[id]
+    private fun inFlightAt(id: String): Long? =
+        persistedInFlightTimestamp(
+            prefs.getString(internalBrowserProfileStateKey(IN_FLIGHT_IDS_KEY, browserId), "").orEmpty(),
+            id
+        )
 
     private fun isHandled(id: String): Boolean = synchronized(HANDLED_LOCK) {
-        id in readIds(internalBrowserProfileStateKey(HANDLED_IDS_KEY, browserId))
+        persistedCommandIdListContains(
+            prefs.getString(internalBrowserProfileStateKey(HANDLED_IDS_KEY, browserId), "").orEmpty(),
+            id
+        )
     }
 
     private fun isInFlight(id: String): Boolean = synchronized(HANDLED_LOCK) {
         val now = System.currentTimeMillis()
-        readInFlight()[id]?.let { now - it < IN_FLIGHT_TTL_MS } == true
+        persistedInFlightTimestamp(
+            prefs.getString(internalBrowserProfileStateKey(IN_FLIGHT_IDS_KEY, browserId), "").orEmpty(),
+            id
+        )?.let { now - it < IN_FLIGHT_TTL_MS } == true
     }
 
     private fun isHandledOrInFlight(id: String): Boolean =
