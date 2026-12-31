@@ -167,87 +167,100 @@ object ContextWindowRecovery {
         root: AccessibilityNodeInfo,
         noticeBounds: Rect
     ): NewChatSearchResult {
-        val matches = linkedMapOf<String, NewChatCandidate>()
-        walk(root) { node ->
-            val textLabels = listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
-                .map { it.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ") }
-            val resourceId = node.viewIdResourceName.orEmpty().lowercase(Locale.ROOT)
-            // Do not match the context-limit paragraph, which contains the words
-            // "start a new chat". Only an exact button label or explicit ID qualifies.
-            val matchedLabel = textLabels.firstOrNull {
-                it == "new chat" || it == "new conversation"
-            } ?: when {
-                resourceId.substringAfterLast('/') == "new_chat" -> "resourceId:new_chat"
-                resourceId.substringAfterLast('/') == "new_conversation" -> "resourceId:new_conversation"
-                else -> null
-            }
-            if (matchedLabel != null) {
-                var current: AccessibilityNodeInfo? = AccessibilityNodeInfo.obtain(node)
-                var depth = 0
-                while (current != null && depth <= 8) {
-                    if (current.isVisibleToUser && current.isEnabled && current.isClickable) {
-                        val bounds = Rect()
-                        current.getBoundsInScreen(bounds)
-                        // A clickable ancestor containing the notice text is the
-                        // surrounding context card, not the compact New Chat button.
-                        val wrapsNotice = !noticeBounds.isEmpty &&
-                            bounds.contains(noticeBounds.centerX(), noticeBounds.centerY())
-                        if (!bounds.isEmpty && !wrapsNotice) {
-                            val boundsKey = bounds.flattenToString()
-                            if (!matches.containsKey(boundsKey)) {
-                                val dx = maxOf(0, maxOf(noticeBounds.left - bounds.right, bounds.left - noticeBounds.right))
-                                val dy = maxOf(0, maxOf(noticeBounds.top - bounds.bottom, bounds.top - noticeBounds.bottom))
-                                val distance = dx.toLong() * dx + dy.toLong() * dy
-                                matches[boundsKey] = NewChatCandidate(
-                                    AccessibilityNodeInfo.obtain(current),
-                                    distance,
-                                    matchedLabel,
-                                    resourceId
-                                )
-                            }
-                        }
-                        current.recycle()
-                        current = null
-                    } else {
-                        val parent = try { current.parent } catch (_: RuntimeException) { null }
-                        current.recycle()
-                        current = parent
-                    }
-                    depth++
+        val ownedCandidates = mutableListOf<AccessibilityNodeInfo>()
+        return withOwnedAccessibilityCandidates(ownedCandidates, ::recycleQuietly) { transfer ->
+            val matches = linkedMapOf<String, NewChatCandidate>()
+            walk(root) { node ->
+                val textLabels = listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
+                    .map { it.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ") }
+                val resourceId = node.viewIdResourceName.orEmpty().lowercase(Locale.ROOT)
+                // Do not match the context-limit paragraph, which contains the words
+                // "start a new chat". Only an exact button label or explicit ID qualifies.
+                val matchedLabel = textLabels.firstOrNull {
+                    it == "new chat" || it == "new conversation"
+                } ?: when {
+                    resourceId.substringAfterLast('/') == "new_chat" -> "resourceId:new_chat"
+                    resourceId.substringAfterLast('/') == "new_conversation" -> "resourceId:new_conversation"
+                    else -> null
                 }
-                current?.recycle()
-            }
-        }
+                if (matchedLabel != null) {
+                    var current: AccessibilityNodeInfo? = AccessibilityNodeInfo.obtain(node)
+                    var depth = 0
+                    while (current != null && depth <= 8) {
+                        val currentNode = current
+                        var parent: AccessibilityNodeInfo? = null
+                        var stopAtClickable = false
+                        try {
+                            if (currentNode.isVisibleToUser && currentNode.isEnabled && currentNode.isClickable) {
+                                val bounds = Rect()
+                                currentNode.getBoundsInScreen(bounds)
+                                // A clickable ancestor containing the notice text is the
+                                // surrounding context card, not the compact New Chat button.
+                                val wrapsNotice = !noticeBounds.isEmpty &&
+                                    bounds.contains(noticeBounds.centerX(), noticeBounds.centerY())
+                                if (!bounds.isEmpty && !wrapsNotice) {
+                                    val boundsKey = bounds.flattenToString()
+                                    if (!matches.containsKey(boundsKey)) {
+                                        val dx = maxOf(0, maxOf(noticeBounds.left - bounds.right, bounds.left - noticeBounds.right))
+                                        val dy = maxOf(0, maxOf(noticeBounds.top - bounds.bottom, bounds.top - noticeBounds.bottom))
+                                        val distance = dx.toLong() * dx + dy.toLong() * dy
+                                        val ownedNode = AccessibilityNodeInfo.obtain(currentNode)
+                                        ownedCandidates.add(ownedNode)
+                                        matches[boundsKey] = NewChatCandidate(
+                                            ownedNode,
+                                            distance,
+                                            matchedLabel,
+                                            resourceId
+                                        )
+                                    }
+                                }
+                                stopAtClickable = true
+                            } else {
+                                parent = try { currentNode.parent } catch (_: RuntimeException) { null }
+                            }
+                        } finally {
+                            recycleQuietly(currentNode)
+                        }
 
-        if (matches.isEmpty()) return NewChatSearchResult(null, 0)
-        if (noticeBounds.isEmpty) {
-            if (matches.size != 1) {
-                matches.values.forEach { it.node.recycle() }
-                return NewChatSearchResult(null, matches.size)
+                        if (stopAtClickable) {
+                            current = null
+                            break
+                        }
+                        current = parent
+                        depth++
+                    }
+                    current?.let(::recycleQuietly)
+                }
             }
-            val best = matches.values.single()
-            return NewChatSearchResult(
-                best.node,
-                1,
-                "matchedLabel=${best.matchedLabel}; matchedResourceId=${best.matchedResourceId}; clickableAncestor={${nodeDetails(best.node)}}; distanceFromNotice=${best.distanceFromNotice}; noticeBounds=${noticeBounds.flattenToString()}"
-            )
-        }
-        val ranked = matches.values.sortedBy { it.distanceFromNotice }
-        val best = ranked.first()
-        val secondDistance = ranked.getOrNull(1)?.distanceFromNotice
-        if (secondDistance != null && best.distanceFromNotice == secondDistance) {
-            matches.values.forEach { it.node.recycle() }
-            return NewChatSearchResult(null, matches.size)
-        }
 
-        matches.values.forEach { candidate ->
-            if (candidate !== best) candidate.node.recycle()
+            if (matches.isEmpty()) return@withOwnedAccessibilityCandidates NewChatSearchResult(null, 0)
+            if (noticeBounds.isEmpty) {
+                if (matches.size != 1) {
+                    return@withOwnedAccessibilityCandidates NewChatSearchResult(null, matches.size)
+                }
+                val best = matches.values.single()
+                val details = "matchedLabel=${best.matchedLabel}; matchedResourceId=${best.matchedResourceId}; clickableAncestor={${nodeDetails(best.node)}}; distanceFromNotice=${best.distanceFromNotice}; noticeBounds=${noticeBounds.flattenToString()}"
+                val result = NewChatSearchResult(best.node, 1, details)
+                transfer(best.node)
+                return@withOwnedAccessibilityCandidates result
+            }
+
+            val ranked = matches.values.sortedBy { it.distanceFromNotice }
+            val best = ranked.first()
+            val secondDistance = ranked.getOrNull(1)?.distanceFromNotice
+            if (secondDistance != null && best.distanceFromNotice == secondDistance) {
+                return@withOwnedAccessibilityCandidates NewChatSearchResult(null, matches.size)
+            }
+
+            val details = "matchedLabel=${best.matchedLabel}; matchedResourceId=${best.matchedResourceId}; clickableAncestor={${nodeDetails(best.node)}}; distanceFromNotice=${best.distanceFromNotice}; noticeBounds=${noticeBounds.flattenToString()}"
+            val result = NewChatSearchResult(best.node, matches.size, details)
+            transfer(best.node)
+            result
         }
-        return NewChatSearchResult(
-            best.node,
-            matches.size,
-            "matchedLabel=${best.matchedLabel}; matchedResourceId=${best.matchedResourceId}; clickableAncestor={${nodeDetails(best.node)}}; distanceFromNotice=${best.distanceFromNotice}; noticeBounds=${noticeBounds.flattenToString()}"
-        )
+    }
+
+    private fun recycleQuietly(node: AccessibilityNodeInfo) {
+        try { node.recycle() } catch (_: RuntimeException) { }
     }
 
     private fun walk(root: AccessibilityNodeInfo, visit: (AccessibilityNodeInfo) -> Unit) {
