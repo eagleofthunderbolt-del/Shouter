@@ -56,3 +56,33 @@ object CommandParser {
         return "accepted:${type.name}:${rawId.lowercase()}"
     }
 }
+
+/**
+ * Parses command lines and builds privacy-safe marker diagnostics in one traversal.
+ * Each result preserves the original pipeline's first-seen ordering and deduplication.
+ *
+ * Public because the browser monitor lives in the app module while command parsing
+ * and this inspection helper live in the core module.
+ */
+data class BrowserCommandInspection(
+    val markerDiagnostics: List<String>,
+    val commands: List<ShouterCommand>
+)
+
+fun inspectBrowserCommands(text: String): BrowserCommandInspection {
+    val markerDiagnostics = ArrayList<String>()
+    val seenDiagnostics = HashSet<String>()
+    val commands = ArrayList<ShouterCommand>()
+    val seenCommandIds = HashSet<String>()
+
+    for (line in text.lineSequence()) {
+        if (line.contains("Shouter-", ignoreCase = true)) {
+            val diagnostic = CommandParser.diagnostic(line)
+            if (seenDiagnostics.add(diagnostic)) markerDiagnostics.add(diagnostic)
+        }
+        val command = CommandParser.parse(line)
+        if (command != null && seenCommandIds.add(command.id)) commands.add(command)
+    }
+
+    return BrowserCommandInspection(markerDiagnostics, commands)
+}
