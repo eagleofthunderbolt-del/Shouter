@@ -10,7 +10,7 @@ data class ShouterCommand(
 
 object CommandParser {
     private val pattern = Regex(
-        """^//Shouter-(ImDeactivating|NotifyButContinue|NotifyOwner|Diagnostics|UpdateCheck|UpdateStage)\s+id=([0-9a-fA-F-]{36})(?:\s+\((.*)\))?$"""
+        """^//Shouter-(ImDeactivating|NotifyButContinue|NotifyOwner|Diagnostics|UpdateCheck|UpdateStage)\\s+id=([0-9a-fA-F-]{36})(?:\\s+\\((.*)\\))?$"""
     )
     private val uuidV4 = Regex(
         """^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"""
@@ -57,17 +57,19 @@ object CommandParser {
     }
 }
 
-
 /**
  * Parses command lines and builds privacy-safe marker diagnostics in one traversal.
  * Each result preserves the original pipeline's first-seen ordering and deduplication.
+ *
+ * Public because the browser monitor lives in the app module while command parsing
+ * and this inspection helper live in the core module.
  */
-internal data class BrowserCommandInspection(
+data class BrowserCommandInspection(
     val markerDiagnostics: List<String>,
     val commands: List<ShouterCommand>
 )
 
-internal fun inspectBrowserCommands(text: String): BrowserCommandInspection {
+fun inspectBrowserCommands(text: String): BrowserCommandInspection {
     val markerDiagnostics = ArrayList<String>()
     val seenDiagnostics = HashSet<String>()
     val commands = ArrayList<ShouterCommand>()
