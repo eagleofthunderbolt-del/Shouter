@@ -34,8 +34,14 @@ internal fun persistedInFlightTimestamp(serialized: String, id: String): Long? {
     var result: Long? = null
     var lineStart = 0
     while (lineStart <= serialized.length) {
-        val newline = serialized.indexOf('\n', lineStart)
-        val lineEnd = if (newline >= 0) newline else serialized.length
+        val lf = serialized.indexOf('\n', lineStart)
+        val cr = serialized.indexOf('\r', lineStart)
+        val delimiter = when {
+            lf < 0 -> cr
+            cr < 0 -> lf
+            else -> minOf(lf, cr)
+        }
+        val lineEnd = if (delimiter >= 0) delimiter else serialized.length
 
         var separator = lineEnd - 1
         while (separator >= lineStart && serialized[separator] != '|') {
@@ -48,8 +54,12 @@ internal fun persistedInFlightTimestamp(serialized: String, id: String): Long? {
             parseLongRange(serialized, separator + 1, lineEnd)?.let { result = it }
         }
 
-        if (newline < 0) break
-        lineStart = newline + 1
+        if (delimiter < 0) break
+        lineStart = if (
+            serialized[delimiter] == '\r' &&
+            delimiter + 1 < serialized.length &&
+            serialized[delimiter + 1] == '\n'
+        ) delimiter + 2 else delimiter + 1
     }
     return result
 }
