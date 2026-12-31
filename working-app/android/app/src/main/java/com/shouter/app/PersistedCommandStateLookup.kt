@@ -1,9 +1,31 @@
 package com.shouter.app
 
 /**
- * Checks a newline-delimited persisted ID list without materializing the split
- * list used by readIds(). The delimiter and blank-entry behavior match
- * readIds(key).filter(String::isNotBlank).
+ * Parses a newline-delimited persisted ID list in one pass.
+ *
+ * Only retained, nonblank entries allocate substrings; unlike split().filter(),
+ * this avoids a temporary list and strings for blank entries. Newline and
+ * String.isNotBlank semantics match the previous readIds() implementation.
+ */
+internal fun parsePersistedCommandIds(serializedIds: String): List<String> {
+    val ids = ArrayList<String>()
+    var lineStart = 0
+    while (lineStart <= serializedIds.length) {
+        val newline = serializedIds.indexOf('\n', lineStart)
+        val lineEnd = if (newline >= 0) newline else serializedIds.length
+        if (lineEnd > lineStart) {
+            val line = serializedIds.substring(lineStart, lineEnd)
+            if (line.isNotBlank()) ids.add(line)
+        }
+        if (newline < 0) break
+        lineStart = newline + 1
+    }
+    return ids
+}
+
+/**
+ * Checks a newline-delimited persisted ID list without materializing the parsed
+ * list. The delimiter and blank-entry behavior match parsePersistedCommandIds().
  */
 internal fun persistedCommandIdListContains(serializedIds: String, id: String): Boolean {
     if (id.isBlank()) return false
