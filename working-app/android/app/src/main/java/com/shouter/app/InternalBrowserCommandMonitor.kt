@@ -2018,18 +2018,18 @@ internal object InternalBrowserDiagnostics {
             .getString(EVENTS_PREFIX + browserId, "").orEmpty()
 
     fun clear(context: Context, browserId: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().remove(EVENTS_PREFIX + browserId).apply()
+        synchronized(this) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().remove(EVENTS_PREFIX + browserId).apply()
+        }
     }
 
     /** Removes all persisted diagnostics for a profile being explicitly deleted. */
     fun clearProfile(context: Context, browserId: String) {
         synchronized(this) {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .remove(EVENTS_PREFIX + browserId)
-                .remove(STATUS_PREFIX + browserId)
-                .remove(STATUS_TIME_PREFIX + browserId)
-                .apply()
+            val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            internalBrowserDiagnosticPreferenceKeys(browserId).forEach(editor::remove)
+            editor.apply()
         }
     }
 }
