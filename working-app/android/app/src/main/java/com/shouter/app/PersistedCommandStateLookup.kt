@@ -32,14 +32,47 @@ internal fun persistedInFlightTimestamp(serialized: String, id: String): Long? {
     if (id.isEmpty()) return null
 
     var result: Long? = null
-    serialized.lineSequence().forEach { line ->
-        val separator = line.lastIndexOf('|')
-        if (separator == id.length &&
-            separator > 0 &&
-            line.regionMatches(0, id, 0, id.length)
-        ) {
-            line.substring(separator + 1).toLongOrNull()?.let { result = it }
+    var lineStart = 0
+    while (lineStart <= serialized.length) {
+        val newline = serialized.indexOf('\n', lineStart)
+        val lineEnd = if (newline >= 0) newline else serialized.length
+
+        var separator = lineEnd - 1
+        while (separator >= lineStart && serialized[separator] != '|') {
+            separator--
         }
+        if (separator - lineStart == id.length &&
+            separator > lineStart &&
+            serialized.regionMatches(lineStart, id, 0, id.length)
+        ) {
+            parseLongRange(serialized, separator + 1, lineEnd)?.let { result = it }
+        }
+
+        if (newline < 0) break
+        lineStart = newline + 1
     }
     return result
+}
+
+/** Parses the same signed decimal Long syntax as toLongOrNull(), without a substring. */
+private fun parseLongRange(value: String, start: Int, end: Int): Long? {
+    if (start >= end) return null
+
+    var index = start
+    val negative = value[index] == '-'
+    if (negative || value[index] == '+') index++
+    if (index >= end) return null
+
+    val limit = if (negative) Long.MIN_VALUE else -Long.MAX_VALUE
+    val multiplyLimit = limit / 10L
+    var result = 0L
+    while (index < end) {
+        val digit = value[index] - '0'
+        if (digit !in 0..9 || result < multiplyLimit) return null
+        result *= 10L
+        if (result < limit + digit) return null
+        result -= digit.toLong()
+        index++
+    }
+    return if (negative) result else -result
 }
