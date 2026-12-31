@@ -609,7 +609,7 @@ internal class InternalBrowserCommandMonitor(
                 }
                     if (active) handler.postDelayed(pollRunnable, currentPollIntervalMs())
                 }
-            } catch (failure: Throwable) {
+            } catch (failure: RuntimeException) {
                 handleInspectionTimeout(inspectionToken, "dispatch_exception=" + failure.javaClass.simpleName)
             }
         }
@@ -628,7 +628,7 @@ internal class InternalBrowserCommandMonitor(
         record("INSPECT_TIMEOUT", "${reason} · consecutive=${inspectionRecovery.timeoutStreak} · result=${result}")
         if (result == BrowserInspectionTimeoutResult.PAUSE) {
             stop()
-            publishStatus("Internal-browser inspection stalled repeatedly. Monitoring was paused without reloading the page. Close and reopen this browser panel to resume.")
+            publishStatus("Internal-browser inspection stalled repeatedly. Monitoring was paused without reloading the page. Switching away from and back to the workspace will retry monitoring.")
         } else {
             handler.removeCallbacks(pollRunnable)
             handler.postDelayed(pollRunnable, INSPECTION_TIMEOUT_RETRY_DELAY_MS)
