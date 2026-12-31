@@ -14,7 +14,7 @@ import java.util.concurrent.Executor
  */
 internal class RendererRecoveryBudgetPersistence(
     private val executor: Executor,
-    private val read: (profileId: String) -> Int,
+    private val readPersisted: (profileId: String) -> Int,
     private val write: (profileId: String, attempts: Int) -> Boolean
 ) {
     private enum class Operation { INCREMENT, RESET }
@@ -84,7 +84,7 @@ internal class RendererRecoveryBudgetPersistence(
     private fun stateFor(profileId: String): State =
         states.getOrPut(profileId) {
             val persisted = try {
-                read(profileId)
+                readPersisted(profileId)
             } catch (_: Exception) {
                 0
             }
