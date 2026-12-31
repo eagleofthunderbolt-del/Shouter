@@ -16,8 +16,7 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
 
         fun clearDeduplicationMemory(): Boolean {
             val service = activeInstance ?: return false
-            service.handledIds.clear()
-            service.duplicateLoggedIds.clear()
+            service.commandDeduplication.clear()
             ShouterDiagnostics.record(service, "MEMORY", "Deduplication memory cleared manually")
             return true
         }
@@ -33,8 +32,7 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
         }
     }
 
-    private val handledIds = mutableSetOf<String>()
-    private val duplicateLoggedIds = mutableSetOf<String>()
+    private val commandDeduplication = CommandDeduplicationState()
     private val pendingRecoveryCommands = mutableMapOf<String, MutableList<ShouterCommand>>()
     private val autoFollow = AutoFollowController(this)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -176,8 +174,8 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
             }
 
             commands.forEach { command ->
-                if (command.id in handledIds) {
-                    if (duplicateLoggedIds.add(command.id)) {
+                if (commandDeduplication.isHandled(command.id)) {
+                    if (commandDeduplication.markDuplicateLogged(command.id)) {
                         ShouterDiagnostics.record(this, "DUPLICATE", "Previously handled UUID ignored · ${command.id}")
                     }
                 } else {
@@ -202,12 +200,12 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
         val key = recoveryKey(packageName, windowId)
         val pending = pendingRecoveryCommands.getOrPut(key) { mutableListOf() }
         commands.forEach { command ->
-            if (command.id in handledIds) {
-                if (duplicateLoggedIds.add(command.id)) {
+            if (commandDeduplication.isHandled(command.id)) {
+                if (commandDeduplication.markDuplicateLogged(command.id)) {
                     ShouterDiagnostics.record(this, "DUPLICATE", "Previously handled UUID ignored · ${command.id}")
                 }
             } else {
-                handledIds.add(command.id)
+                commandDeduplication.markHandled(command.id)
                 pending.add(command)
                 recordDetected(command, packageName)
                 ShouterDiagnostics.record(this, "CONTEXT", "Command held until new chat is visibly confirmed · ${command.id}")
@@ -380,7 +378,7 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
     ) {
         if (!isShouterEnabled() || !AppPluginRegistry.isExternalPackageEnabled(this, profile.packageName)) return
         // Consume each UUID once per service session, even if its action fails.
-        handledIds.add(command.id)
+        commandDeduplication.markHandled(command.id)
 
         when (command.type) {
             CommandType.IM_DEACTIVATING -> attemptActivation(command, profile, windowId, originatingWindow)
