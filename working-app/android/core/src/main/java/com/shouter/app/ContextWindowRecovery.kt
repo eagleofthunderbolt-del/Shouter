@@ -10,6 +10,16 @@ object ContextWindowRecovery {
     private val handledWindows = mutableSetOf<String>()
     private val lastReportedState = mutableMapOf<String, String>()
 
+    /**
+     * Drop state only after the owning accessibility window is absent from a
+     * complete service window snapshot. A temporarily unavailable root does not
+     * remove its ID from that snapshot, so recovery de-duplication survives reloads.
+     */
+    fun pruneInactiveWindows(activeWindowIds: Set<Int>) {
+        pruneInactiveContextWindowKeys(handledWindows, activeWindowIds)
+        pruneInactiveContextWindowKeys(lastReportedState.keys, activeWindowIds)
+    }
+
     fun checkAndOpenNewChat(
         service: AccessibilityService,
         root: AccessibilityNodeInfo,
@@ -269,5 +279,16 @@ object ContextWindowRecovery {
             val child = try { root.getChild(index) } catch (_: RuntimeException) { null } ?: continue
             try { walk(child, visit) } finally { child.recycle() }
         }
+    }
+}
+
+/** Keeps recovery state only for window IDs present in the current service snapshot. */
+internal fun pruneInactiveContextWindowKeys(
+    keys: MutableCollection<String>,
+    activeWindowIds: Set<Int>
+) {
+    keys.removeAll { key ->
+        val windowId = key.substringAfterLast(':').toIntOrNull()
+        windowId == null || windowId !in activeWindowIds
     }
 }
