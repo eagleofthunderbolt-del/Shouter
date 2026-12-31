@@ -1892,9 +1892,9 @@ internal fun appendBoundedDiagnosticEvent(
     var index = 0
     while (index < existing.length) {
         val character = existing[index]
-        if (character == '\\n' || character == '\\r') {
+        if (character == '\n' || character == '\r') {
             retainNonBlankLine(lineStart, index)
-            if (character == '\\r' && index + 1 < existing.length && existing[index + 1] == '\\n') {
+            if (character == '\r' && index + 1 < existing.length && existing[index + 1] == '\n') {
                 index++
             }
             lineStart = index + 1
@@ -1905,11 +1905,11 @@ internal fun appendBoundedDiagnosticEvent(
 
     val output = StringBuilder()
     for (offset in 0 until retainedCount) {
-        if (offset > 0) output.append('\\n')
+        if (offset > 0) output.append('\n')
         val slot = (oldestSlot + offset) % capacity
         output.append(existing, ranges[slot * 2], ranges[slot * 2 + 1])
     }
-    if (retainedCount > 0) output.append('\\n')
+    if (retainedCount > 0) output.append('\n')
     output.append(appendedEntry)
     return output.toString()
 }
