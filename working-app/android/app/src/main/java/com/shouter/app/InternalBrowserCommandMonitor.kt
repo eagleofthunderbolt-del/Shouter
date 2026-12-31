@@ -1691,12 +1691,27 @@ internal class InternalBrowserCommandMonitor(
             scheduleRetry(id)
             record("RETRY", "Failed internal-browser attempt paused for ${INSERT_RETRY_BACKOFF_MS / 1000}s · UUID=$id")
         }
-        prefs.edit()
+        val retainedHandledIds = handled.takeLast(MAX_REMEMBERED_IDS)
+        val handledAtPrunedAtKey = internalBrowserProfileStateKey(HANDLED_AT_PRUNED_AT_PREFIX, browserId)
+        val handledAtPrefix = internalBrowserProfileStateKey(HANDLED_AT_PREFIX, browserId)
+        val editor = prefs.edit()
+        if (succeeded && shouldPrunePersistedHandledAtTimestamps(
+                prefs.getLong(handledAtPrunedAtKey, 0L),
+                completedAt
+            )) {
+            staleHandledAtPreferenceKeys(
+                prefs.all,
+                handledAtPrefix,
+                retainedHandledIds.toHashSet()
+            ).forEach(editor::remove)
+            editor.putLong(handledAtPrunedAtKey, completedAt)
+        }
+        editor
             .putString(
                 internalBrowserProfileStateKey(IN_FLIGHT_IDS_KEY, browserId),
                 inFlight.entries.joinToString("\n") { "${it.key}|${it.value}" }
             )
-            .putString(internalBrowserProfileStateKey(HANDLED_IDS_KEY, browserId), handled.takeLast(MAX_REMEMBERED_IDS).joinToString("\n"))
+            .putString(internalBrowserProfileStateKey(HANDLED_IDS_KEY, browserId), retainedHandledIds.joinToString("\n"))
             .apply()
         if (succeeded) {
             queuedContextCommands.removeAll { it.id == id }
@@ -1868,6 +1883,7 @@ internal class InternalBrowserCommandMonitor(
         const val MAX_REMEMBERED_IDS = 500
         const val HANDLED_IDS_KEY = "internal_browser_handled_ids"
         const val HANDLED_AT_PREFIX = "internal_browser_handled_at_"
+        const val HANDLED_AT_PRUNED_AT_PREFIX = "internal_browser_handled_at_pruned_at"
         const val NOTIFIED_IDS_KEY = "internal_browser_notified_ids"
         const val IN_FLIGHT_IDS_KEY = "internal_browser_in_flight_ids"
         const val PENDING_SEND_IDS_KEY = "internal_browser_pending_send_ids"

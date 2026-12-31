@@ -67,6 +67,42 @@ class RetryDeadlinePruningTest {
         )
     }
 
+    @Test fun handledAtPruningSelectsOnlyTimestampsOutsideRetainedHandledIds() {
+        val preferences = mapOf(
+            "internal_browser_handled_at_profile-a_old" to 10L,
+            "internal_browser_handled_at_profile-a_recent" to 20L,
+            "internal_browser_handled_at_profile-b_old" to 30L,
+            "internal_browser_retry_after_profile-a_command" to 40L,
+            "unrelated" to "value"
+        )
+        assertEquals(
+            listOf("internal_browser_handled_at_profile-a_old"),
+            staleHandledAtPreferenceKeys(
+                preferences,
+                "internal_browser_handled_at_profile-a_",
+                setOf("recent")
+            )
+        )
+    }
+
+    @Test fun handledAtPruningRetainsAllTimestampsForRetainedIds() {
+        val preferences = mapOf(
+            "handled_at_a" to 10L,
+            "handled_at_b" to 20L
+        )
+        assertTrue(
+            staleHandledAtPreferenceKeys(preferences, "handled_at_", setOf("a", "b")).isEmpty()
+        )
+    }
+
+    @Test fun handledAtPruningRunsOnFirstUseAndThenAtSixHourIntervals() {
+        val interval = PERSISTED_RETRY_DEADLINE_PRUNE_INTERVAL_MS
+        assertTrue(shouldPrunePersistedHandledAtTimestamps(0L, 1_000L))
+        assertFalse(shouldPrunePersistedHandledAtTimestamps(1_000L, 1_000L + interval - 1L))
+        assertTrue(shouldPrunePersistedHandledAtTimestamps(1_000L, 1_000L + interval))
+        assertFalse(shouldPrunePersistedHandledAtTimestamps(2_000L, 1_000L))
+    }
+
     @Test fun persistedPruningRunsOnFirstUseAndThenAtSixHourIntervals() {
         val interval = PERSISTED_RETRY_DEADLINE_PRUNE_INTERVAL_MS
         assertTrue(shouldPrunePersistedRetryDeadlines(0L, 1_000L))
