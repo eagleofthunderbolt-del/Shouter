@@ -27,70 +27,160 @@ class RendererRecoveryBudgetPersistenceTest {
     }
 
     @Test
+    fun readIncludesQueuedIncrementWhenActivityIsRecreated() {
+        val executor = QueuedExecutor()
+        var diskValue = 2
+        val writes = mutableListOf<Int>()
+        val persistence = RendererRecoveryBudgetPersistence(
+            executor,
+            read = { diskValue },
+            write = { _, attempts ->
+                writes += attempts
+                diskValue = attempts
+                true
+            }
+        )
+
+        assertEquals(2, persistence.read("profile-a"))
+        persistence.increment("profile-a") { _, _ -> } // Activity A reserves attempt 3.
+        assertEquals(3, persistence.read("profile-a")) // Activity B sees pending attempt 3.
+        persistence.increment("profile-a") { _, _ -> } // Activity B reserves attempt 4.
+
+        executor.runAll()
+
+        assertEquals(listOf(3, 4), writes)
+        assertEquals(4, diskValue)
+        assertEquals(4, persistence.read("profile-a"))
+    }
+
+    @Test
+    fun failedResetDoesNotAllowFollowingIncrementToOverwriteDurableBudgetWithOne() {
+        val executor = QueuedExecutor()
+        var diskValue = 5
+        val writes = mutableListOf<Int>()
+        var allowReset = false
+        val persistence = RendererRecoveryBudgetPersistence(
+            executor,
+            read = { diskValue },
+            write = { _, attempts ->
+                writes += attempts
+                if (attempts == 0 && !allowReset) false
+                else {
+                    diskValue = attempts
+                    true
+                }
+            }
+        )
+
+        assertEquals(5, persistence.read("profile-a"))
+        persistence.reset("profile-a") { _, _ -> }
+        persistence.increment("profile-a") { _, _ -> }
+        executor.runAll()
+
+        assertEquals(listOf(0, 6), writes)
+        assertEquals(6, diskValue)
+        assertEquals(6, persistence.read("profile-a"))
+    }
+
+    @Test
+    fun failedIncrementLeavesLastDurableBudgetAuthoritative() {
+        val executor = QueuedExecutor()
+        var diskValue = 7
+        val persistence = RendererRecoveryBudgetPersistence(
+            executor,
+            read = { diskValue },
+            write = { _, attempts ->
+                if (attempts == 8) false else {
+                    diskValue = attempts
+                    true
+                }
+            }
+        )
+        var result: Pair<Boolean, Int>? = null
+
+        persistence.increment("profile-a") { success, attempts -> result = success to attempts }
+        assertEquals(8, persistence.read("profile-a"))
+        executor.runNext()
+
+        assertEquals(false to 7, result)
+        assertEquals(7, persistence.read("profile-a"))
+    }
+
+    @Test
     fun reportsSuccessOnlyAfterDurableWriterReturns() {
         val executor = QueuedExecutor()
-        val writes = mutableListOf<Pair<String, Int>>()
-        val persistence = RendererRecoveryBudgetPersistence(executor) { profileId, attempts ->
-            writes += profileId to attempts
-            true
-        }
-        var result: Boolean? = null
+        var diskValue = 0
+        val persistence = RendererRecoveryBudgetPersistence(
+            executor,
+            read = { diskValue },
+            write = { _, attempts -> diskValue = attempts; true }
+        )
+        var result: Pair<Boolean, Int>? = null
 
-        persistence.persist("profile-a", 4) { result = it }
+        persistence.increment("profile-a") { success, attempts -> result = success to attempts }
 
-        assertTrue(writes.isEmpty())
+        assertEquals(0, diskValue)
         assertNull(result)
 
         executor.runNext()
 
-        assertEquals(listOf("profile-a" to 4), writes)
-        assertEquals(true, result)
+        assertEquals(1, diskValue)
+        assertEquals(true to 1, result)
     }
 
     @Test
     fun reportsWriterFailureWithoutClaimingPersistence() {
         val executor = QueuedExecutor()
-        val persistence = RendererRecoveryBudgetPersistence(executor) { _, _ -> false }
-        var result: Boolean? = null
+        val persistence = RendererRecoveryBudgetPersistence(
+            executor,
+            read = { 8 },
+            write = { _, _ -> false }
+        )
+        var result: Pair<Boolean, Int>? = null
 
-        persistence.persist("profile-a", 8) { result = it }
+        persistence.reset("profile-a") { success, attempts -> result = success to attempts }
         assertNull(result)
 
         executor.runNext()
 
-        assertEquals(false, result)
+        assertEquals(false to 8, result)
+        assertEquals(8, persistence.read("profile-a"))
     }
 
     @Test
     fun convertsWriterExceptionIntoPersistenceFailure() {
         val executor = QueuedExecutor()
-        val persistence = RendererRecoveryBudgetPersistence(executor) { _, _ ->
-            throw IllegalStateException("storage unavailable")
-        }
-        var result: Boolean? = null
+        val persistence = RendererRecoveryBudgetPersistence(
+            executor,
+            read = { 2 },
+            write = { _, _ -> throw IllegalStateException("storage unavailable") }
+        )
+        var result: Pair<Boolean, Int>? = null
 
-        persistence.persist("profile-a", 2) { result = it }
+        persistence.increment("profile-a") { success, attempts -> result = success to attempts }
         executor.runNext()
 
-        assertFalse(requireNotNull(result))
+        assertFalse(requireNotNull(result).first)
+        assertEquals(2, result?.second)
+        assertEquals(2, persistence.read("profile-a"))
     }
 
     @Test
-    fun preservesSubmissionOrderForBudgetUpdates() {
+    fun capsQueuedIncrementsAtSupportedMaximum() {
         val executor = QueuedExecutor()
+        var diskValue = 7
         val writes = mutableListOf<Int>()
-        val persistence = RendererRecoveryBudgetPersistence(executor) { _, attempts ->
-            writes += attempts
-            true
-        }
+        val persistence = RendererRecoveryBudgetPersistence(
+            executor,
+            read = { diskValue },
+            write = { _, attempts -> writes += attempts; diskValue = attempts; true }
+        )
 
-        persistence.persist("profile-a", 0) { }
-        persistence.persist("profile-a", 1) { }
-        persistence.persist("profile-a", 2) { }
-        assertTrue(writes.isEmpty())
-
+        persistence.increment("profile-a") { _, _ -> }
+        persistence.increment("profile-a") { _, _ -> }
         executor.runAll()
 
-        assertEquals(listOf(0, 1, 2), writes)
+        assertEquals(listOf(8, 8), writes)
+        assertEquals(8, persistence.read("profile-a"))
     }
 }
