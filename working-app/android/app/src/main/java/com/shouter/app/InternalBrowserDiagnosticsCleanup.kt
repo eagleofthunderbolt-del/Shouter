@@ -10,6 +10,5 @@ internal fun internalBrowserDiagnosticPreferenceKeys(browserId: String): List<St
 )
 
 /** Delegates to the diagnostics owner so all writes and deletion share one lock. */
-internal fun clearDeletedBrowserProfileDiagnostics(context: Context, browserId: String) {
+internal fun clearDeletedBrowserProfileDiagnostics(context: Context, browserId: String): Boolean =
     InternalBrowserDiagnostics.clearProfile(context, browserId)
-}
