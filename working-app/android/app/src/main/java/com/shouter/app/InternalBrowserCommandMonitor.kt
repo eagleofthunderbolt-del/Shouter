@@ -46,7 +46,7 @@ internal fun internalBrowserProfileStatePreferenceKeys(
         "internal_browser_deferred_maintenance_commands_$browserId",
         "workspace_queued_message_$browserId"
     )
-    return allKeys.filterTo(linkedSetOf()) { key -> prefixes.any(key::startsWith) }
+    return allKeys.filterTo(linkedSetOf()) { key -> prefixes.any { prefix -> key.startsWith(prefix) } }
 }
 
 internal fun internalBrowserPollIntervalMs(idlePollStreak: Int, backgrounded: Boolean): Long {
