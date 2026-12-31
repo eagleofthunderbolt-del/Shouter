@@ -36,6 +36,8 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
     private val handledIds = mutableSetOf<String>()
     private val duplicateLoggedIds = mutableSetOf<String>()
     private val pendingRecoveryCommands = mutableMapOf<String, MutableList<ShouterCommand>>()
+    // Recovery intent survives callback cancellation; the next eligible window event re-arms it.
+    private val pendingContextRecoveries = mutableSetOf<String>()
     private val autoFollow = AutoFollowController(this)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val contextRecoveryCallbacks = mutableMapOf<String, MutableSet<Runnable>>()
@@ -130,6 +132,8 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
         autoFollow.cancel()
         contextRecoveryCallbacks.values.flatten().forEach(mainHandler::removeCallbacks)
         contextRecoveryCallbacks.clear()
+        // Keep pendingContextRecoveries and pendingRecoveryCommands. They are re-armed
+        // when an eligible accessibility event arrives after monitoring resumes.
         externalMonitoringActive = false
     }
 
@@ -168,12 +172,19 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
             }
             ShouterUiInspector.capture(this, root, packageName, window.id)
             val commands = profile.findCommands(root)
-            if (ContextWindowRecovery.checkAndOpenNewChat(this, root, packageName, window.id) {
-                    scheduleContextRecovery(profile, window.id)
-                }) {
+            val contextLimitVisible = ContextWindowRecovery.checkAndOpenNewChat(
+                this, root, packageName, window.id
+            ) {
+                scheduleContextRecovery(profile, window.id)
+            }
+            if (contextLimitVisible) {
                 queueCommandsUntilRecovery(packageName, window.id, commands)
+                resumePendingContextRecovery(profile, window.id)
                 return
             }
+            // A prior New Chat click may have an interrupted/cancelled callback. Keep
+            // the recovery intent and re-arm it when this window becomes observable again.
+            resumePendingContextRecovery(profile, window.id)
 
             commands.forEach { command ->
                 if (command.id in handledIds) {
@@ -224,11 +235,25 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
      * process those commands normally. If no command was waiting, retain the
      * existing standalone context-recovery activation behavior.
      */
-    private fun scheduleContextRecovery(profile: AppProfile, windowId: Int) {
-        if (!AppPluginRegistry.isExternalPackageEnabled(this, profile.packageName)) return
-        postContextRecovery(profile, windowId, 3_000L) {
+    private fun scheduleContextRecovery(
+        profile: AppProfile,
+        windowId: Int,
+        delayMillis: Long = 3_000L
+    ) {
+        if (!isShouterEnabled() || !AppPluginRegistry.isExternalPackageEnabled(this, profile.packageName)) return
+        val key = recoveryKey(profile.packageName, windowId)
+        pendingContextRecoveries.add(key)
+        if (contextRecoveryCallbacks[key]?.isNotEmpty() == true) return
+        postContextRecovery(profile, windowId, delayMillis) {
             attemptContextRecovery(profile, windowId, 0)
         }
+    }
+
+    private fun resumePendingContextRecovery(profile: AppProfile, windowId: Int) {
+        val key = recoveryKey(profile.packageName, windowId)
+        if (key !in pendingContextRecoveries) return
+        if (contextRecoveryCallbacks[key]?.isNotEmpty() == true) return
+        scheduleContextRecovery(profile, windowId, 250L)
     }
 
     /** Wait for ChatGPT's continuation banner before sending anything. */
@@ -264,16 +289,16 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
             // Do not inject into the transition screen: wait for the native GPT composer.
             // This is deliberately limited to GPT Android; browser recovery stays unchanged.
             if (profile.packageName == "com.openai.chatgpt" && !hasEditableComposer(ownedRoot)) {
-                if (composerRetry < 20) {
-                    if (composerRetry == 0) {
-                        ShouterDiagnostics.record(this, "CONTEXT", "Continuation confirmed; waiting for GPT Android composer")
-                    }
-                    postContextRecovery(profile, windowId, 300L) {
-                        attemptContextRecovery(profile, windowId, retry, composerRetry + 1)
-                    }
-                } else {
-                    ShouterDiagnostics.record(this, "FAILURE", "GPT Android continuation banner appeared, but composer did not become available; activation was not inserted")
-                    recordAction("New chat opened, but GPT Android composer was not ready")
+                if (composerRetry == 0) {
+                    ShouterDiagnostics.record(this, "CONTEXT", "Continuation confirmed; waiting for GPT Android composer")
+                }
+                if (composerRetry == 20) {
+                    ShouterDiagnostics.record(this, "CONTEXT", "GPT Android composer is still loading; continuing recovery checks with bounded backoff")
+                }
+                val nextRetry = ContextRecoveryRetryPolicy.nextAttempt(composerRetry)
+                val delayMillis = ContextRecoveryRetryPolicy.delayMillis(composerRetry, 300L)
+                postContextRecovery(profile, windowId, delayMillis) {
+                    attemptContextRecovery(profile, windowId, retry, nextRetry)
                 }
                 return@withOwnedRoot
             }
@@ -283,6 +308,7 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
                 "CONTEXT",
                 "Continuation banner visibly confirmed and target composer is ready"
             )
+            pendingContextRecoveries.remove(recoveryKey(profile.packageName, windowId))
             val pending = pendingRecoveryCommands.remove(recoveryKey(profile.packageName, windowId)).orEmpty()
             if (pending.isNotEmpty()) {
                 ShouterDiagnostics.record(this, "CONTEXT", "Resuming ${pending.size} held command(s) after continuation confirmation")
@@ -338,14 +364,14 @@ class ShouterAccessibilityService : AccessibilityService(), ExternalPluginStateP
         retry: Int,
         reason: String
     ) {
-        if (retry < 20) {
-            if (retry == 0) ShouterDiagnostics.record(this, "CONTEXT", reason)
-            postContextRecovery(profile, windowId, 250L) {
-                attemptContextRecovery(profile, windowId, retry + 1)
-            }
-        } else {
-            ShouterDiagnostics.record(this, "FAILURE", "New Chat was not visibly confirmed in ${profile.packageName}; continuation banner was not found and activation was not sent")
-            recordAction("Context recovery stopped: new chat not confirmed")
+        if (retry == 0) ShouterDiagnostics.record(this, "CONTEXT", reason)
+        if (retry == 20) {
+            ShouterDiagnostics.record(this, "CONTEXT", "Continuation banner is taking longer than expected; recovery checks will continue with bounded backoff")
+        }
+        val nextRetry = ContextRecoveryRetryPolicy.nextAttempt(retry)
+        val delayMillis = ContextRecoveryRetryPolicy.delayMillis(retry, 250L)
+        postContextRecovery(profile, windowId, delayMillis) {
+            attemptContextRecovery(profile, windowId, nextRetry)
         }
     }
 
