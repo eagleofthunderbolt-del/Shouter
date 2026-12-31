@@ -7,13 +7,13 @@ internal fun pruneExpiredRetryDeadlines(deadlines: MutableMap<String, Long>, now
     deadlines.entries.removeAll { it.value <= nowMillis }
 }
 
-/** Finds expired persisted retry-deadline keys for one browser profile. */
+/** Finds expired persisted retry-deadline keys matching the supplied prefix. */
 internal fun expiredRetryDeadlinePreferenceKeys(
     preferences: Map<String, *>,
-    profilePrefix: String,
+    retryDeadlinePrefix: String,
     nowMillis: Long
 ): List<String> = preferences.entries.mapNotNull { (key, value) ->
-    if (key.startsWith(profilePrefix) && (value as? Long)?.let { it <= nowMillis } == true) key else null
+    if (key.startsWith(retryDeadlinePrefix) && (value as? Long)?.let { it <= nowMillis } == true) key else null
 }
 
 /**
