@@ -123,6 +123,7 @@ internal object BrowserProfileRepository {
                 .remove(LABEL_PREFIX + id)
                 .remove(URL_PREFIX + id)
                 .commit()
+            clearDeletedBrowserProfileDiagnostics(context, id)
         }
 
         if (!webkitDeleted) {

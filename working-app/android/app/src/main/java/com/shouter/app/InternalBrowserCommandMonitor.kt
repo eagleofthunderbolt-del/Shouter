@@ -1987,10 +1987,12 @@ internal object InternalBrowserDiagnostics {
     private const val MAX_EVENTS = 120
 
     fun publishStatus(context: Context, browserId: String, status: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(STATUS_PREFIX + browserId, status)
-            .putLong(STATUS_TIME_PREFIX + browserId, System.currentTimeMillis())
-            .apply()
+        synchronized(this) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(STATUS_PREFIX + browserId, status)
+                .putLong(STATUS_TIME_PREFIX + browserId, System.currentTimeMillis())
+                .apply()
+        }
     }
 
     fun readStatus(context: Context, browserId: String): String? =
@@ -2016,7 +2018,18 @@ internal object InternalBrowserDiagnostics {
             .getString(EVENTS_PREFIX + browserId, "").orEmpty()
 
     fun clear(context: Context, browserId: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().remove(EVENTS_PREFIX + browserId).apply()
+        synchronized(this) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().remove(EVENTS_PREFIX + browserId).apply()
+        }
+    }
+
+    /** Removes all persisted diagnostics for a profile being explicitly deleted. */
+    fun clearProfile(context: Context, browserId: String) {
+        synchronized(this) {
+            val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            internalBrowserDiagnosticPreferenceKeys(browserId).forEach { key -> editor.remove(key) }
+            editor.apply()
+        }
     }
 }
