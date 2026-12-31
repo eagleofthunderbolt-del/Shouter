@@ -1320,6 +1320,10 @@ class BrowserWorkspaceActivity : Activity() {
         val currentIds = currentProfiles.mapTo(mutableSetOf()) { it.id }
         panels.keys.toList().filterNot { it in currentIds }.forEach { id ->
             panels.remove(id)?.let { panel ->
+                // The detached panel may still own delayed renderer callbacks.
+                // Remove them now instead of retaining the Activity, panel, or WebView
+                // until the original retry/stability deadline expires.
+                cancelRendererCallbacks(panel)
                 panel.monitor?.stop()
                 // A profile may have been removed from another manager while
                 // this Activity was paused. Dispose any stale WebView as well,
