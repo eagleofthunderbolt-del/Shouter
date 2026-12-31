@@ -1214,7 +1214,7 @@ class BrowserWorkspaceActivity : Activity() {
 
         InternalBrowserDiagnostics.record(
             this, profileId, "RENDERER_RECOVERY_SCHEDULED",
-            "attempt=$attempt delayMs=$delayMs; unlimited retry policy"
+            "attempt=$attempt delayMs=$delayMs; automatic attempts bounded at ${RendererRecoveryPolicy.MAX_AUTOMATIC_ATTEMPTS}"
         )
         panel.toggle.text = "Close"
         val recoveryRunnable = object : Runnable {
