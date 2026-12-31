@@ -7,6 +7,32 @@ import org.junit.Test
 
 class ProfileDeletionCleanupTest {
     @Test
+    fun tombstoneEnumerationFailsClosedOnMalformedEntries() {
+        assertEquals(
+            setOf("profile-a"),
+            pendingProfileIdsFromTombstones(
+                mapOf(
+                    "delete_pending_profile-a" to true,
+                    "delete_pending_profile-b" to false,
+                    "label_profile-c" to "not a tombstone"
+                )
+            )
+        )
+        try {
+            pendingProfileIdsFromTombstones(mapOf("delete_pending_profile-a" to "true"))
+            throw AssertionError("Malformed tombstone value must fail closed")
+        } catch (_: IllegalStateException) {
+            // Expected: startup cleanup must not silently skip an unreadable tombstone.
+        }
+        try {
+            pendingProfileIdsFromTombstones(mapOf("delete_pending_" to true))
+            throw AssertionError("Empty tombstone profile ID must fail closed")
+        } catch (_: IllegalStateException) {
+            // Expected: a tombstone without an owner cannot be safely cleaned.
+        }
+    }
+
+    @Test
     fun commandStateKeyInventoryIsExactToOneProfile() {
         val keys = setOf(
             "internal_browser_handled_ids_profile-a",
