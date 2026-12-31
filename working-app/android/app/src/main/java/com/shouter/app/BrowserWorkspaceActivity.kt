@@ -59,24 +59,8 @@ class BrowserWorkspaceActivity : Activity() {
     private var focusedPanelId: String? = null
     private var returnToManager = false
     private val panels = linkedMapOf<String, Panel>()
-    private val rendererRecoveryBudgetPersistence by lazy {
-        RendererRecoveryBudgetPersistence(
-            rendererRecoveryPersistenceExecutor,
-            read = { profileId ->
-                getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE)
-                    .getInt(rendererRecoveryAttemptsKey(profileId), 0)
-            },
-            write = { profileId, attempts ->
-                try {
-                    getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE).edit()
-                        .putInt(rendererRecoveryAttemptsKey(profileId), attempts)
-                        .commit()
-                } catch (_: Exception) {
-                    false
-                }
-            }
-        )
-    }
+    private val rendererRecoveryBudgetPersistence: RendererRecoveryBudgetPersistence
+        get() = processRendererRecoveryBudgetPersistence(applicationContext)
     private val expandedOrder = mutableListOf<String>()
     private val hiddenChromePanelIds = mutableSetOf<String>()
     private val pendingAudioPermissionRequests = mutableMapOf<Int, Pair<PermissionRequest, String>>()
@@ -1697,6 +1681,29 @@ class BrowserWorkspaceActivity : Activity() {
         private val rendererRecoveryPersistenceExecutor = Executors.newSingleThreadExecutor { task ->
             Thread(task, "shouter-renderer-recovery-budget").apply { isDaemon = true }
         }
+        @Volatile private var processRendererRecoveryBudget: RendererRecoveryBudgetPersistence? = null
+
+        private fun processRendererRecoveryBudgetPersistence(
+            context: Context
+        ): RendererRecoveryBudgetPersistence =
+            processRendererRecoveryBudget ?: synchronized(this) {
+                processRendererRecoveryBudget ?: RendererRecoveryBudgetPersistence(
+                    rendererRecoveryPersistenceExecutor,
+                    read = { profileId ->
+                        context.getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE)
+                            .getInt("renderer_recovery_attempts_$profileId", 0)
+                    },
+                    write = { profileId, attempts ->
+                        try {
+                            context.getSharedPreferences(WORKSPACE_PREFS, MODE_PRIVATE).edit()
+                                .putInt("renderer_recovery_attempts_$profileId", attempts)
+                                .commit()
+                        } catch (_: Exception) {
+                            false
+                        }
+                    }
+                ).also { processRendererRecoveryBudget = it }
+            }
 
         fun releaseProfileForRemoval(context: android.content.Context, id: String): Boolean {
             val workspace = activeWorkspace?.get() ?: return true
