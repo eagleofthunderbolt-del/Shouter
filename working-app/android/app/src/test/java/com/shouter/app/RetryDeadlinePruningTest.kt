@@ -45,4 +45,32 @@ class RetryDeadlinePruningTest {
         pruneExpiredRetryDeadlines(deadlines, 1_000L)
         assertTrue(deadlines.isEmpty())
     }
+
+    @Test fun persistedPruningSelectsOnlyExpiredDeadlinesForTargetProfile() {
+        val preferences = mapOf(
+            "retry_after_profile-a_expired" to 99L,
+            "retry_after_profile-a_due" to 100L,
+            "retry_after_profile-a_future" to 101L,
+            "retry_after_profile-b_expired" to 50L,
+            "handled_at_profile-a_old" to 1L,
+            "retry_after_profile-a_malformed" to "not-a-deadline"
+        )
+
+        assertEquals(
+            listOf("retry_after_profile-a_expired", "retry_after_profile-a_due"),
+            expiredRetryDeadlinePreferenceKeys(preferences, "retry_after_profile-a_", 100L)
+        )
+    }
+
+    @Test fun persistedPruningLeavesFutureAndUnrelatedPreferencesAlone() {
+        val preferences = mapOf(
+            "retry_after_profile-a_future" to 101L,
+            "retry_after_profile-b_due" to 100L,
+            "handled_at_profile-a_old" to 1L
+        )
+
+        assertTrue(
+            expiredRetryDeadlinePreferenceKeys(preferences, "retry_after_profile-a_", 100L).isEmpty()
+        )
+    }
 }
