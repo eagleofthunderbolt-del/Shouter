@@ -154,7 +154,9 @@ class BrowserWorkspaceActivity : Activity() {
         setIntent(intent)
         returnToManager = intent.getBooleanExtra(EXTRA_RETURN_TO_MANAGER, false)
         intent.getStringExtra(EXTRA_PROFILE_ID)?.let { id ->
-            panels[id]?.let(::expandPanel)
+            panels[id]?.let { panel ->
+                if (panel.rendererRecoveryPaused) togglePanel(id) else expandPanel(panel)
+            }
         }
     }
 
@@ -1398,8 +1400,8 @@ class BrowserWorkspaceActivity : Activity() {
         }
         desiredOpenIds.forEach { id ->
             panels[id]?.let { panel ->
-                if (!panel.expanded) expandPanel(panel)
-                else {
+                if (!panel.expanded && !panel.rendererRecoveryPaused) expandPanel(panel)
+                else if (panel.expanded) {
                     panel.webView?.onResume()
                     panel.monitor?.setBackgrounded(false)
                     panel.monitor?.start()
